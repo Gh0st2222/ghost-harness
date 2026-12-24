@@ -1,14 +1,14 @@
 # Selling Ghost
 
-Ghost is free for noncommercial use under the [PolyForm Noncommercial License](LICENSE.md). If you want to make money with it, you need a separate written agreement with Gh0st2222 first. Selling it means paying a share of what you earn from it.
+Ghost is free to use, also at work, under its [licence](LICENSE.md). If you want to sell Ghost itself, you need a separate written agreement with Gh0st2222 first, and you pay a share of what you earn from it.
 
 ## When you need an agreement
 
 - You sell Ghost, or a changed version of it.
 - You put Ghost or parts of its code into a paid product or service.
-- You use it for another commercial purpose, such as work in a company.
+- You offer Ghost to others as a paid hosted service.
 
-You don't need one to try Ghost, use it for hobby projects or study, fork it, change it, share it for free, or contribute to it.
+You don't need one to use Ghost for your job, your company or paid work for clients. What you make with it is yours to sell. You also don't need one to fork it, change it, share it for free for noncommercial purposes, or contribute to it.
 
 ## How to get one
 

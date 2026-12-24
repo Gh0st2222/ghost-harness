@@ -1,5 +1,21 @@
 Required Notice: Copyright 2026 Gh0st2222 (https://github.com/Gh0st2222/ghost-harness)
 
+The software is licensed under the PolyForm Noncommercial License 1.0.0, printed in full below, together with this additional permission.
+
+# Additional permission: use at work
+
+In addition to the terms below, the licensor grants you a copyright license and a patent license to use the software, and to make changes and new works based on it, for your own work and for the internal business of your company. This includes paid work for clients. Within your company you may also share copies of the software and of your changes.
+
+What you make by using the software, such as code, designs and documents, is yours as far as the licensor is concerned. You may sell it.
+
+This additional permission doesn't cover:
+
+- selling, renting out or licensing the software, or a changed version of it, for payment
+- including the software or any part of its code in a product or service that others pay for
+- offering the software to others as a paid hosted service
+
+Each of these needs a separate written agreement with the licensor. All other terms below, such as Notices, Patent Defense, Violations and No Liability, apply to this additional permission too.
+
 # PolyForm Noncommercial License 1.0.0
 
 <https://polyformproject.org/licenses/noncommercial/1.0.0>

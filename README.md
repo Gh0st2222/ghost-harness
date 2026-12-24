@@ -92,4 +92,4 @@ Fork it, report bugs, send pull requests. [Contributing](CONTRIBUTING.md) says h
 
 ## Licence
 
-Free to use, change and share for noncommercial purposes, under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). Selling Ghost, putting it into a paid product or using it commercially needs an [agreement](COMMERCIAL.md), with a share of the earnings when you sell it. The source is open to read and change, but this isn't an open source licence in the strict sense.
+Free to use, also at work, and free to change and to share for noncommercial purposes. The [licence](LICENSE.md) is the PolyForm Noncommercial License 1.0.0 with an extra permission for use at work. Selling Ghost or putting it into a paid product needs an [agreement](COMMERCIAL.md), with a share of the earnings. The source is open to read and change, but this isn't an open source licence in the strict sense.
