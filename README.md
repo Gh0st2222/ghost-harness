@@ -85,3 +85,11 @@ Needs Rust 1.95 or newer, Node and the Visual Studio C++ build tools.
 ```
 
 The installer lands in `target\release\bundle\nsis`. [Building and testing](docs/BUILDING.md) lists the checks, and [the plan](docs/PLAN.md) explains why Ghost is built the way it is.
+
+## Contribute
+
+Fork it, report bugs, send pull requests. [Contributing](CONTRIBUTING.md) says how.
+
+## Licence
+
+Free to use, change and share for noncommercial purposes, under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). Selling Ghost, putting it into a paid product or using it commercially needs an [agreement](COMMERCIAL.md), with a share of the earnings when you sell it. The source is open to read and change, but this isn't an open source licence in the strict sense.
