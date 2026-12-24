@@ -121,6 +121,11 @@ const scenarios = {
     { calls: [call('shell', { command: 'Start-Sleep -Seconds 3', about: 'Add the hands' })] },
     { calls: [call('plan', { steps: [{ text: 'Draw the face', status: 'done' }, { text: 'Find a font for the numbers', status: 'done' }, { text: 'Add three hands', status: 'done' }, { text: 'Add the date', status: 'done' }] })] },
     { say: 'The clock shows the date now.' },
+    { expect: (r) => r.last.startsWith('Now a second one') && r.last.includes('list was finished, so the app cleared it') && !r.last.includes('Your task list.'), calls: [call('shell', { command: 'Start-Sleep -Seconds 2', about: 'Look at the first one' })] },
+    ...[1, 2, 3, 4, 5, 6, 7].map((n) => ({ expect: (r) => !r.results[0].includes('sees no task list'), calls: [call('glob', { pattern: `clock-${n}*` })] })),
+    { expect: (r) => r.results[0].includes('sees no task list'), calls: [call('plan', { steps: [{ text: 'Draw the second face', status: 'doing' }, { text: 'Hang it up', status: 'todo' }] }), call('shell', { command: 'Start-Sleep -Seconds 2', about: 'Draw it' })] },
+    { calls: [call('plan', { steps: [{ text: 'Draw the second face', status: 'done' }, { text: 'Hang it up', status: 'done' }] })] },
+    { say: 'Both clocks are up.' },
   ],
   jobs: [
     { calls: [call('shell', { command: '"Local: http://localhost:5173/"\n1..4 | ForEach-Object { "tick $_"; Start-Sleep 1 }\n"all built"', about: 'Build the clock', background: true })] },
@@ -135,7 +140,7 @@ const scenarios = {
   pictures: [
     { expect: (r) => r.images === 1 && r.weight < 2_000_000 && r.last.includes('as files, in order') && /images[\\/]img_\w+\.png/.test(r.last), calls: (r) => [call('shell', { command: `Copy-Item -LiteralPath '${r.last.match(/\S.*img_\w+\.png/)[0]}' logo.png`, about: 'Use the picture in the project' })] },
     { say: 'Here it is:\n\n![The logo](logo.png)\n\n![Lost](nope.png)\n\n![Elsewhere](https://example.com/a.png)' },
-    { calls: [call('shell', { command: 'Start-Sleep 5', about: 'Think about it' })] },
+    { calls: [call('shell', { command: 'Start-Sleep 3', about: 'Think about it' })] },
     { expect: (r) => r.last.startsWith('first') && !r.last.includes('third'), say: 'Got the first one.' },
   ],
   papers: [
@@ -143,12 +148,41 @@ const scenarios = {
     { expect: (r) => r.results[0].includes('High water at 14:20') && r.results[0].includes('page 2 of 2') && r.results[1].includes('pages 1 to 2 of 2') && r.results[2].includes('probably a scan') && r.results[3].includes('pages 1 to 1 of 1') && r.results[4].includes('only 2 pages') && r.images === 3, say: 'High water is at 14:20. The quayside word is bollard.' },
   ],
   steer: [
-    { think: 'A long thought. '.repeat(12), say: 'The clock gets a round face with roman numerals. '.repeat(120), calls: [call('write', { path: 'never.txt', content: 'too late' })] },
-    { expect: (r) => r.last.startsWith('Use a square face') && r.last.includes('your last message ends early') && r.said.startsWith('The clock gets a round face') && r.said.length < 5000, calls: [call('shell', { command: "'started'; Start-Sleep -Seconds 9; 'finished' > made.txt", about: 'Build the clock' }), call('write', { path: 'skipped.txt', content: 'x' })] },
-    { expect: (r) => r.results.length === 2 && r.results[0].includes('started') && r.results[0].includes('goes on in the background') && r.results[1].startsWith('Not run') && r.last.startsWith('Make it blue') && !r.last.includes('ends early') && r.last.includes('Background commands still running'), calls: [call('process', { action: 'list' })] },
-    { expect: (r) => /running/.test(r.results[0]), think: 'I could stop here. '.repeat(200), say: 'Too late.' },
-    { expect: (r) => r.last.startsWith('And large') && r.last.includes('ends early') && r.said === '(Broken off.)', say: 'A large, square, blue clock.' },
+    { think: 'A long thought. '.repeat(150) + 'The thought is complete.', say: 'The clock gets a round face. That is all.', calls: [call('write', { path: 'kept.txt', content: 'was already decided' }), call('shell', { command: "'x' > held.txt", about: 'Do something' }), call('write', { path: 'held2.txt', content: 'x' })] },
+    { expect: (r) => r.last.startsWith('Use a square face') && r.last.includes('Nothing was interrupted') && r.said.endsWith('That is all.') && r.thought.endsWith('The thought is complete.') && r.results.length === 3 && r.results[0].startsWith('Created') && r.results[1].startsWith('Not run yet') && r.results[2].startsWith('Not run yet'), calls: [call('shell', { command: "'started'; Start-Sleep -Seconds 14; 'finished' > made.txt", about: 'Build the clock' }), call('write', { path: 'skipped.txt', content: 'x' })] },
+    { expect: (r) => r.results.length === 2 && r.results[0].includes('started') && r.results[0].includes('goes on in the background') && r.results[1].startsWith('Not run') && r.last.startsWith('Make it blue') && r.last.includes('Background commands still running'), calls: [call('process', { action: 'list' })] },
+    { expect: (r) => /running/.test(r.results[0]), think: 'I could stop here. '.repeat(200), say: 'A square, blue clock.' },
+    { expect: (r) => r.last.startsWith('And large') && r.said === 'A square, blue clock.', say: 'A large, square, blue clock.' },
     { expect: (r) => r.last.startsWith('<ghost>') && r.last.includes('Background command') && r.last.includes('exit code 0'), say: 'The build ended well.' },
+  ],
+  web: [
+    { calls: [call('search', { query: 'tide clock gear ratio', kind: 'code' })] },
+    { expect: (r) => /Asked DuckDuckGo.* read 2 pages/.test(r.results[0]) && r.results[0].includes('## 1. Gears of a tide clock\nhttps://docs.tide.example/gears (2026-03-01)') && r.results[0].includes('turns once in 12 hours and 25 minutes') && r.results[0].includes("Only the summary, because") && !r.results[0].includes('Buy clocks') && !r.results[0].includes('cookies'), calls: [call('fetch', { url: 'https://docs.tide.example/gears', find: 'which oil for the bearings' })] },
+    { expect: (r) => r.results[0].includes('whale-free clock oil') && !r.results[0].includes('12 hours and 25'), calls: [call('search', { query: 'pause please harbour' })] },
+    { expect: (r) => r.results[0].includes('DuckDuckGo: it asked for a break') && r.results[0].includes('smaller sources') && r.results[0].includes('The harbour has a wall'), calls: [call('search', { query: 'second harbour question' })] },
+    { expect: (r) => r.results[0].includes('DuckDuckGo: it asked for a break') && ducks === 2, say: 'The gears need a ratio of 12 hours and 25 minutes.' },
+  ],
+  night: [
+    { calls: [call('plan', { steps: [{ text: 'Build the clock', status: 'doing' }, { text: 'Test the clock', status: 'todo' }] }), call('ask', { question: 'Which wood should it have?', options: [{ label: 'Oak' }, { label: 'Pine' }] })] },
+    { expect: (r) => r.results[1].includes("asleep and can't answer"), calls: [call('write', { path: 'clock.txt', content: 'oak' }), call('finish', { state: 'done' })] },
+    { expect: (r) => r.results[1].includes('still has open steps: Build the clock; Test the clock'), say: 'I stop early.' },
+    { expect: (r) => r.last.includes('Automatic check'), say: 'And again.' },
+    { expect: (r) => r.last.includes('The user is asleep') && r.last.includes('[todo] Test the clock'), calls: [call('shell', { command: "Start-Sleep 5; 'slept well'", about: 'Test the first half' })] },
+    { expect: (r) => r.results[0].includes('slept well') && r.results[0].includes('the user is back') && !r.results[0].includes('background'), calls: [call('shell', { command: "Start-Sleep 5; 'slept again'", about: 'Test the second half' })] },
+    { expect: (r) => r.results[0].includes('slept again') && r.results[0].includes('just went to sleep') && !r.results[0].includes('background'), calls: [call('plan', { steps: [{ text: 'Build the clock', status: 'done' }, { text: 'Test the clock', status: 'done' }] }), call('finish', { state: 'done' })] },
+    { expect: (r) => r.results[1].startsWith('Good. Now write the report') && r.results[1].includes('Question: Which wood should it have?'), say: 'The clock is finished and tested. I chose oak.' },
+  ],
+  idle: [{ say: 'There is nothing to do.' }],
+  outage: [
+    { expect: (r) => r.last.includes('The user is asleep') && r.last.includes('connection to the model failed'), calls: [call('shell', { command: 'git push', about: 'Publish the commits' })] },
+    { expect: (r) => r.results[0].includes("needs the user's OK, and they're asleep"), calls: [call('finish', { state: 'blocked' })] },
+    { expect: (r) => r.results[0].includes('git push'), say: 'Everything but the push is done.' },
+  ],
+  poor: [
+    { calls: [call('shell', { command: 'Start-Sleep 3', about: 'Spend money' })] },
+    { expect: (r) => r.results[0].includes('just went to sleep'), calls: [call('glob', { pattern: '*.txt' })] },
+    { expect: (r) => r.results[0].includes('spending limit for this is reached'), calls: [call('glob', { pattern: '*.md' })] },
+    { say: 'This must not be asked for.', expect: () => false },
   ],
   busy: [{ calls: [call('shell', { command: 'Start-Sleep -Seconds 22', about: 'Wait for the tide' })] }, { say: 'The tide is in.' }],
   nowhere: [{ calls: [call('shell', { command: '$x = 1; "ok $x"', about: 'Count' })] }, { say: 'Counted.' }],
@@ -160,7 +194,33 @@ const scenarios = {
 const scenes = process.env.FAKE_SCENES ? (await import(process.env.FAKE_SCENES)).default : {};
 Object.assign(scenarios, scenes);
 
+// The websites that the search asks and reads. Every address of the internet is found under /web.
+let ducks = 0;
+const html = (title, body) => ['text/html; charset=utf-8', `<!doctype html><title>${title}</title><meta property="article:published_time" content="2026-03-01T10:00:00Z"><nav><a href="/">Home</a> <a href="/x">Everything else</a></nav><main><h1>${title}</h1>${body}</main><footer>We use cookies.</footer>`];
+const found = (u, title, about) => `<div class="result results_links web-result"><h2><a class="result__a" href="//duckduckgo.com/l/?uddg=${encodeURIComponent(u)}&amp;rut=1">${title}</a></h2><a class="result__snippet">${about}</a></div>`;
+const site = (u) => {
+  const q = u.searchParams.get('q') ?? u.searchParams.get('query') ?? '';
+  if (u.host === 'html.duckduckgo.com') {
+    ducks++;
+    if (q.includes('pause')) return [202, 'text/html', '<form id="challenge-form">Select all squares containing a duck</form>'];
+    return [200, 'text/html', `<div class="result result--ad"><a class="result__a" href="https://duckduckgo.com/y.js?ad=1">Buy clocks</a></div>` + found('https://docs.tide.example/gears', 'Gears of a tide clock', 'The gear ratio of a tide clock') + found('https://shut.example/clock', 'Tide clock gear ratio explained', 'A tide clock needs a gear ratio that slows the hand by 50 minutes a day.') + found('https://blog.example/clock', 'My tide clock', 'How I made the gear train')];
+  }
+  if (u.host === 'api2.marginalia-search.com') return [200, 'application/json', JSON.stringify({ results: [{ url: 'https://old.example/harbour', title: 'The harbour', description: 'About the harbour wall' }] })];
+  if (u.href.startsWith('https://docs.tide.example/gears')) return [200, ...html('Gears of a tide clock', '<h2>Ratio</h2><p>The gear ratio of a tide clock is chosen so that the hand turns once in 12 hours and 25 minutes, which is half a lunar day.</p><h2>Oil</h2><p>The bearings want a drop of whale-free clock oil every five years, and never the oil that is sold for door hinges.</p>')];
+  if (u.host === 'blog.example') return [200, ...html('My tide clock', '<p>I cut the gear train of my tide clock from brass with a ratio that I found by trying, and it took me most of the winter to finish it.</p>')];
+  if (u.host === 'old.example') return [200, ...html('The harbour', '<p>The harbour has a wall of granite blocks, and every question about the harbour ends at that wall when the tide is out.</p>')];
+  if (u.host === 'shut.example') return [403, 'text/html', 'Forbidden'];
+  return [404, 'application/json', '{}'];
+};
+
 http.createServer((req, res) => {
+  if (req.url.startsWith('/web/')) {
+    if (!/^ghost-harness\//.test(req.headers['user-agent'] ?? '')) complain('the search hides who it is');
+    if (req.headers.authorization) complain('the key went to a website');
+    const [status, type, body] = site(new URL('https://' + req.url.slice(5)));
+    res.writeHead(status, { 'content-type': type }).end(body);
+    return;
+  }
   if (req.url === '/problems') { res.end(JSON.stringify(problems)); return; }
   let body = '';
   req.setEncoding('utf8');
@@ -193,6 +253,7 @@ http.createServer((req, res) => {
     seen.set(session, q);
 
     const n = (tries.get(session) ?? 0) + 1; tries.set(session, n);
+    if (name === 'outage' && n === 1) { res.writeHead(400, { 'content-type': 'application/json' }).end('{"error":{"message":"out of order"}}'); return; }
     if (name === 'flaky' && n === 1) { res.writeHead(503, { 'content-type': 'application/json' }).end('{"error":{"message":"overloaded"}}'); return; }
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     const send = (delta, finish = null) => res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
@@ -211,9 +272,9 @@ http.createServer((req, res) => {
       const fresh = m.slice(at + 1), results = fresh.filter((x) => x.role === 'tool').map((x) => text(x.content));
       const images = fresh.flatMap((x) => Array.isArray(x.content) ? x.content : []).filter((p) => p.type === 'image_url').length;
       const weight = JSON.stringify(fresh).length;
-      const now = { results, images, weight, said: at >= 0 ? text(m[at].content) : '', system: m[0].content, last: text(m.at(-1).content) };
+      const now = { results, images, weight, said: at >= 0 ? text(m[at].content) : '', thought: at >= 0 ? m[at].reasoning_content ?? '' : '', system: m[0].content, last: text(m.at(-1).content) };
       if (typeof reply.calls === 'function') reply = { ...reply, calls: reply.calls(now) };
-      if (reply.expect && !reply.expect({ results, images, weight, said: at >= 0 ? text(m[at].content) : '', system: m[0].content, last: text(m.at(-1).content) })) complain(`${name}: step ${step} got something unexpected: ${JSON.stringify(results).slice(0, 700)} / ${text(m.at(-1).content).slice(0, 300)}`);
+      if (reply.expect && !reply.expect(now)) complain(`${name}: step ${step} got something unexpected: ${JSON.stringify(results).slice(0, 700)} / ${text(m.at(-1).content).slice(0, 300)}`);
     }
     const speed = +(process.env.FAKE_DELAY ?? 0);
     for (const w of (reply.think ?? '').match(/\s*\S+/g) ?? []) { send({ reasoning_content: w }); if (speed) await pause(speed); }

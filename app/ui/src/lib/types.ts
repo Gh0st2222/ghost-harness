@@ -1,6 +1,6 @@
 export type Mode = 'plan' | 'ask' | 'auto' | 'full';
 export interface Settings {
-  provider: string; custom_url: string; model: string; effort: string; mode: Mode; theme: string; text_size: number; notify: boolean; web_search: boolean;
+  provider: string; custom_url: string; model: string; effort: string; mode: Mode; theme: string; text_size: number; notify: boolean; web_search: boolean; paid_search: boolean;
   final_check: boolean; code_check: boolean; keep_awake: boolean; real_input: boolean; compact_at: number; shell_timeout: number; allowed_apps: string[]; allowed_commands: Record<string, string[]>;
   mcp: Record<string, unknown>; allowed_tools: Record<string, string[]>; undo_days: number; recent_projects: string[];
 }
@@ -11,6 +11,8 @@ export interface Meta {
   plan: PlanItem[]; total: Usage; context: number; running?: boolean; waiting?: boolean;
   /** Set when the session works in its own copy of `of`. Then `project` is the folder in the copy. */
   copy: { of: string; root: string; branch: string } | null;
+  /** The user is asleep and Ghost goes on by itself. `limit` and `start` are dollars, `rest` is when it goes on after a pause. */
+  away: { since: number; limit: number; start: number; rounds: number; rest: number } | null;
 }
 export interface Call { id: string; name: string; args: string }
 export interface FileStat { path: string; added: number; removed: number; kind: string }

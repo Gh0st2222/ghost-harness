@@ -23,14 +23,15 @@
   $effect(() => { out; if (tail && running) tail.scrollTop = tail.scrollHeight; });
 </script>
 
-<div class="step" class:running class:bad={result && !result.ok && !v?.skipped}>
+<div class="step" class:running class:bad={result && !result.ok && !v?.skipped && call.name !== 'finish'}>
   <div class="top"><button class="line" onclick={() => (open = !open)} aria-expanded={open}>
     <span class="i"><Icon name={l.icon} size={15} /></span>
     <span class="verb">{l.verb}</span>
     {#if l.what}<span class="what cut" class:mono={l.code}>{l.what}</span>{/if}
     {#if v?.patch != null && result?.ok}<span class="mono n"><i class="a">+{v.added}</i> <i class="d">−{v.removed}</i></span>{/if}
+    {#if call.name === 'search' && v?.read}<span class="note plain">{many(v.read, 'page')} read</span>{/if}
     {#if errors.length}<span class="note">{many(errors.length, 'new error')}</span>{/if}
-    {#if refused}<span class="note">you refused</span>{:else if v?.skipped}<span class="note plain">skipped</span>{:else if result && !result.ok}<span class="note">{call.name === 'shell' && v?.exit != null ? `exit code ${v.exit}` : 'failed'}</span>{/if}
+    {#if refused}<span class="note">{v?.absent ? 'needed you' : 'you refused'}</span>{:else if v?.skipped}<span class="note plain">skipped</span>{:else if result && !result.ok && call.name !== 'finish'}<span class="note">{call.name === 'shell' && v?.exit != null ? `exit code ${v.exit}` : 'failed'}</span>{/if}
     {#if v?.background}<span class="note" class:plain={!job || job.running || job.stopped || job.exit === 0}>{!job || job.running ? 'in the background' : job.stopped ? 'stopped' : job.exit === 0 ? 'finished in the background' : `exit code ${job.exit}`}</span>{/if}
     {#if result && result.ms > 2000}<span class="ms">{span(result.ms)}</span>{/if}
     <span class="chev" class:open><Icon name="right" size={13} /></span>
@@ -49,7 +50,7 @@
       {:else if call.name === 'agent'}
         <div class="pad"><p class="ask">{a.prompt}</p>{#if result}<div class="md">{@html render(out)}</div>{:else}<pre class="select out">{helpers.join('\n')}</pre>{/if}</div>
       {:else if call.name === 'search' && v?.results}
-        <ul class="pad">{#each v.results as r}<li><button class="link" onclick={() => app.do('open_link', { url: r.url })}>{r.title || r.url}</button> <small>{r.url}</small></li>{/each}</ul>
+        <ul class="pad found">{#each v.results as r}<li><button class="link" onclick={() => app.do('open_link', { url: r.url })}>{r.title || r.url}</button><small class="cut">{r.url.replace(/^https?:\/\/(www\.)?/, '')}{r.date ? `, ${r.date}` : ''}{r.read === false ? ', not opened' : ''}</small></li>{/each}</ul>
       {:else}
         {#if !result && call.name !== 'plan'}<pre class="select out">{JSON.stringify(a, null, 2)}</pre>{/if}
         {#if result?.images.length}<div class="pad pics">{#each result.images as p}<Pic path={p} wide />{/each}</div>{/if}
@@ -84,6 +85,7 @@
   .out { padding: 9px 13px; color: var(--soft); }
   .tail { margin: 1px 0 7px 23px; max-height: 92px; overflow: hidden; color: var(--faint); }
   .pad { padding: 11px 13px; margin: 0; }
+  .found li { display: flex; align-items: baseline; gap: 10px; min-width: 0; } .found .link { flex: none; max-width: 65%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pics { display: grid; gap: 8px; justify-items: start; padding-bottom: 2px; }
   .ask { margin: 0 0 11px; padding-bottom: 11px; border-bottom: 1px solid var(--line); color: var(--soft); white-space: pre-wrap; }
   ul { list-style: none; display: grid; gap: 6px; }

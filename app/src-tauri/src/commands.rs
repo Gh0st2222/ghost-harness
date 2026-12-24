@@ -33,7 +33,7 @@ fn e(x: impl std::fmt::Display) -> String {
 
 pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
-        boot, sessions, open_session, create_session, delete_session, fork_session, export_session, search_sessions, spent, change_session, send, steer, stop, clear_queue, take_back, show_picture, job_output, stop_job, clear_jobs, set_aside, answer, compact, rewind, changes, restore, repo, folder_repo, commit, push, suggest_commit, merge_copy, copy_state, save_settings, set_key, test_connection, models, mcp_status, extras, files,
+        boot, sessions, open_session, create_session, delete_session, fork_session, export_session, search_sessions, spent, change_session, send, set_away, stop, clear_queue, take_back, show_picture, job_output, stop_job, clear_jobs, set_aside, answer, compact, rewind, changes, restore, repo, folder_repo, commit, push, suggest_commit, merge_copy, copy_state, save_settings, set_key, test_connection, models, mcp_status, extras, files,
         read_image, load_image, watch_screen, release_screen, browser_input, browser_open, browser_window, open_term, write_term, resize_term, close_term, open_path, open_link, memory, save_memory, ready, quit
     ]
 }
@@ -142,9 +142,10 @@ async fn send(app: State<'_, App>, id: String, text: String, images: Vec<Sent>) 
     app.engine.send(&id, text, images).map_err(e)
 }
 
+/// `limit` is what it may cost in dollars, 0 for no limit. None means the user is back.
 #[tauri::command]
-async fn steer(app: State<'_, App>, id: String) -> Res<()> {
-    app.engine.steer(&id).map_err(e)
+async fn set_away(app: State<'_, App>, id: String, limit: Option<f64>) -> Res<()> {
+    app.engine.set_away(&id, limit).map_err(e)
 }
 
 #[tauri::command]

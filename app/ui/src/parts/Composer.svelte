@@ -33,6 +33,21 @@
   let newMode = $state<Mode>(app.settings.mode);
   let newEffort = $state(app.settings.effort);
   let newModel = $state(app.settings.model);
+  /** Chosen on the start page, before there is a session. */
+  let newAway = $state<number | null>(null);
+  let width = $state(0);
+  const away = $derived(app.meta ? app.meta.away : newAway === null ? null : { since: 0, limit: newAway, start: 0, rounds: 0, rest: 0 });
+  const sleep = (limit: number | null) => (app.meta ? app.sleep(limit) : (newAway = limit));
+  const night = $derived.by(() => {
+    if (!away) return '';
+    const cost = app.meta ? money(Math.max(0, app.meta.total.cost - away.start)) : '';
+    const parts = [
+      away.rest ? `waits until ${new Date(away.rest).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '',
+      away.rounds ? `sent on ${away.rounds === 1 ? 'once' : `${away.rounds} times`}` : '',
+      cost ? (away.limit ? `${cost} of $${away.limit}` : cost) : away.limit ? `up to $${away.limit}` : '',
+    ];
+    return parts.filter(Boolean).join(', ');
+  });
   const live = $derived(app.now);
   const mode = $derived(app.meta?.mode ?? newMode);
   const effort = $derived(app.meta?.effort ?? newEffort);
@@ -131,8 +146,7 @@
     } else insert(m.put!, from);
   }
 
-  /** With `now`, the agent breaks off what it is writing and reads the message first. */
-  async function send(now = false) {
+  async function send() {
     const t = text.trim();
     if ((!t && !images.length) || sending) return;
     if (!app.hasKey) return ((app.section = 'account'), void (app.dialog = 'settings'));
@@ -142,14 +156,12 @@
     const pics = images.map((p) => ({ data: p.src.slice(p.src.indexOf(',') + 1), path: p.path }));
     text = '';
     images = [];
-    const working = live.running;
     app.keepDraft(where, '', []);
-    if (!(await app.send(t || 'Look at this.', pics, { mode: newMode, effort: newEffort, model: newModel }))) {
+    if (!(await app.send(t || 'Look at this.', pics, { mode: newMode, effort: newEffort, model: newModel }, app.meta ? null : newAway))) {
       // The start page may have given way to the new session by now.
       if (gone) app.draft = keep;
       else ({ text, images } = keep);
     }
-    else if (now && working) app.steer();
     sending = false;
   }
 
@@ -171,7 +183,7 @@
     }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      send(e.ctrlKey);
+      send();
     } else if (e.key === 'Escape' && live.running) {
       if (Date.now() - lastEsc < 900) app.do('stop', { id: app.meta!.id });
       else app.say(ESC_HINT);
@@ -202,14 +214,21 @@
     {#each live.queue as q, i}
       <div>
         <span class="cut grow">{q.text}{#if q.pictures}<small> with {many(q.pictures, 'picture')}</small>{/if}</span>
-        {#if !i}{#if live.steering}<small>Joins as soon as this step ends</small>{:else}<small>Joins at the next step</small><button class="btn small quiet" title="It breaks off what it is writing and reads this first" onclick={() => app.steer()}>Tell it now</button>{/if}{/if}
+        {#if !i}<small title="It finishes its thought first, and a long command goes on in the background">It reads this before its next step</small>{/if}
         <button class="icon" aria-label="Take back and edit" title="Take back and edit" onclick={() => app.takeBack(i)}><Icon name="pencil" size={13} /></button>
         <button class="icon" aria-label="Discard this message" title="Discard" onclick={() => app.do('take_back', { id: app.meta!.id, at: i })}><Icon name="close" size={13} /></button>
       </div>
     {/each}
   </div>
 {/if}
-<div class="box" class:over class:home>
+{#if away}
+  <div class="night" role="status">
+    <Icon name="moon" size={14} />
+    <span class="grow cut">Ghost keeps working until everything is finished</span>{#if night}<small>{night}</small>{/if}
+    <button class="btn small" title="Ghost finishes what it is doing and then stops as usual" onclick={() => sleep(null)}>{app.meta ? 'I’m back' : 'Turn off'}</button>
+  </div>
+{/if}
+<div class="box" class:over class:home bind:clientWidth={width}>
   {#if menu}
     <div class="pop float" role="listbox">
       {#each menu.items as m, i}
@@ -231,6 +250,9 @@
     {#if offered.length > 1}
       <Menu up cls="pick model" label="Model" items={offered.map((m) => ({ name: m.name, about: `${m.vision ? 'Sees pictures' : 'No pictures'}, $${m.price_in} in, $${m.price_out} out`, on: m.id === model?.id, pick: () => (app.meta ? app.change({ model: m.id }) : (newModel = m.id)) }))}><span class="cut">{model?.name ?? 'Model'}</span><Icon name="down" size={12} /></Menu>
     {/if}
+    {#if !away}
+      <Menu up cls="pick" label="I’m sleeping: Ghost keeps working until everything is finished" items={[1, 3, 10, 0].map((n) => ({ name: n ? `Spend up to $${n}` : 'No spending limit', about: n === 1 ? 'Ghost works on until everything you asked for is finished' : n ? undefined : 'It still stops when it gets nowhere', pick: () => void sleep(n) }))}><Icon name="moon" size={14} />{#if width > 560}<span class="sleep">I’m sleeping</span>{/if}</Menu>
+    {/if}
     <span class="grow"></span>
     {#if app.meta && app.meta.context > 0}
       <span class="use" title="{tokens(app.meta.context)} tokens in this conversation. It is condensed at {tokens(limit)}.&#10;This session cost about {money(app.meta.total.cost)}.{(model?.factor ?? 1) > 1 ? `&#10;Busy hours: prices are ${model!.factor} times higher right now.` : ''}">
@@ -241,8 +263,7 @@
     {#if live.running && !text.trim()}
       <button class="go" aria-label="Stop" title="Stop (Esc twice, or Ctrl+Alt+Esc from anywhere)" onclick={() => app.do('stop', { id: app.meta!.id })}><Icon name="stop" /></button>
     {:else}
-      {#if live.running}<button class="btn small now" title="It breaks off what it is writing and reads this first (Ctrl+Enter)" disabled={sending} onclick={() => send(true)}>Tell it now</button>{/if}
-      <button class="go" aria-label="Send" title={live.running ? 'Send for its next step (Enter)' : 'Send (Enter)'} disabled={(!text.trim() && !images.length) || sending} onclick={() => send()}><Icon name="up" /></button>
+      <button class="go" aria-label="Send" title={live.running ? 'Send. It finishes its thought, then reads this (Enter)' : 'Send (Enter)'} disabled={(!text.trim() && !images.length) || sending} onclick={() => send()}><Icon name="up" /></button>
     {/if}
   </div>
 </div>
@@ -258,8 +279,10 @@
   .bar :global(.pick:hover), .bar :global(.pick.open) { background: var(--hover); color: var(--text); }
   .bar :global(.pick.full) { color: var(--warn); }
   .bar :global(.model) { min-width: 0; max-width: 190px; } @media (max-width: 640px) { .bar :global(.model) { display: none; } }
+  .bar .sleep { white-space: nowrap; }
+  .night { display: flex; align-items: center; gap: 10px; margin: 0 12px; padding: 5px 6px 5px 13px; min-height: 38px; border: 1px solid var(--line); border-bottom: 0; background: var(--light-wash); color: var(--text); } .night > :global(svg) { color: var(--light-text); flex: none; }
+  .night small { flex: none; margin-right: 4px; font-variant-numeric: tabular-nums; }
   .go { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--button); color: var(--button-text); margin-left: 8px; flex: none; }
-  .now { margin-left: 8px; }
   .go:disabled { background: var(--press); color: var(--faint); opacity: 1; }
   .use { display: flex; align-items: center; gap: 7px; color: var(--faint); font-size: 0.93em; font-variant-numeric: tabular-nums; }
   circle { fill: none; stroke: var(--line-strong); stroke-width: 2; } circle.f { stroke: var(--soft); transform: rotate(-90deg); transform-origin: center; }

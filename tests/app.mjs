@@ -13,7 +13,7 @@ writeFileSync(`${dir}/.ghost-test`, '');
 writeFileSync(`${project}/notes.txt`, 'hello from notes\n');
 // Notifications off: these runs would show them on the user's desktop, and under PowerShell's name, since only an installed Ghost has its own.
 writeFileSync(`${home}/settings.json`, JSON.stringify({ notify: false, recent_projects: [project.replaceAll('/', '\\')] }));
-const env = { ...process.env, GHOST_QUIET: process.env.SHOW_AT ?? '1', GHOST_HOME: home, GHOST_BASE_URL: `http://127.0.0.1:${fake}`, WEBVIEW2_USER_DATA_FOLDER: `${dir}/webview`,
+const env = { ...process.env, GHOST_QUIET: process.env.SHOW_AT ?? '1', GHOST_HOME: home, GHOST_BASE_URL: `http://127.0.0.1:${fake}`, GHOST_SEARCH_URL: `http://127.0.0.1:${fake}/web`, WEBVIEW2_USER_DATA_FOLDER: `${dir}/webview`,
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-allow-origins=* --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion` };
 if (!process.env.NO_KEY) env.GHOST_API_KEY = 'test-key';
 const model = spawn('node', ['tests/fake-model.mjs', String(fake)], { env: { ...process.env, FAKE_DELAY: process.env.FAKE_DELAY ?? '4' } });
@@ -52,7 +52,7 @@ export const t = {
   problems: async () => JSON.parse(await (await fetch(`http://127.0.0.1:${fake}/problems`)).text()),
 };
 try { await t.until("document.querySelector('.shell')"); await (await import(pathToFileURL(script).href)).default(t); } catch (e) { console.log('FAIL', e.message); t.bad++; }
-const p = await t.problems(); if (p.length) console.log('model server:', p);
+const p = await t.problems(); if (p.length) (console.log('model server:', p), (t.bad += p.length));
 if (errors.length) console.log('page errors:', [...new Set(errors)]);
 console.log(`${t.bad} problems`);
 stop(); process.exit(t.bad ? 1 : 0);

@@ -5,7 +5,8 @@ use crate::engine::{Ask, Engine, Kind, Live};
 use crate::history::PlanItem;
 use crate::perm::{self, Verdict};
 use crate::util::{clip, is_inside, resolve, show};
-use crate::{check, document, instructions, secrets, shell};
+use crate::search::Question;
+use crate::{check, document, instructions, secrets, shell, web};
 use ghost_browser::Spot;
 use ghost_screen::{Act, Button, Target};
 use serde_json::{json, Value};
@@ -58,6 +59,11 @@ fn tool(name: &str, about: &str, props: Value, required: &[&str]) -> Value {
     json!({"type": "function", "function": {"name": name, "description": about, "parameters": {"type": "object", "properties": props, "required": required}}})
 }
 
+/// How the agent ends its work while the user is asleep.
+pub fn finish() -> Value {
+    tool("finish", "Only while the user is asleep and the app keeps sending you on: say that you're finished. Call it when everything they asked for is done and checked, or when only they can solve what is left. Then write your report.", json!({"state": {"type": "string", "enum": ["done", "blocked"], "description": "blocked when something is left that only the user can solve"}}), &["state"])
+}
+
 pub fn definitions(vision: bool, web_search: bool) -> Vec<Value> {
     let s = |d: &str| json!({"type": "string", "description": d});
     let n = |d: &str| json!({"type": "integer", "description": d});
@@ -74,7 +80,8 @@ pub fn definitions(vision: bool, web_search: bool) -> Vec<Value> {
         tool("ask", "Ask the user to decide something you can't find out yourself. They can also answer in their own words.", json!({"question": s("One clear question that makes sense on its own"), "options": {"type": "array", "items": {"type": "object", "properties": {"label": s("Short choice. Put the one you recommend first"), "detail": s("What it means or costs")}, "required": ["label"]}}, "multiple": b("Allow several choices")}), &["question", "options"]),
         tool("agent", "Give a self-contained job to a helper with its own context. It knows nothing about this conversation, so include paths, facts, limits and what to report. Several calls in one message run at the same time.", json!({"title": s("3 to 6 words for the user"), "prompt": s("The complete job"), "kind": {"type": "string", "enum": ["explore", "work"], "description": "explore only looks and is safe to run in parallel. work may change files."}}), &["title", "prompt", "kind"]),
         tool("skill", "Load one guide by name, or look for guides first. search and category return names with a one-line description, not the guides themselves.", json!({"name": s("Guide to load in full"), "search": s("Words describing the task"), "category": s("List the guides of one category")}), &[]),
-        tool("fetch", "Download a web page or text file and return it as Markdown. For pages that need clicking or a login, use browser.", json!({"url": s("Address")}), &["url"]),
+        tool("fetch", "Read a web page, PDF or text file as Markdown. For pages that need clicking or a login, use browser.", json!({"url": s("Address"), "find": s("Return only the parts about this, in a few words. Saves a lot on long pages")}), &["url"]),
+        finish(),
         tool("remember", "Save a fact for later sessions: a preference the user stated, or something about this project that took effort to learn. Not for things the files already show.", json!({"note": s("One fact in a sentence, with the reason if there is one"), "about": {"type": "string", "enum": ["user", "project"]}}), &["note", "about"]),
         tool("browser", "Use your private browser. Each action returns the page's text with numbered controls, and a picture. Use `element` with a number from the newest result, or `x` and `y` in the picture.\nopen(url) look(full) click(element|x,y, double, right) hover type(element, text, clear, submit) key(keys, such as \"ctrl+a\" or \"enter\") scroll(dy: notches, positive is down) drag(element|x,y to to_element|to_x,to_y) back forward reload resize(width, height, dark) script(code: JavaScript, returns its value) console(messages and failed requests)",
             json!({"action": {"type": "string", "enum": ["open", "look", "click", "hover", "type", "key", "scroll", "drag", "back", "forward", "reload", "resize", "script", "console"]}, "url": s(""), "element": n(""), "x": n(""), "y": n(""), "to_element": n(""), "to_x": n(""), "to_y": n(""), "text": s("Text to type. For a dropdown, the option to choose"), "clear": b("Replace what the field contains. Default true"), "submit": b("Press Enter afterwards"), "keys": s(""), "dx": n(""), "dy": n(""), "double": b(""), "right": b(""), "full": b("Picture of the whole page"), "width": n(""), "height": n(""), "dark": b(""), "code": s("")}), &["action"]),
@@ -84,9 +91,20 @@ pub fn definitions(vision: bool, web_search: bool) -> Vec<Value> {
             json!({"action": {"type": "string", "enum": ["apps", "attach", "launch", "look", "click", "type", "set", "key", "scroll", "drag", "wait", "release"]}, "window": n("Window id from apps"), "app": s("Program name or path"), "args": s("Arguments for the program"), "element": n(""), "x": n(""), "y": n(""), "to_element": n(""), "to_x": n(""), "to_y": n(""), "text": s(""), "keys": s(""), "dx": n(""), "dy": n(""), "double": b(""), "right": b(""), "ms": n(""), "real": b("Last resort when background input has no effect: borrows the real mouse and keyboard for a moment. The user is asked.")}), &["action"]));
     }
     if web_search {
-        all.push(tool("search", "Search the web. Returns up to 8 results with passages. Leave private details out of the query.", json!({"query": s("What to look for")}), &["query"]));
+        all.push(tool("search", "Search the web. It asks several sources, reads the best pages and returns the passages that answer the query, with address and date. Use it for anything you don't know for certain or that may have changed: versions, APIs, error messages, facts, news. One question at a time. For a page you already know, use fetch.", json!({
+            "query": s("The question in a few exact words, with names and versions. Put an error message or a phrase that must appear word for word in quotes. Never include private details"),
+            "also": {"type": "array", "items": {"type": "string"}, "description": "Up to 2 other wordings of the same question. Only when the first search found too little"},
+            "kind": {"type": "string", "enum": ["web", "code", "packages", "papers", "news"], "description": "code adds Stack Overflow, Microsoft Learn and MDN. packages adds npm, crates.io and GitHub. papers adds research. Default: web"},
+            "sites": {"type": "array", "items": {"type": "string"}, "description": "Only these sites, for example [\"docs.rs\", \"learn.microsoft.com\"]"},
+            "recent": {"type": "string", "enum": ["day", "week", "month", "year"], "description": "Only pages from this last stretch of time"}
+        }), &["query"]));
     }
     all
+}
+
+/// Calls whose effect undo takes back.
+pub fn changes_files(name: &str) -> bool {
+    matches!(name, "write" | "edit")
 }
 
 /// Whether calls of this tool may run side by side.
@@ -124,6 +142,7 @@ pub async fn run(c: &Ctx, name: &str, a: &Value) -> Output {
         "process" => process(c, a).await,
         "plan" => plan(c, a).await,
         "ask" => ask(c, a).await,
+        "finish" => c.engine.finish(&c.live, a["state"] == "blocked").map(Output::ok).map_err(Output::fail),
         "agent" => match (text(a, "title"), text(a, "prompt")) {
             (Ok(t), Ok(p)) => Ok(c.engine.clone().helper(c, t, p, a["kind"] != "work").await),
             (Err(e), _) | (_, Err(e)) => Err(e),
@@ -160,6 +179,9 @@ async fn permit(c: &Ctx, v: Verdict, ask: Ask) -> Result<bool, Output> {
             let r = c.engine.ask(&c.live, Ask { reason: why, call: c.call.clone(), ..ask }, &c.cancel).await;
             if r.allow {
                 return Ok(r.always);
+            }
+            if r.absent {
+                return Err(Output::fail("This needs the user's OK, and they're asleep, so it wasn't done. Don't look for a way around it. Reach the goal in a way that needs no permission if there is one. Otherwise leave this part, go on with the rest, and name it in your report.").view(json!({"refused": true, "absent": true})));
             }
             let note = if r.note.is_empty() { String::new() } else { format!(" They said: {}", r.note) };
             Err(Output::fail(format!("The user refused this.{note}")).view(json!({"refused": true})))
@@ -617,15 +639,33 @@ async fn shell_run(c: &Ctx, a: &Value) -> Out {
         return Ok(Output { ok: up, ..Output::ok(format!("{} Id: {}.\n{}", if up { "Running in the background.".into() } else { format!("It {} right away.", p.state()) }, p.id, first.trim())) }.view(json!({"background": p.id})));
     }
     let limit = int(a, "timeout").map(|t| if t > 5000 { t / 1000 } else { t }).unwrap_or(c.engine.settings().shell_timeout as i64).clamp(1, 1800) as u64;
-    let aside = c.steer.child_token();
+    let aside = CancellationToken::new();
     c.live.asides.lock().unwrap().insert(c.call.clone(), aside.clone());
-    let r = c.live.shells.run(cmd, about, &cwd, Duration::from_secs(limit), &c.cancel, &aside, on).await;
+    let r = {
+        let run = c.live.shells.run(cmd, about, &cwd, Duration::from_secs(limit), &c.cancel, &aside, on);
+        tokio::pin!(run);
+        // A message from the user doesn't wait for a long command. A short one gets the time to finish.
+        let mail = async {
+            c.steer.cancelled().await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            if !c.live.has_mail() {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::select! {
+            r = &mut run => r,
+            _ = mail => {
+                aside.cancel();
+                run.await
+            }
+        }
+    };
     c.live.asides.lock().unwrap().remove(&c.call);
     let r = r?;
     if let Some(id) = r.moved {
         quiet.store(false, SeqCst);
         c.engine.follow(&c.live, &id);
-        let why = if c.steer.is_cancelled() { "The user sent a message, so the command goes on in the background" } else { "The user moved the command to the background, so you can go on. It" };
+        let why = if c.live.has_mail() { "The user sent a message, so the command goes on in the background" } else { "The user moved the command to the background, so you can go on. It" };
         let so_far = shell::for_model(&r.text, &crate::history::dir(&c.live.id).join("output"));
         return Ok(Output::ok(format!("{}\n(Still running. {why} and no longer has a time limit. Id: {id}. You'll be told when it ends. Use process to read its output or stop it.)", so_far.trim_start_matches('\n'))).view(json!({"background": id})));
     }
@@ -699,6 +739,9 @@ async fn ask(c: &Ctx, a: &Value) -> Out {
     ask.view = json!({"options": a["options"], "multiple": flag(a, "multiple")});
     ask.call = c.call.clone();
     let r = c.engine.ask(&c.live, ask, &c.cancel).await;
+    if r.absent {
+        return Err(Output::fail("The user is asleep and can't answer. If this can be changed later, take the option that fits their request best and say so in your report. If it can't, leave this part and go on with the rest.").view(json!({"refused": true, "absent": true})));
+    }
     if !r.allow {
         return Err(Output::fail("The user closed the question without answering. Go on with your best judgment, or stop if you can't."));
     }
@@ -750,45 +793,57 @@ async fn fetch(c: &Ctx, a: &Value) -> Out {
         return Err(Output::fail("Only http and https addresses work here."));
     }
     permit_site(c, url).await?;
-    let res = c.engine.provider.http.get(url).header("Accept", "text/html,text/markdown,application/json,text/plain,*/*").timeout(Duration::from_secs(30)).send().await.map_err(|e| Output::fail(format!("The page can't be reached: {}", if e.is_timeout() { "it took too long" } else { "connection failed" })))?;
-    let status = res.status();
-    let kind = res.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    if res.content_length().is_some_and(|n| n > 10_000_000) {
-        return Err(Output::fail("The file is larger than 10 MB. Download it with shell if you need it."));
-    }
-    if !(kind.contains("text") || kind.contains("json") || kind.contains("xml") || kind.contains("javascript") || kind.is_empty()) {
-        return Err(Output::fail(format!("This is {kind}, not text.")));
-    }
-    let body = res.text().await.map_err(|_| Output::fail("The download was interrupted."))?;
-    let md = if kind.contains("html") {
-        let c = htmd::HtmlToMarkdown::builder().skip_tags(vec!["script", "style", "nav", "footer", "noscript", "svg", "iframe", "form"]).build();
-        c.convert(&body).unwrap_or(body)
-    } else {
-        body
+    let read = tokio::select! {
+        r = web::read(&c.engine.provider.http, url, Duration::from_secs(30)) => r,
+        _ = c.cancel.cancelled() => return Err(Output::fail("Stopped by the user.")),
     };
-    let md = md.lines().map(str::trim_end).collect::<Vec<_>>().join("\n").replace("\n\n\n", "\n\n");
-    Ok(Output { ok: status.is_success(), ..Output::ok(format!("{url} (HTTP {})\n\n{}", status.as_u16(), clip(md.trim(), 45_000))) })
+    let p = read.map_err(|e| Output::fail(format!("{url} can't be read: {e}{}", if e.contains("programs") || e.contains("browser") { ". Open it with browser. If the page then asks whether you are human, leave that to the user: they can answer it in the Browser tab." } else { "" })))?;
+    let head = format!("{}\n{}{}\n\n", p.title, p.url, p.date.as_ref().map(|d| format!(" ({d})")).unwrap_or_default());
+    let view = json!({"url": p.url, "title": p.title});
+    let Some(find) = a["find"].as_str().filter(|f| !f.trim().is_empty()) else {
+        return Ok(Output::ok(format!("{head}{}", clip(&p.text, 45_000))).view(view));
+    };
+    let mut pages = vec![(p.title.clone(), web::passages(&p.text))];
+    web::Wanted::new(find).score(&mut pages);
+    let best = web::best(&pages[0].1, 9000, 8);
+    if best.is_empty() {
+        return Ok(Output::ok(format!("{head}Nothing on this page matches \"{find}\". It begins like this:\n\n{}", clip(&p.text, 2500))).view(view));
+    }
+    Ok(Output::ok(format!("{head}The parts about \"{find}\", from {} characters. Leave out find for the whole page.\n\n{}", p.text.len(), web::joined(&best))).view(view))
 }
 
 async fn search(c: &Ctx, a: &Value) -> Out {
-    let q = clip(text(a, "query")?.trim(), 490);
+    // A single text instead of a list is fine too.
+    let list = |k: &str| -> Vec<String> { a[k].as_array().cloned().unwrap_or_else(|| vec![a[k].clone()]).iter().filter_map(|v| v.as_str()).map(|s| clip(s.trim(), 300)).filter(|s| !s.is_empty()).collect() };
+    let site = |s: String| s.trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("site:").trim_start_matches("www.").trim_end_matches('/').to_lowercase();
+    let q = Question {
+        query: clip(text(a, "query")?.trim(), 400),
+        also: list("also").into_iter().take(2).collect(),
+        kind: a["kind"].as_str().filter(|k| matches!(*k, "web" | "code" | "packages" | "papers" | "news")).unwrap_or("web").into(),
+        sites: list("sites").into_iter().map(site).take(6).collect(),
+        days: match a["recent"].as_str() {
+            Some("day") => 1,
+            Some("week") => 7,
+            Some("month") => 31,
+            Some("year") => 366,
+            _ => 0,
+        },
+    };
+    if let Some(site) = unsafe_site(c, Some("web search".into())) {
+        let mut ask = Ask::new("site", "Search the web".into(), std::iter::once(&q.query).chain(&q.also).cloned().collect::<Vec<_>>().join("\n"));
+        ask.always = "Allow web searches in this session".into();
+        if permit(c, Verdict::Ask("The agent has seen something secret in this session, and a search can carry it away".into()), ask).await? {
+            c.live.sites.lock().unwrap().insert(site);
+        }
+    }
     let s = c.engine.settings();
     // The key belongs to the chosen provider. Only OpenCode's own may go to OpenCode.
-    if !matches!(s.provider.as_str(), "go" | "zen") {
-        return Err(Output::fail("Web search needs an OpenCode connection. Use browser or fetch."));
-    }
-    let key = s.key().ok_or_else(|| Output::fail("Not connected."))?;
-    let res = c.engine.provider.http.post("https://opencode.ai/console/api/websearch").bearer_auth(key).json(&json!({"query": q})).timeout(Duration::from_secs(40)).send().await.map_err(|_| Output::fail("Web search can't be reached."))?;
-    match res.status().as_u16() {
-        200 => {}
-        404 => return Err(Output::fail("Web search is switched off for this account. The user can turn it on in the OpenCode Console under Settings > Workspace. For now, look things up with browser or fetch.")),
-        402 => return Err(Output::fail("The account has no balance for web search. Use browser or fetch.")),
-        n => return Err(Output::fail(format!("Web search failed (HTTP {n}). Use browser or fetch."))),
-    }
-    let v: Value = res.json().await.map_err(anyhow::Error::from)?;
-    let hits = v["results"].as_array().cloned().unwrap_or_default();
-    let list: Vec<String> = hits.iter().map(|r| format!("## {}\n{}\n{}", r["title"].as_str().unwrap_or("(untitled)"), r["url"].as_str().unwrap_or(""), clip(r["content"].as_str().unwrap_or(""), 2500))).collect();
-    Ok(Output::ok(if list.is_empty() { "No results.".into() } else { list.join("\n\n") }).view(json!({"results": hits.iter().map(|r| json!({"title": r["title"], "url": r["url"]})).collect::<Vec<_>>()})))
+    let paid = (s.paid_search && matches!(s.provider.as_str(), "go" | "zen")).then(|| s.key()).flatten();
+    let found = tokio::select! {
+        r = c.engine.search.ask(&q, paid.as_deref()) => r.map_err(Output::fail)?,
+        _ = c.cancel.cancelled() => return Err(Output::fail("Stopped by the user.")),
+    };
+    Ok(Output::ok(found.text).view(json!({"results": found.results, "read": found.read})))
 }
 
 async fn mcp(c: &Ctx, name: &str, a: &Value) -> Out {

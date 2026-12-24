@@ -46,6 +46,8 @@ pub struct Settings {
     pub text_size: u8,
     pub notify: bool,
     pub web_search: bool,
+    /// Ask the provider's own search, which costs money, when the free sources can't help.
+    pub paid_search: bool,
     pub final_check: bool,
     /// The computer doesn't go to sleep while the agent works.
     pub keep_awake: bool,
@@ -78,6 +80,7 @@ impl Default for Settings {
             text_size: 14,
             notify: true,
             web_search: true,
+            paid_search: false,
             final_check: true,
             keep_awake: true,
             code_check: true,

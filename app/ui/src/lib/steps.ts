@@ -41,9 +41,10 @@ export function label(name: string, a: any, r?: ToolEntry, running = false, seen
     case 'process': return { icon: 'terminal', verb: a.action === 'stop' ? t('Stopped a background command', 'Stopping a background command') : t('Checked a background command', 'Watching a background command'), what: '' };
     case 'plan': return { icon: 'list', verb: 'Updated the plan', what: '' };
     case 'ask': return { icon: 'question', verb: t('Asked you', 'Asking you'), what: a.question ?? '' };
+    case 'finish': return { icon: 'moon', verb: r && !r.ok ? 'Wanted to finish, but steps were still open' : a.state === 'blocked' ? 'Stopped, because the rest needs you' : t('Finished everything', 'Finishing'), what: '' };
     case 'agent': return { icon: 'split', verb: t('Helper finished', 'Helper working'), what: a.title ?? '' };
     case 'skill': return a.name ? { icon: 'book', verb: t('Read the guide', 'Reading the guide'), what: a.name, code: true } : { icon: 'book', verb: 'Looked for a guide', what: a.search ?? a.category ?? '' };
-    case 'fetch': return { icon: 'globe', verb: t('Fetched', 'Fetching'), what: host(a.url ?? '') };
+    case 'fetch': return { icon: 'globe', verb: t('Read', 'Reading'), what: host(a.url ?? '') + (a.find ? ` for “${a.find}”` : '') };
     case 'search': return { icon: 'globe', verb: t('Searched the web for', 'Searching the web for'), what: a.query ?? '' };
     case 'remember': return { icon: 'bookmark', verb: 'Saved for later', what: a.note ?? '' };
     case 'browser': {

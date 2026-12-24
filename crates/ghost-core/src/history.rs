@@ -130,6 +130,22 @@ pub struct Meta {
     pub unfinished: Option<String>,
     /// Set when the session works in its own copy of the project. `project` is then the folder in the copy.
     pub copy: Option<crate::git::Copy>,
+    /// The user is asleep, and the agent goes on until it calls `finish`.
+    pub away: Option<Away>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Away {
+    pub since: i64,
+    /// What it may cost at most in dollars, 0 for no limit.
+    pub limit: f64,
+    /// What the session had cost before.
+    pub start: f64,
+    /// How often the agent stopped and was sent on.
+    pub rounds: u32,
+    /// Until when it waits, for example because the provider can't be reached.
+    pub rest: i64,
 }
 
 impl Meta {
@@ -150,7 +166,9 @@ pub fn dir(id: &str) -> PathBuf {
 
 impl Session {
     pub fn load(id: &str) -> anyhow::Result<Self> {
-        let meta: Meta = serde_json::from_slice(&std::fs::read(dir(id).join("meta.json"))?)?;
+        let mut meta: Meta = serde_json::from_slice(&std::fs::read(dir(id).join("meta.json"))?)?;
+        // Nothing starts to work by itself after the app was closed.
+        meta.away = None;
         let log = std::fs::read_to_string(dir(id).join("log.jsonl")).unwrap_or_default();
         // A crash can leave half a line at the end. Skip what doesn't parse.
         let mut entries: Vec<Entry> = log.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();

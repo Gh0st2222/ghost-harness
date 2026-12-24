@@ -19,7 +19,6 @@ export class Live {
   asks = $state<Ask[]>([]);
   queue = $state<Waiting[]>([]);
   /** The waiting messages should be read right away. */
-  steering = $state(false);
   processes = $state<Job[]>([]);
   screen = $state({ app: '', title: '', frame: '' });
   page = $state({ url: '', title: '', frame: '', width: 1280, height: 820, x: -1, y: -1, press: 0 });
@@ -232,7 +231,7 @@ class Store {
     this.save();
   }
 
-  async send(text: string, images: { data: string; path?: string }[], start: Partial<Meta> = {}) {
+  async send(text: string, images: { data: string; path?: string }[], start: Partial<Meta> = {}, away: number | null = null) {
     if (!this.meta) {
       const s = await this.do<any>('create_session', { project: this.project, mode: start.mode, copy: this.apart ? text : null });
       if (!s) return false;
@@ -241,6 +240,8 @@ class Store {
       if (start.effort !== s.meta.effort || start.model !== s.meta.model) await this.change({ effort: start.effort, model: start.model });
       this.settings.recent_projects = [home(s.meta), ...this.settings.recent_projects.filter((p) => p.toLowerCase() !== home(s.meta).toLowerCase())];
     }
+    // Before the message, so it knows from its first step on.
+    if (away !== null) await this.sleep(away);
     this.#keepClosed = false;
     try {
       await invoke('send', { id: this.meta!.id, text, images });
@@ -252,10 +253,9 @@ class Store {
     return true;
   }
 
-  /** Lets the agent read the waiting messages now instead of at its next step. */
-  steer() {
-    this.now.steering = true;
-    this.do('steer', { id: this.meta!.id });
+  /** Ghost goes on by itself until everything is finished. A number is the limit in dollars, 0 is none, and null means the user is back. */
+  async sleep(limit: number | null) {
+    await this.do('set_away', { id: this.meta!.id, limit });
   }
 
   async change(change: Partial<Meta>, id = this.meta?.id) {
@@ -392,7 +392,6 @@ class Store {
         break;
       case 'queue':
         l.queue = e.messages;
-        if (!e.messages.length) l.steering = false;
         break;
       case 'meta':
         if (here) this.meta = e.meta;
@@ -418,7 +417,6 @@ class Store {
       case 'ended':
         l.running = false;
         forget();
-        l.steering = false;
         if (this.toast?.text === ESC_HINT) this.toast = null;
         l.clear();
         l.active = {};

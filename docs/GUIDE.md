@@ -29,9 +29,9 @@ Ghost takes a snapshot around every turn that changes something. The Changes tab
 
 ### Tasks and steering
 
-For longer work Ghost keeps a task list above the message box. It isn't fixed: Ghost adds, rewords and drops tasks as the work changes, and what you add in a message goes into the list. Changed tasks light up for a moment. Click the head of the list to fold it.
+For longer work Ghost keeps a task list above the message box. It isn't fixed: Ghost adds, rewords and drops tasks as the work changes, and what you add in a message goes into the list. Changed tasks light up for a moment. A finished list goes away with your next message, and new work gets a new one. Click the head of the list to fold it.
 
-You can talk to Ghost while it works. **Enter** lets your message join at the next step. **Ctrl+Enter**, or "Tell it now", cuts in: Ghost breaks off what it is writing, reads you, and goes on from there. What it wrote stays, a running command goes on in the background, and steps it hadn't started are skipped.
+You can talk to Ghost while it works: just send a message. Ghost finishes its thought and what it is writing, and still makes the file changes it had decided on. Then it reads you before it runs anything else, and goes on with the work. If a command is running, Ghost gives it five more seconds and then lets it go on in the background. To break Ghost off at once, press Esc twice.
 
 Waiting messages are listed above the box. The pencil takes one back so you can change it, the cross drops it.
 
@@ -91,6 +91,27 @@ Good to know:
 
 For websites it uses its own hidden browser with a separate profile. None of your sign-ins are in it.
 
+## While you sleep
+
+Click **I'm sleeping** below the message box and choose what it may spend. From then on Ghost doesn't stop when it would normally end its turn. It is sent on until it says itself that everything you asked for is finished and checked. Then it writes a report and the mode switches itself off.
+
+- Switch it on or off whenever you like, also while Ghost works. Nothing is interrupted: Ghost hears of it with its next step. After **I'm back** it finishes what it's doing and stops as usual. You can also write to it as always.
+- **Your permissions stay as they are.** What needs your OK waits a minute and a half in case you're still there. After that Ghost leaves it undone, goes on with the rest and names it in the report. Questions it answers itself where the choice can be changed later.
+- It can't say it is finished while its task list has open steps.
+- It stops by itself at your spending limit, or when it stopped three times in a row without doing anything new. The limit goes by Ghost's own estimate of the cost. With a monthly plan it is only a measure of how much was used.
+- When the connection fails or your plan's limit is reached, it waits and tries again, for about six hours in all.
+- Each stretch of work has its own time, cost and undo.
+- The computer stays awake, but closing the lid of a laptop or closing Ghost still ends the work.
+
+## Searching the web
+
+Ghost searches by itself, free and without a key. It asks DuckDuckGo and, depending on the question, sources such as Stack Overflow, Microsoft Learn, MDN, npm, crates.io, GitHub, Wikipedia, OpenAlex and arXiv. Then it opens up to eight of the best pages and gives the model the passages that fit, with address and date. Click a search in the conversation to see which pages it used.
+
+- The words of a search go to these services, so Ghost is told to leave private details out. Once it has seen something secret in a session, it asks before it searches.
+- Ghost says who it is and doesn't get around tests for humans. When DuckDuckGo wants one, Ghost leaves it alone for a few minutes and uses the smaller sources. Results can be thinner then.
+- Some sites don't let programs read their pages. Of those the model sees only the summary.
+- With an OpenCode key you can switch on **Paid search as a reserve** under Settings. It is asked only when DuckDuckGo gives nothing, at $0.01 each, and also has to be switched on in the OpenCode Console.
+
 ## Guides
 
 `skills` holds the guide library, sorted into categories. The model sees only the names. It searches when a task calls for one and loads that one guide, so all 145 guides cost almost nothing. Type `/` and a name to use one yourself. Your own go in `.ghost\skills` in your user folder.
@@ -101,8 +122,7 @@ Ghost also reads `AGENTS.md` and `.agents\skills` in the open project, and `.age
 
 | Keys | Action |
 |---|---|
-| Enter, Shift+Enter | Send, new line. Messages sent while it works join at the next step |
-| Ctrl+Enter | While it works: tell it now. It breaks off what it is writing and reads your message first. A running command goes on in the background |
+| Enter, Shift+Enter | Send, new line. While it works, it finishes its thought and then reads your message |
 | Esc twice | Stop |
 | Ctrl+Alt+Esc | Stop every agent, from any app |
 | Ctrl+K | Go to a session or do something |

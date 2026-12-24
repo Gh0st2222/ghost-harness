@@ -107,7 +107,9 @@ A run against the real model needs your API key, which only you should enter.
 
 - The app is `ghost-app.exe` and the terminal version `ghost.exe`. Windows ignores capitals in file names, so `Ghost.exe` and `ghost.exe` would overwrite each other.
 - A new shell waits for an answer to its first message. The interface has to listen before the shell starts, or the terminal can stay empty.
-- An API key belongs to one provider. Web search is an OpenCode service, so it only runs with an OpenCode key.
+- An API key belongs to one provider. The paid search is an OpenCode service, so it is only asked with an OpenCode key.
+- While the user sleeps, each round is a turn of its own, so it can be undone alone and the final check runs every time. The mode lives in `Meta.away` and is cleared on loading, so nothing starts to work by itself after a restart. `finish` belongs to every session's tools, because adding it later costs the whole cache once.
+- One free search source isn't enough: DuckDuckGo shows a test for humans after a few quick questions. `search.rs` spaces them out, pauses a source that refuses, and joins several lists. The summaries of search results rarely hold the answer, so `web.rs` reads the pages and picks passages. `cargo run -p ghost-core --example search -- check` asks ten real questions with known answers.
 - Edge signs new profiles in to the Windows account on its own. Ghost's browser and the tests switch that off.
 - A snapshot covers the whole project, so restoring one also takes back what the user and other sessions did. Undo now builds a state from only the files the session changed (`undo.rs`).
 - Git leaves `index.lock` behind when it is cut off, and every later snapshot then fails. An old lock is removed, and a failed snapshot is reported instead of an outdated one.
@@ -123,6 +125,6 @@ A run against the real model needs your API key, which only you should enter.
 - Pictures in answers are loaded by the app, never by the page, and never from the web or another computer. A web address would tell its server that the answer was read, and opening a network path signs in there with the user's Windows account.
 - Documents become text through the same numbered lines as any file. PDF pages as pictures come from Windows itself, so no PDF engine is shipped.
 - A session continued from an earlier point takes no undo data along. Two sessions that could undo the same change would undo each other.
-- Steering breaks off the model's message, not the turn. What it wrote so far stays in the history, a running command moves to the background instead of being lost, and calls that hadn't started are skipped. Helpers and open questions are left to finish.
+- A message sent during the work never breaks off the model's reply, and needs no choice between waiting and cutting in. A thought that ends in the middle is of little use to the model, and it starts to wonder what happened. The reply is finished, look-ups and file changes in it still run because undo covers them, and from the first other call on the message is read first. A running command gets five more seconds, then moves to the background instead of being lost, and calls after it are skipped. Helpers and open questions are left to finish.
 - A new window takes the keyboard focus while it is being created. For the tests, position and "never active" are therefore set before the window exists. Anything later lets the user's typing land in the test.
 - Clicks through UI Automation can move the real pointer in older apps, so those controls are driven by window messages.

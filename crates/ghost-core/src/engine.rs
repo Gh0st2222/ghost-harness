@@ -86,6 +86,9 @@ pub struct Answer {
     pub always: bool,
     #[serde(default)]
     pub note: String,
+    /// The user is asleep, so nobody answered.
+    #[serde(skip)]
+    pub absent: bool,
 }
 
 struct Queued {
@@ -113,7 +116,7 @@ pub struct Live {
     cancel: Mutex<CancellationToken>,
     running: AtomicBool,
     queue: Mutex<VecDeque<Queued>>,
-    /// Cancelled when a waiting message should be read right away. Replaced each time the queue is taken.
+    /// Cancelled when a message comes during the work. Replaced each time the queue is taken.
     steer: Mutex<CancellationToken>,
     asks: Mutex<HashMap<String, (Ask, oneshot::Sender<Answer>)>>,
     pub shells: Shells,
@@ -143,6 +146,69 @@ pub struct Live {
     held: AtomicBool,
     /// Running commands by tool call, to move them to the background.
     pub asides: Mutex<HashMap<String, CancellationToken>>,
+    night: Mutex<Night>,
+}
+
+/// What has to be remembered while the user is asleep.
+#[derive(Default)]
+struct Night {
+    /// Told to the model with the next result, because the mode changed in the middle of its work.
+    note: Option<&'static str>,
+    /// Starts the next round.
+    again: Option<String>,
+    /// The agent says that it is finished.
+    done: bool,
+    /// A question went unanswered, so the next ones don't wait for anybody.
+    absent: bool,
+    /// What needed the user.
+    left: Vec<String>,
+    /// Rounds in a row that brought nothing.
+    idle: u32,
+    /// Rounds in a row that ended with an error.
+    fails: u32,
+    /// How often it waited for a background command.
+    waits: u32,
+    /// The limit is reached and it was told to wrap up.
+    closing: bool,
+}
+
+const ASLEEP: &str = "\n\n[Ghost: the user just went to sleep and wants you to keep working by yourself until everything they asked for is finished. Go on as you were. Don't wait for answers: decide what can be changed later yourself, and leave what only they may decide. When all of it is done and checked, call finish.]";
+const AWAKE: &str = "\n\n[Ghost: the user is back. Finish what you're doing and stop as usual when it is done. You don't need finish any more.]";
+/// How long a question waits when the user said they're asleep. They may still be there.
+const GRACE: Duration = Duration::from_secs(90);
+/// How long to wait after an error, by how many came in a row. Together they outlast a plan's limit of five hours.
+const REST: [u64; 6] = [30, 120, 300, 600, 1200, 1800];
+
+/// What the agent did since the last time it stopped.
+struct Round {
+    calls: usize,
+    files: usize,
+    error: Option<String>,
+}
+
+fn last_round(entries: &[Entry]) -> Round {
+    let mut r = Round { calls: 0, files: 0, error: None };
+    let mut ends = 0;
+    for e in entries.iter().rev() {
+        match e {
+            Entry::Turn { files, .. } => {
+                ends += 1;
+                if ends > 1 {
+                    break;
+                }
+                r.files = files.len();
+            }
+            Entry::Tool { .. } => r.calls += 1,
+            Entry::Error { text, .. } => r.error = r.error.or(Some(text.clone())),
+            _ => {}
+        }
+    }
+    r
+}
+
+/// Errors that no waiting will solve.
+fn hopeless(error: &str) -> bool {
+    ["API key", "no usage left", "Global region"].iter().any(|w| error.contains(w))
 }
 
 #[derive(Clone, Default)]
@@ -192,6 +258,10 @@ impl Live {
     pub fn processes(&self) -> Vec<Value> {
         self.shells.all().iter().map(|p| json!({"id": p.id, "about": p.about, "command": p.command, "running": p.running(), "stopped": p.killed(), "exit": *p.exit.lock().unwrap(), "seconds": p.lasted().as_secs()})).collect()
     }
+    /// Whether the user wrote something the agent hasn't read yet.
+    pub fn has_mail(&self) -> bool {
+        !self.queue.lock().unwrap().is_empty()
+    }
     /// Whether something waits that should start the next turn.
     fn waiting(&self) -> bool {
         !self.queue.lock().unwrap().is_empty() || self.wakes.load(Ordering::SeqCst) < WAKES && self.ended.lock().unwrap().iter().any(|id| self.shells.get(id).is_some_and(|p| !p.killed() && !p.told()))
@@ -216,6 +286,7 @@ pub struct Engine {
     live: Mutex<HashMap<String, Arc<Live>>>,
     sink: Sink,
     pub browser: Browser,
+    pub search: crate::search::Search,
     types: Types,
     shadows: Mutex<HashMap<PathBuf, Arc<Shadow>>>,
     servers: tokio::sync::Mutex<HashMap<String, Result<Arc<mcp::Client>, String>>>,
@@ -256,6 +327,7 @@ impl Engine {
             live: Default::default(),
             sink,
             browser,
+            search: Default::default(),
             types: Default::default(),
             shadows: Default::default(),
             servers: Default::default(),
@@ -395,6 +467,7 @@ impl Engine {
             wakes: Default::default(),
             held: Default::default(),
             asides: Default::default(),
+            night: Default::default(),
         });
         self.live.lock().unwrap().insert(live.id.clone(), live.clone());
         live
@@ -466,7 +539,7 @@ impl Engine {
         meta.id = id("ses");
         meta.title = clip(&format!("{} (2)", meta.title), 90);
         (meta.created, meta.updated) = (now_ms(), now_ms());
-        (meta.pinned, meta.archived, meta.unfinished, meta.total) = (false, false, None, Usage::default());
+        (meta.pinned, meta.archived, meta.unfinished, meta.away, meta.total) = (false, false, None, None, Usage::default());
         meta.plan.clear();
         let (from, to) = (history::dir(id_).join("images"), history::dir(&meta.id).join("images"));
         std::fs::create_dir_all(&to)?;
@@ -519,6 +592,11 @@ impl Engine {
     // ---- questions and approvals
 
     pub async fn ask(&self, l: &Live, ask: Ask, cancel: &CancellationToken) -> Answer {
+        let title = if ask.kind == "question" { format!("Question: {}", clip(&ask.title, 200)) } else { format!("{} {}", clip(&ask.title, 120), clip(&ask.detail, 160)) };
+        if l.peek(|s| s.meta.away.is_some()) && l.night.lock().unwrap().absent {
+            l.night.lock().unwrap().left.push(title);
+            return Answer { absent: true, ..Default::default() };
+        }
         let (tx, rx) = oneshot::channel();
         let id = ask.id.clone();
         l.asks.lock().unwrap().insert(id.clone(), (ask.clone(), tx));
@@ -526,10 +604,183 @@ impl Engine {
         let answer = tokio::select! {
             a = rx => a.unwrap_or_default(),
             _ = cancel.cancelled() => Answer { note: "The user stopped the run.".into(), ..Default::default() },
+            _ = self.nobody_there(l) => {
+                l.night.lock().unwrap().left.push(title);
+                Answer { absent: true, ..Default::default() }
+            }
         };
         l.asks.lock().unwrap().remove(&id);
         self.emit(&l.id, Kind::Answered { ask: id });
         answer
+    }
+
+    /// Ends when the user has been asleep long enough for a question to be hopeless.
+    async fn nobody_there(&self, l: &Live) {
+        let grace = std::env::var("GHOST_GRACE").ok().and_then(|s| s.parse().ok()).map_or(GRACE, Duration::from_secs);
+        let mut waited = Duration::ZERO;
+        while waited < grace {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            // Only counts while the mode is on, which can change at any moment.
+            waited = if l.peek(|s| s.meta.away.is_some()) { waited + Duration::from_millis(500) } else { Duration::ZERO };
+        }
+        l.night.lock().unwrap().absent = true;
+    }
+
+    // ---- while the user sleeps
+
+    /// Lets the agent go on by itself until it calls `finish`, or ends that. What it is doing right now isn't touched.
+    pub fn set_away(self: &Arc<Self>, session: &str, limit: Option<f64>) -> anyhow::Result<()> {
+        let l = self.open(session)?;
+        let running = l.running.load(Ordering::SeqCst);
+        let was = l.peek(|s| s.meta.away.is_some());
+        {
+            let mut n = l.night.lock().unwrap();
+            // Switched on and off again before the model heard of it, there is nothing to tell.
+            let unheard = n.note.is_some();
+            // What went unanswered still belongs in the report.
+            *n = Night { left: std::mem::take(&mut n.left), ..Default::default() };
+            if running && !(unheard && was != limit.is_some()) {
+                n.note = Some(if limit.is_some() { ASLEEP } else { AWAKE });
+            }
+        }
+        l.with(|s| {
+            s.meta.away = limit.map(|limit| history::Away { since: now_ms(), limit: limit.max(0.0), start: s.meta.total.cost, ..Default::default() });
+            // Sessions from before this existed don't have the tool yet.
+            if limit.is_some() && !s.meta.system.is_empty() && !s.meta.tools.iter().any(|t| t["function"]["name"] == "finish") {
+                s.meta.tools.push(tools::finish());
+            }
+        });
+        self.send_meta(&l);
+        if limit.is_some() && !running && l.peek(|s| s.entries.iter().any(|e| matches!(e, Entry::User { .. }))) {
+            l.wakes.store(0, Ordering::SeqCst);
+            l.held.store(false, Ordering::SeqCst);
+            l.night.lock().unwrap().again = Some(self.send_on(&l, None));
+            self.start(&l);
+        }
+        Ok(())
+    }
+
+    /// The agent says that everything is finished, or that only the user can help. The error says why it isn't.
+    pub fn finish(&self, l: &Live, blocked: bool) -> Result<String, String> {
+        let (away, open) = l.peek(|s| (s.meta.away.is_some(), s.meta.plan.iter().filter(|p| p.status != "done").map(|p| p.text.clone()).collect::<Vec<_>>()));
+        if !away {
+            return Ok("The user isn't asleep, so this isn't needed. End with your answer as usual.".into());
+        }
+        let mut n = l.night.lock().unwrap();
+        if !blocked && !open.is_empty() && !n.closing {
+            return Err(format!("Your task list still has open steps: {}. Do them. If one no longer applies, take it out with plan. If only the user can solve what is left, call finish with state blocked.", open.iter().take(8).cloned().collect::<Vec<_>>().join("; ")));
+        }
+        n.done = true;
+        let left = if n.left.is_empty() { String::new() } else { format!(" These needed the user while they slept, so name them if they still matter:\n- {}", n.left.join("\n- ")) };
+        Ok(format!("Good. Now write the report they read when they wake up, and call nothing more: what is done, what you ran to check it, what you decided for them, and what is left and why.{left}"))
+    }
+
+    /// What starts the next round. `why` says what happened, if it wasn't just that the agent stopped.
+    fn send_on(&self, l: &Live, why: Option<&str>) -> String {
+        let open = l.peek(|s| s.meta.plan.iter().filter(|p| p.status != "done").map(|p| format!("- [{}] {}", p.status, clip(&p.text, 120))).collect::<Vec<_>>());
+        let running: Vec<String> = l.shells.all().iter().filter(|p| p.running()).map(|p| format!("- {}: {}", p.id, clip(&p.command, 80))).collect();
+        let mut out = String::from("The user is asleep and wants you to keep working by yourself until everything they asked for is finished. The app sends this, not the user.\n");
+        if let Some(w) = why {
+            out.push_str(&format!("\n{w}\n"));
+        }
+        if !open.is_empty() {
+            out.push_str(&format!("\nOpen steps of your task list:\n{}\n", open.join("\n")));
+        }
+        if !running.is_empty() {
+            out.push_str(&format!("\nStill running in the background:\n{}\n", running.join("\n")));
+        }
+        out.push_str("\n- If something they asked for is still missing, unfinished or untested, go on with it now.\n- Don't ask them anything. Decide what can be changed later yourself and note it for your report. Leave what only they may decide, and go on with the rest.\n- Stay with what they asked for. Don't invent new work to keep busy.\n- When all of it is done and checked, call finish. If only they can solve what is left, call finish with state blocked.");
+        out
+    }
+
+    fn end_away(&self, l: &Live, why: Option<&str>) {
+        l.with(|s| s.meta.away = None);
+        *l.night.lock().unwrap() = Night::default();
+        self.send_meta(l);
+        if let Some(why) = why {
+            let entry = Entry::User { id: id("msg"), ts: now_ms(), text: format!("<ghost>\nGhost stopped working by itself: {why}\n</ghost>"), images: vec![], files: vec![], context: String::new(), auto: true, checkpoint: None };
+            l.with(|s| s.push(entry.clone())).ok();
+            self.emit(&l.id, Kind::Entry { entry });
+        }
+    }
+
+    /// After a round, while the user is asleep: true when another one should follow. Waits first if there is a reason to.
+    async fn goes_on(&self, l: &Live, cancel: &CancellationToken) -> bool {
+        let Some(away) = l.peek(|s| s.meta.away.clone()) else { return false };
+        if cancel.is_cancelled() {
+            self.end_away(l, None);
+            return false;
+        }
+        let round = l.peek(|s| last_round(&s.entries));
+        let spent = l.peek(|s| s.meta.total.cost) - away.start;
+        let running = l.shells.all().iter().any(|p| p.running());
+        // The lock can't be held while waiting.
+        let (mut rest, mut why, mut end) = (0, None, None);
+        {
+            let mut n = l.night.lock().unwrap();
+            n.note = None;
+            if n.done && round.error.is_none() {
+                end = Some(None);
+            } else if away.limit > 0.0 && spent >= away.limit {
+                if n.closing {
+                    end = Some(Some(format!("it reached your limit of ${:.0}.", away.limit)));
+                } else {
+                    n.closing = true;
+                    why = Some("Your spending limit for this is reached. Bring what you're doing into a working state in as few steps as possible, then call finish and say what is left.".to_string());
+                }
+            } else if let Some(error) = &round.error {
+                n.fails += 1;
+                let own = error.starts_with("Ghost stopped the run") || error.starts_with("This run reached");
+                if hopeless(error) {
+                    end = Some(Some(format!("{error}")));
+                } else if n.fails > if own { 4 } else { 16 } {
+                    end = Some(Some(format!("it failed {} times in a row. The last error: {error}", n.fails)));
+                } else if own {
+                    why = Some(if error.starts_with("This run") { "You have worked for a long stretch. Look at your task list and go on.".into() } else { "You repeated the same step with the same result, so the app stopped you. Write down what you know, then try a really different way, or leave that part and go on with another one.".to_string() });
+                } else {
+                    rest = REST[(n.fails as usize - 1).min(REST.len() - 1)];
+                    why = Some("The connection to the model failed for a while. Your last step may be incomplete, so check where you were.".into());
+                }
+            } else {
+                n.fails = 0;
+                if round.calls > 2 || round.files > 0 {
+                    n.idle = 0;
+                } else if running && n.waits < 30 {
+                    n.waits += 1;
+                    rest = 600;
+                } else {
+                    n.idle += 1;
+                    if n.idle >= 3 {
+                        end = Some(Some("it stopped three times in a row without doing anything new.".into()));
+                    }
+                }
+            }
+        }
+        if let Some(why) = end {
+            self.end_away(l, why.as_deref());
+            return false;
+        }
+        if rest > 0 {
+            let until = Instant::now() + Duration::from_secs(rest);
+            l.with(|s| if let Some(a) = &mut s.meta.away { a.rest = now_ms() + rest as i64 * 1000 });
+            self.send_meta(l);
+            while Instant::now() < until && !cancel.is_cancelled() && l.peek(|s| s.meta.away.is_some()) && !l.has_mail() && l.ended.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+        }
+        l.wakes.store(0, Ordering::SeqCst);
+        // They may have switched it off while it waited.
+        let on = !cancel.is_cancelled() && l.peek(|s| s.meta.away.is_some());
+        if on {
+            l.night.lock().unwrap().again = Some(self.send_on(l, why.as_deref()));
+        }
+        l.with(|s| if let Some(a) = &mut s.meta.away { (a.rest, a.rounds) = (0, a.rounds + 1) });
+        if cancel.is_cancelled() {
+            self.end_away(l, None);
+        } else {
+            self.send_meta(l);
+        }
+        on || !cancel.is_cancelled() && l.waiting()
     }
 
     pub fn answer(&self, session: &str, ask: &str, a: Answer) -> anyhow::Result<()> {
@@ -564,7 +815,22 @@ impl Engine {
         l.queue.lock().unwrap().push_back(Queued { text, images: shown, files });
         l.wakes.store(0, Ordering::SeqCst);
         l.held.store(false, Ordering::SeqCst);
+        {
+            // They wrote, so they're there, and there is something new to do.
+            let mut n = l.night.lock().unwrap();
+            (n.done, n.absent, n.idle) = (false, false, 0);
+            if !l.peek(|s| s.meta.away.is_some()) {
+                n.left.clear();
+            }
+        }
         if !self.start(&l) {
+            // The agent finishes its thought and what it is writing, then reads this before it runs anything else.
+            {
+                let queue = l.queue.lock().unwrap();
+                if !queue.is_empty() {
+                    l.steer.lock().unwrap().cancel();
+                }
+            }
             self.send_queue(&l);
         }
         Ok(())
@@ -579,12 +845,15 @@ impl Engine {
         *l.cancel.lock().unwrap() = cancel.clone();
         let (me, l) = (self.clone(), l.clone());
         tokio::spawn(async move {
-            let _awake = me.settings().keep_awake.then(crate::util::stay_awake);
+            let mut awake = me.settings().keep_awake.then(crate::util::stay_awake);
             me.emit(&l.id, Kind::Started);
             loop {
                 let ok = me.clone().turn(&l, &cancel).await;
+                if awake.is_none() && l.peek(|s| s.meta.away.is_some()) {
+                    awake = Some(crate::util::stay_awake());
+                }
                 let more = || !cancel.is_cancelled() && ok && l.waiting();
-                if more() {
+                if more() || me.goes_on(&l, &cancel).await {
                     continue;
                 }
                 if let Some(s) = l.screen.get() {
@@ -594,7 +863,11 @@ impl Engine {
                 l.running.store(false, Ordering::SeqCst);
                 me.emit(&l.id, Kind::Ended { ok });
                 // Something that arrived in the last instant found it still running, so nobody else will start it.
-                if more() && !l.running.swap(true, Ordering::SeqCst) {
+                let late = !cancel.is_cancelled() && l.peek(|s| s.meta.away.is_some());
+                if (more() || late) && !l.running.swap(true, Ordering::SeqCst) {
+                    if late {
+                        l.night.lock().unwrap().again = Some(me.send_on(&l, None));
+                    }
                     me.emit(&l.id, Kind::Started);
                     continue;
                 }
@@ -681,16 +954,6 @@ impl Engine {
 
     fn send_queue(&self, l: &Live) {
         self.emit(&l.id, Kind::Queue { messages: l.queue.lock().unwrap().iter().map(waiting).collect() });
-    }
-
-    /// Lets the agent read the waiting messages now: it breaks off what it is writing, and a running command goes on in the background.
-    pub fn steer(&self, session: &str) -> anyhow::Result<()> {
-        let l = self.open(session)?;
-        let queue = l.queue.lock().unwrap();
-        if !queue.is_empty() && l.running.load(Ordering::SeqCst) {
-            l.steer.lock().unwrap().cancel();
-        }
-        Ok(())
     }
 
     /// Takes one waiting message back, to change it or drop it.
@@ -787,7 +1050,7 @@ impl Engine {
         }
         // Fixed from here on, so every later request can reuse the cached start.
         let set = self.settings();
-        let mut defs = tools::definitions(self.model(&model).vision, set.web_search && matches!(set.provider.as_str(), "go" | "zen"));
+        let mut defs = tools::definitions(self.model(&model).vision, set.web_search);
         if set.mcp.values().any(|c| !c.disabled) {
             self.emit(&l.id, Kind::Clear { notice: "Connecting to your MCP servers".into() });
         }
@@ -825,7 +1088,19 @@ impl Engine {
         // Woken by a command, the work still serves the last thing the user asked for.
         let request = request.or_else(|| t.entries.iter().rev().find_map(|e| if let Entry::User { text, auto: false, .. } = e { Some(text.clone()) } else { None })).unwrap_or_default();
         let spent = l.peek(|s| s.meta.total.cost);
-        self.take_queue(l, &mut t, first, false).await;
+        // The next round while the user sleeps. A message from them comes first and is enough to go on.
+        let again = {
+            let mut n = l.night.lock().unwrap();
+            n.note = None;
+            n.again.take()
+        };
+        match again.filter(|_| !l.has_mail()) {
+            Some(text) => {
+                let news = self.news(l);
+                self.nudge(l, &mut t, &if news.is_empty() { text } else { format!("{text}\n\n{news}") });
+            }
+            None => drop(self.take_queue(l, &mut t, first, false).await),
+        }
         if first {
             l.with(|s| s.meta.title = clip(request.lines().next().unwrap_or("New session").trim(), 60));
             self.send_meta(l);
@@ -887,8 +1162,8 @@ impl Engine {
         self.emit(&l.id, Kind::Entry { entry });
     }
 
-    /// `cut` says that the model was broken off in the middle of a message.
-    async fn take_queue(&self, l: &Live, t: &mut Track, first: bool, cut: bool) -> bool {
+    /// `midway` says that the agent is in the middle of its work.
+    async fn take_queue(&self, l: &Live, t: &mut Track, first: bool, midway: bool) -> bool {
         let all: Vec<Queued> = {
             let mut queue = l.queue.lock().unwrap();
             *l.steer.lock().unwrap() = CancellationToken::new();
@@ -914,8 +1189,14 @@ impl Engine {
             let list: Vec<String> = meta.plan.iter().map(|p| format!("- [{}] {}", p.status, clip(&p.text, 120))).collect();
             note.push_str(&format!("\nYour task list. If this message changes the work, update it with plan first:\n{}", list.join("\n")));
         }
-        if cut {
-            note.push_str("\nThe user sent this while you were still writing, so your last message ends early. Let it guide you, then go on with the work unless they say otherwise. Don't repeat what you already wrote.");
+        // A finished list belongs to the work before this message.
+        if !meta.plan.is_empty() && meta.plan.iter().all(|p| p.status == "done") {
+            l.with(|s| s.meta.plan.clear());
+            self.emit(&l.id, Kind::Plan { steps: vec![] });
+            note.push_str("\nYour last task list was finished, so the app cleared it. If this message needs more than about three steps, start a new list with plan before you begin.");
+        }
+        if midway {
+            note.push_str("\nThe user sent this while you were working. Nothing was interrupted: your last thought and message are complete. Let it guide what you do next and go on with the work, unless they say otherwise. If it needs an answer, give it in a sentence along the way.");
         }
         let note = note.trim_start().to_string();
         let context = instructions::context(&meta, first, &note).await;
@@ -941,6 +1222,8 @@ impl Engine {
     async fn work(self: Arc<Self>, l: &Arc<Live>, t: &mut Track, cancel: &CancellationToken, project: &Path, request: &str, looks_only: bool) -> anyhow::Result<()> {
         let mut repeats: HashMap<u64, u32> = HashMap::new();
         let (mut steps, mut reminded, mut calls_made) = (0, false, 0usize);
+        // Steps since the task list was last sent.
+        let mut unlisted = 0;
         let mut limits = request.to_string();
         let settings = self.settings();
         loop {
@@ -952,24 +1235,16 @@ impl Engine {
                 let s = l.session.lock().unwrap();
                 (s.meta.model.clone(), s.meta.effort.clone(), s.meta.context)
             };
+            // `finish` can join in the middle of the work.
+            if t.helper.is_none() && l.peek(|s| s.meta.tools.len() != t.tools.len()) {
+                t.tools = l.peek(|s| s.meta.tools.clone());
+            }
             let model = self.model(&model_id);
             if t.helper.is_none() && context > settings.compact_at.min(model.context * 8 / 10) {
                 self.compact(l, t, &model, &effort, cancel).await?;
             }
-            // A helper keeps going. Its report is what the main agent waits for.
-            let steer = if t.helper.is_none() { l.steer.lock().unwrap().clone() } else { CancellationToken::new() };
-            let halt = cancel.child_token();
-            let reply = {
-                let answer = self.stream(l, t, &model, &effort, &halt);
-                tokio::pin!(answer);
-                tokio::select! {
-                    r = &mut answer => r?,
-                    _ = steer.cancelled() => {
-                        halt.cancel();
-                        answer.await?
-                    }
-                }
-            };
+            // Only stopping breaks this off. A message from the user waits until the thought is complete.
+            let reply = self.stream(l, t, &model, &effort, cancel).await?;
             let stopped = reply.stopped;
             let calls = reply.calls.clone();
             let cut = reply.finish == "length";
@@ -982,15 +1257,6 @@ impl Engine {
             }
             if cancel.is_cancelled() {
                 return Ok(());
-            }
-            if stopped {
-                self.emit(&l.id, Kind::Clear { notice: String::new() });
-                if self.take_queue(l, t, false, true).await {
-                    if let Some(Entry::User { text, auto: false, .. }) = t.entries.last() {
-                        limits.push_str(&format!("\n\nLater they added: {text}"));
-                    }
-                }
-                continue;
             }
             l.with(|s| {
                 let m = &mut s.meta;
@@ -1005,7 +1271,7 @@ impl Engine {
             self.send_meta(l);
 
             if calls.is_empty() {
-                if t.helper.is_none() && self.take_queue(l, t, false, false).await {
+                if t.helper.is_none() && self.take_queue(l, t, false, true).await {
                     if let Some(Entry::User { text, auto: false, .. }) = t.entries.last() {
                         limits.push_str(&format!("\n\nLater they added: {text}"));
                     }
@@ -1031,12 +1297,31 @@ impl Engine {
 
             calls_made += calls.len();
             let results = self.clone().run_calls(l, t, &calls, cancel, project, looks_only).await;
-            let mut stuck = false;
+            let (mut stuck, mut over) = (false, false);
             let (last, mut news) = (results.len() - 1, if t.helper.is_none() { self.late_news(l, project).await } else { String::new() });
             if t.helper.is_none() {
                 let ended = self.news(l);
                 if !ended.is_empty() {
                     news.push_str(&format!("\n\n[Ghost: {ended}]"));
+                }
+                unlisted = if calls.iter().any(|c| c.name == "plan") { 0 } else { unlisted + 1 };
+                let open = l.peek(|s| s.meta.plan.iter().any(|p| p.status != "done"));
+                if let Some(hint) = list_hint(open, unlisted) {
+                    news.push_str(hint);
+                }
+                if let Some(note) = l.night.lock().unwrap().note.take() {
+                    news.push_str(note);
+                }
+                // A round can be long, so the limit also counts in the middle of one.
+                if let Some(a) = l.peek(|s| s.meta.away.clone()).filter(|a| a.limit > 0.0) {
+                    let spent = l.peek(|s| s.meta.total.cost) - a.start;
+                    let mut n = l.night.lock().unwrap();
+                    // It was told before and still goes on.
+                    over = n.closing && spent >= a.limit * 1.25;
+                    if spent >= a.limit && !n.closing {
+                        n.closing = true;
+                        news.push_str("\n\n[Ghost: the user's spending limit for this is reached. Bring what you're doing into a working state in as few steps as possible, then call finish and say what is left.]");
+                    }
                 }
             }
             for (i, (call, out, ms)) in results.into_iter().enumerate() {
@@ -1049,8 +1334,8 @@ impl Engine {
                 };
                 let n = repeats.entry(key).or_insert(0);
                 *n += 1;
-                // Waiting for a process is supposed to look the same several times.
-                if call.name != "process" && *n >= 3 {
+                // Waiting for a process is supposed to look the same several times, and a call held back for a message never ran.
+                if call.name != "process" && out.view["skipped"] != true && *n >= 3 {
                     text.push_str(&format!("\n\n[Ghost: this is the {n}th identical call with an identical result. Doing it again won't help. Say what you now know, then try a different approach or tell the user what blocks you.]"));
                     stuck |= *n >= 5;
                 }
@@ -1063,10 +1348,10 @@ impl Engine {
             if stuck {
                 anyhow::bail!("Ghost stopped the run because the model repeated the same step five times with the same result. A hint about what to try instead usually helps.");
             }
-            if cancel.is_cancelled() {
+            if cancel.is_cancelled() || over {
                 return Ok(());
             }
-            if t.helper.is_none() && self.take_queue(l, t, false, false).await {
+            if t.helper.is_none() && self.take_queue(l, t, false, true).await {
                 if let Some(Entry::User { text, auto: false, .. }) = t.entries.last() {
                     limits.push_str(&format!("\n\nLater they added: {text}"));
                 }
@@ -1231,7 +1516,19 @@ impl Engine {
     /// Runs neighbouring calls that only look side by side, and everything else in order.
     async fn run_calls(self: Arc<Self>, l: &Arc<Live>, t: &Track, calls: &[ToolCall], cancel: &CancellationToken, project: &Path, looks_only: bool) -> Vec<(ToolCall, Output, u64)> {
         let home = PathBuf::from(l.peek(|s| s.meta.home().to_string()));
-        let steer = if t.helper.is_none() { l.steer.lock().unwrap().clone() } else { CancellationToken::new() };
+        // A helper keeps going. Its report is what the main agent waits for.
+        let mut steer = if t.helper.is_none() { l.steer.lock().unwrap().clone() } else { CancellationToken::new() };
+        // The user's message came while these calls were being written. Looking and changing files, which can be undone, still
+        // happens, so that work isn't lost. From the first call that does anything else on, the message is read first.
+        let early = steer.is_cancelled();
+        if early {
+            steer = CancellationToken::new();
+            let soon = steer.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                soon.cancel();
+            });
+        }
         let parsed: Vec<Result<Value, String>> = calls.iter().map(|c| crate::util::parse_args(&c.args)).collect();
         let mut out = vec![];
         let mut i = 0;
@@ -1243,6 +1540,9 @@ impl Engine {
                     end += 1;
                 }
             }
+            if early && (alone(i) && !tools::changes_files(&calls[i].name) || calls[i..end].iter().any(|c| c.name == "agent")) {
+                steer.cancel();
+            }
             let group = (i..end).map(|k| {
                 let (me, call, args, helper) = (self.clone(), calls[k].clone(), parsed[k].clone(), t.helper.clone());
                 let ctx = Ctx { engine: self.clone(), live: l.clone(), project: project.into(), home: home.clone(), call: helper.clone().unwrap_or(call.id.clone()), cancel: cancel.clone(), steer: steer.clone(), looks_only };
@@ -1250,8 +1550,8 @@ impl Engine {
                     if ctx.cancel.is_cancelled() {
                         return (call, Output::fail("Stopped by the user before it ran."), 0);
                     }
-                    if ctx.steer.is_cancelled() {
-                        return (call, Output { view: json!({"skipped": true}), ..Output::fail("Not run, because the user sent a message first. Read it, then decide whether this is still right.") }, 0);
+                    if ctx.steer.is_cancelled() && ctx.live.has_mail() {
+                        return (call, Output { view: json!({"skipped": true}), ..Output::fail("Not run yet, because the user sent a message first. Read it, then make this call again if it is still right.") }, 0);
                     }
                     let args = match args {
                         Ok(a) => a,
@@ -1279,7 +1579,7 @@ impl Engine {
             c.live.session.lock().unwrap().meta.system,
             if looks_only { "You may look at anything but change nothing." } else { "You may change files, but only those your job needs." }
         );
-        let skip: &[&str] = if looks_only { &["agent", "ask", "plan", "edit", "write", "remember", "screen"] } else { &["agent", "ask", "plan", "remember", "screen"] };
+        let skip: &[&str] = if looks_only { &["agent", "ask", "plan", "edit", "write", "remember", "screen", "finish"] } else { &["agent", "ask", "plan", "remember", "screen", "finish"] };
         let defs = c.live.session.lock().unwrap().meta.tools.iter().filter(|t| !skip.contains(&t["function"]["name"].as_str().unwrap_or(""))).cloned().collect();
         let mut t = Track {
             entries: vec![Entry::User { id: id("msg"), ts: now_ms(), text: prompt.into(), images: vec![], files: vec![], context: format!("Project folder: {}", c.project.display()), auto: true, checkpoint: None }],
@@ -1704,8 +2004,35 @@ fn save_image(session: &str, bytes: &[u8]) -> anyhow::Result<String> {
     Ok(p.to_string_lossy().into())
 }
 
+/// What to tell the model about its task list after so many steps without touching it.
+fn list_hint(open: bool, steps: usize) -> Option<&'static str> {
+    match (open, steps) {
+        (false, 8) => Some("\n\n[Ghost: you've worked for a while and the user sees no task list. If more than about three steps are left, send one with plan, together with your next call.]"),
+        (true, n) if n > 0 && n % 12 == 0 => Some("\n\n[Ghost: the task list hasn't changed for a while. If it no longer shows what is done and what you're doing, update it with plan, together with your next call.]"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_round_is_what_happened_since_the_last_stop() {
+        let turn = |n: usize| Entry::Turn { id: "t".into(), ts: 0, ms: 0, before: None, after: None, files: (0..n).map(|i| serde_json::from_value(json!({"path": i.to_string(), "added": 1, "removed": 0, "kind": "changed"})).unwrap()).collect(), cost: 0.0, no_undo: None };
+        let tool = || Entry::Tool { id: "r".into(), ts: 0, call_id: "c".into(), name: "read".into(), ok: true, output: String::new(), images: vec![], view: json!({}), ms: 0 };
+        let r = last_round(&[tool(), tool(), Entry::Error { id: "e".into(), ts: 0, text: "old".into() }, turn(3), tool(), turn(2)]);
+        assert_eq!((r.calls, r.files, r.error), (1, 2, None));
+        let r = last_round(&[turn(1), Entry::Error { id: "e".into(), ts: 0, text: "This account has no usage left.".into() }, turn(0)]);
+        assert!(r.calls == 0 && hopeless(&r.error.unwrap()) && !hopeless("The server is overloaded."));
+        // Long enough for a plan's limit of five hours to pass.
+        assert!((1..=16).map(|n: usize| REST[(n - 1).min(REST.len() - 1)]).sum::<u64>() > 5 * 3600);
+    }
+
+    #[test]
+    fn reminds_of_the_task_list_now_and_then() {
+        let at = |open| (1..=30).filter(|n| super::list_hint(open, *n).is_some()).collect::<Vec<_>>();
+        assert_eq!((at(false), at(true)), (vec![8], vec![12, 24]));
+    }
+
     use super::*;
     use image::{DynamicImage, ImageFormat as F, Rgb, RgbImage, Rgba, RgbaImage};
 

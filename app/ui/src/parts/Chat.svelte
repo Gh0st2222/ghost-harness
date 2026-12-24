@@ -22,6 +22,9 @@
   function said(text: string): { icon: string; text: string } {
     const jobs = [...text.matchAll(/^Background command "(.*)" \(sh_\w+\) (?:ended with exit code (-?\d+)|was stopped)/gm)];
     if (jobs.length) return { icon: 'terminal', text: jobs.map((j) => `“${j[1]}” ${j[2] === '0' ? 'finished' : j[2] ? `ended with exit code ${j[2]}` : 'was stopped'}`).join(', ') };
+    const night = text.split('Ghost stopped working by itself: ')[1];
+    if (night) return { icon: 'moon', text: `Ghost stopped working by itself: ${night.replace('</ghost>', '').trim()}` };
+    if (text.includes('The user is asleep')) return { icon: 'moon', text: 'You’re asleep, so Ghost went on by itself' };
     return { icon: 'check', text: text.includes('Automatic check') ? 'Ghost asked for a last check against your request' : 'Ghost asked it to continue' };
   }
 
@@ -34,10 +37,13 @@
     const now = (id: string) => t ?? (out.push((t = { id, parts: [], stopped: false })), t);
     for (const e of app.entries) {
       if (e.type === 'user' && !e.auto) {
-        if (t?.stopped && !t.end) t.parts.push({ k: 'note', id: e.id + 'cut', icon: 'comment', text: 'You cut in here' });
         t = undefined;
         now(e.id).user = e;
-      } else if (e.type === 'user') now(e.id).parts.push({ k: 'note', id: e.id, ...said(e.text) });
+      } else if (e.type === 'user') {
+        // Each round while you sleep has its own time, cost and changes.
+        if (t?.end && e.text.includes('The user is asleep')) t = undefined;
+        now(e.id).parts.push({ k: 'note', id: e.id, ...said(e.text) });
+      }
       else if (e.type === 'assistant') {
         const p = now(e.id).parts;
         if (e.stopped) t!.stopped = true;

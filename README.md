@@ -50,8 +50,10 @@ You choose how much it may do alone, and switch at any time with Shift+Tab.
 
 ## And also
 
-- **Cut in while it works.** Ctrl+Enter breaks off what it is writing. It reads your message and goes on from there.
+- **Talk to it while it works.** Just send a message. It finishes its thought, reads you before its next step, and goes on from there.
 - **Background commands.** Servers and long builds keep running, and Ghost picks the work up again when one ends.
+- **"I'm sleeping".** One click, and Ghost keeps going by itself until everything is finished, within the spending limit you set. You find a report when you're back.
+- **Its own web search,** free and without another key. It asks several sources, reads the best pages and quotes the parts that matter, with address and date.
 - **Several sessions at once,** each in its own copy of the project if you like.
 - **Pictures and documents.** Paste a screenshot, or give it PDF, Word, Excel and PowerPoint files.
 - **145 skills** for code, testing, data, security, design and writing. It loads only the one a task needs.
