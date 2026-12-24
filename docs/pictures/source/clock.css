@@ -1,0 +1,13 @@
+:root { --sea: #0c2b36; --deep: #071d26; --foam: #eaf3ef; --brass: #e2b15b; --mist: #8fb3b5; }
+* { box-sizing: border-box; margin: 0; }
+body { min-height: 100vh; display: grid; place-items: center; background: var(--deep); color: var(--foam); font: 500 20px/1.4 "Segoe UI Variable Display", "Segoe UI", sans-serif; }
+main { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 7vw; align-items: center; width: min(1080px, 88vw); }
+.port, .note { color: var(--mist); }
+.note { font-size: 15px; margin-top: 22px; }
+h1 { font: 400 84px/1.05 Georgia, serif; margin: 6px 0 10px; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 26px; margin: 26px 0; font-variant-numeric: tabular-nums; }
+dt { color: var(--mist); }
+dd { font-weight: 600; }
+button { font: inherit; color: var(--foam); background: none; border: 1.5px solid #2c5663; padding: 9px 20px; border-radius: 99px; margin-right: 10px; }
+button[aria-pressed="true"] { background: var(--brass); border-color: var(--brass); color: var(--deep); font-weight: 600; }
+svg { width: 100%; }

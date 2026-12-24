@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Ghost banner</title>
+<style>
+  @font-face { font-family: Hanken; font-weight: 100 900; src: url('../../../app/ui/node_modules/@fontsource-variable/hanken-grotesk/files/hanken-grotesk-latin-wght-normal.woff2'); }
+  html { background: transparent; }
+  body { margin: 0; width: 1280px; height: 400px; }
+  .sheet { position: relative; width: 1280px; height: 400px; border-radius: 22px; overflow: hidden; background: #141515; color: #ebeae7; font-family: Hanken, sans-serif; }
+  svg { position: absolute; inset: 0; }
+  h1 { position: absolute; left: 72px; top: 96px; margin: 0; font-size: 132px; line-height: 1; font-weight: 640; letter-spacing: -0.045em; }
+  p { position: absolute; left: 78px; top: 246px; margin: 0; width: 470px; font-size: 25px; line-height: 1.38; color: #b0aea9; text-wrap: balance; }
+</style>
+<div class="sheet">
+  <svg viewBox="0 0 1280 400" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="light" x1="300" y1="230" x2="760" y2="800" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#d6fbea"/><stop offset=".55" stop-color="#96eccd"/><stop offset="1" stop-color="#54b796"/></linearGradient>
+      <linearGradient id="way" x1="700" y1="0" x2="1010" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#96eccd" stop-opacity="0"/><stop offset="1" stop-color="#96eccd" stop-opacity=".75"/></linearGradient>
+      <radialGradient id="glow"><stop offset="0" stop-color="#96eccd" stop-opacity=".2"/><stop offset=".55" stop-color="#96eccd" stop-opacity=".06"/><stop offset="1" stop-color="#96eccd" stop-opacity="0"/></radialGradient>
+      <g id="ghost"><path d="M250 296 C240 262 268 236 302 248 L724 402 C806 432 842 514 812 590 C802 616 776 616 754 604 C722 586 692 600 688 636 C684 672 656 694 624 684 C590 674 566 696 566 730 C566 760 540 786 512 772 C454 752 414 724 392 664 Z" fill="url(#light)"/></g>
+    </defs>
+    <ellipse cx="1060" cy="185" rx="330" ry="260" fill="url(#glow)"/>
+    <path d="M676 346 C722 344 762 328 797 306 C840 280 880 258 916 229 C952 200 978 166 999 130" fill="none" stroke="url(#way)" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="1 11"/>
+    <use href="#ghost" transform="translate(760 268) scale(.145) rotate(14 250 260)" opacity=".10"/>
+    <use href="#ghost" transform="translate(866 178) scale(.2) rotate(6 250 260)" opacity=".2"/>
+    <g transform="translate(908 34) scale(.36)"><use href="#ghost"/><ellipse cx="462" cy="452" rx="34" ry="46" transform="rotate(-32 462 452)" fill="#10201b"/><ellipse cx="582" cy="478" rx="34" ry="46" transform="rotate(-32 582 478)" fill="#10201b"/></g>
+    <!-- Yours. It stays where you left it. -->
+    <path transform="translate(640 292) scale(2.1)" d="M0 0V17.2L4 13.4L6.7 19.6L9.5 18.4L6.9 12.3H12.4Z" fill="#141515" stroke="#8b8984" stroke-width="1.1" stroke-linejoin="round"/>
+  </svg>
+  <h1>Ghost</h1>
+  <p>A desktop agent for code, design and everyday work, with a cursor of its own.</p>
+</div>
+</html>

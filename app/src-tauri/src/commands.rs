@@ -1,0 +1,462 @@
+//! What the interface can ask for.
+
+use crate::App;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use ghost_core::config::{Mode, Settings};
+use ghost_core::engine::{Answer, Picture};
+use ghost_core::{git, instructions, util};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+use tauri::window::{Color, Effect, EffectsBuilder};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri_plugin_opener::OpenerExt;
+
+type Res<T> = Result<T, String>;
+/// A picture in base64, and its place on the disk if it has one.
+#[derive(serde::Deserialize)]
+struct Sent {
+    data: String,
+    path: Option<String>,
+}
+
+type FileList = (Instant, Arc<Vec<String>>);
+
+#[derive(Default)]
+pub struct FileCache(Mutex<HashMap<String, FileList>>);
+
+fn e(x: impl std::fmt::Display) -> String {
+    format!("{x:#}")
+}
+
+pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        boot, sessions, open_session, create_session, delete_session, fork_session, export_session, search_sessions, spent, change_session, send, steer, stop, clear_queue, take_back, show_picture, job_output, stop_job, clear_jobs, set_aside, answer, compact, rewind, changes, restore, repo, folder_repo, commit, push, suggest_commit, merge_copy, copy_state, save_settings, set_key, test_connection, models, mcp_status, extras, files,
+        read_image, load_image, watch_screen, release_screen, browser_input, browser_open, browser_window, open_term, write_term, resize_term, close_term, open_path, open_link, memory, save_memory, ready, quit
+    ]
+}
+
+/// Real translucency for the Glass theme.
+pub fn backdrop(w: &WebviewWindow, theme: &str) {
+    let fx = (theme == "glass").then(|| EffectsBuilder::new().effect(Effect::Acrylic).color(Color(18, 20, 20, 120)).build());
+    let _ = w.set_effects(fx);
+}
+
+#[tauri::command]
+async fn boot(app: State<'_, App>) -> Res<Value> {
+    let s = app.engine.settings();
+    Ok(json!({"settings": s, "has_key": s.key().is_some(), "sessions": app.engine.list(), "home": util::home(), "user": std::env::var("USERPROFILE").unwrap_or_default(), "version": env!("CARGO_PKG_VERSION"), "stop_key": app.stop_key.load(std::sync::atomic::Ordering::Relaxed)}))
+}
+
+/// The window stays hidden until the interface has drawn itself, so it never flashes white.
+#[tauri::command]
+async fn ready(w: WebviewWindow) -> Res<()> {
+    w.show().map_err(e)
+}
+
+#[tauri::command]
+async fn quit(app: AppHandle) {
+    app.exit(0);
+}
+
+#[tauri::command]
+async fn sessions(app: State<'_, App>) -> Res<Vec<Value>> {
+    Ok(app.engine.list())
+}
+
+#[tauri::command]
+async fn open_session(app: State<'_, App>, id: String) -> Res<Value> {
+    app.engine.snapshot(&id).map_err(e)
+}
+
+#[tauri::command]
+async fn create_session(app: State<'_, App>, project: String, mode: Option<Mode>, copy: Option<String>) -> Res<Value> {
+    // `copy` is what the session is about, which names the branch of its own copy.
+    let l = match copy {
+        Some(about) => app.engine.create_copy(Path::new(&project), mode, &about).await.map_err(e)?,
+        None => app.engine.create(Path::new(&project), mode).map_err(e)?,
+    };
+    app.engine.snapshot(&l.id).map_err(e)
+}
+
+#[tauri::command]
+async fn delete_session(app: State<'_, App>, id: String, with_copy: bool) -> Res<()> {
+    app.terminals.close(&id);
+    app.engine.delete(&id, with_copy).await.map_err(e)
+}
+
+#[tauri::command]
+async fn fork_session(app: State<'_, App>, id: String, turn: String) -> Res<String> {
+    app.engine.fork(&id, &turn).map_err(e)
+}
+
+/// Writes the conversation to a file the user chose.
+#[tauri::command]
+async fn export_session(app: State<'_, App>, id: String, path: String) -> Res<()> {
+    let text = app.engine.open(&id).map_err(e)?.peek(|s| s.markdown());
+    std::fs::write(path, text).map_err(e)
+}
+
+#[tauri::command]
+async fn search_sessions(words: String) -> Res<Vec<(String, String)>> {
+    tauri::async_runtime::spawn_blocking(move || ghost_core::history::search(&words)).await.map_err(e)
+}
+
+#[tauri::command]
+async fn spent() -> Res<[f64; 3]> {
+    tauri::async_runtime::spawn_blocking(ghost_core::history::spent).await.map_err(e)
+}
+
+#[tauri::command]
+async fn change_session(app: State<'_, App>, id: String, change: Value) -> Res<()> {
+    app.engine
+        .change_meta(&id, |m| {
+            let s = |k: &str| change[k].as_str().map(String::from);
+            if let Some(t) = s("title").filter(|t| !t.trim().is_empty()) {
+                m.title = util::clip(t.trim(), 90);
+            }
+            if let Some(x) = s("model") {
+                m.model = x;
+            }
+            if let Some(x) = s("effort") {
+                m.effort = x;
+            }
+            if let Ok(x) = serde_json::from_value::<Mode>(change["mode"].clone()) {
+                m.mode = x;
+            }
+            if let Some(x) = change["pinned"].as_bool() {
+                m.pinned = x;
+            }
+            if let Some(x) = change["archived"].as_bool() {
+                m.archived = x;
+            }
+        })
+        .map_err(e)
+}
+
+#[tauri::command]
+async fn send(app: State<'_, App>, id: String, text: String, images: Vec<Sent>) -> Res<()> {
+    let images = images.into_iter().map(|p| Ok(Picture { bytes: STANDARD.decode(&p.data)?, path: p.path })).collect::<Result<Vec<_>, base64::DecodeError>>().map_err(e)?;
+    app.engine.send(&id, text, images).map_err(e)
+}
+
+#[tauri::command]
+async fn steer(app: State<'_, App>, id: String) -> Res<()> {
+    app.engine.steer(&id).map_err(e)
+}
+
+#[tauri::command]
+async fn stop(app: State<'_, App>, id: String) -> Res<()> {
+    app.engine.stop(&id);
+    Ok(())
+}
+
+#[tauri::command]
+async fn take_back(app: State<'_, App>, id: String, at: usize) -> Res<Option<Value>> {
+    app.engine.take_back(&id, at).map_err(e)
+}
+
+#[tauri::command]
+async fn clear_queue(app: State<'_, App>, id: String) -> Res<()> {
+    app.engine.clear_queue(&id).map_err(e)
+}
+
+/// The output of a background command, or null when nothing came since `known`.
+#[tauri::command]
+async fn job_output(app: State<'_, App>, id: String, job: String, known: Option<usize>) -> Res<Option<Value>> {
+    app.engine.job_output(&id, &job, known).map_err(e)
+}
+
+#[tauri::command]
+async fn stop_job(app: State<'_, App>, id: String, job: String) -> Res<()> {
+    app.engine.stop_job(&id, &job).map_err(e)
+}
+
+#[tauri::command]
+async fn clear_jobs(app: State<'_, App>, id: String) -> Res<()> {
+    app.engine.clear_jobs(&id).map_err(e)
+}
+
+#[tauri::command]
+async fn set_aside(app: State<'_, App>, id: String, call: String) -> Res<()> {
+    app.engine.set_aside(&id, &call).map_err(e)
+}
+
+#[tauri::command]
+async fn answer(app: State<'_, App>, id: String, ask: String, answer: Answer) -> Res<()> {
+    app.engine.answer(&id, &ask, answer).map_err(e)
+}
+
+#[tauri::command]
+async fn compact(app: State<'_, App>, id: String) -> Res<()> {
+    app.engine.compact_now(&id).map_err(e)
+}
+
+#[tauri::command]
+async fn rewind(app: State<'_, App>, id: String, entry: String, from: String, now: String, paths: Option<Vec<String>>) -> Res<Value> {
+    app.engine.rewind(&id, &entry, paths.map(|p| (from, now, p))).await.map_err(e)
+}
+
+#[tauri::command]
+async fn changes(app: State<'_, App>, id: String, since: Option<String>, turn: Option<String>) -> Res<Value> {
+    app.engine.changes(&id, since.as_deref(), turn.as_deref()).await.map_err(e)
+}
+
+#[tauri::command]
+async fn restore(app: State<'_, App>, id: String, from: String, now: String, paths: Vec<String>) -> Res<Value> {
+    app.engine.restore(&id, &from, &now, &paths).await.map(|r| serde_json::json!(r)).map_err(e)
+}
+
+/// The Git repository of a session, or null.
+#[tauri::command]
+async fn repo(app: State<'_, App>, id: String) -> Res<Value> {
+    let project = app.engine.open(&id).map_err(e)?.peek(|s| s.meta.project.clone());
+    let (r, c) = tokio::join!(git::status(Path::new(&project)), app.engine.copy_state(&id));
+    Ok(json!({"repo": r.map_err(e)?, "copy": c.map_err(e)?}))
+}
+
+/// The Git repository of a folder, before there is a session.
+#[tauri::command]
+async fn folder_repo(project: String) -> Res<Value> {
+    git::status(Path::new(&project)).await.map(|r| json!(r)).map_err(e)
+}
+
+#[tauri::command]
+async fn commit(app: State<'_, App>, id: String, paths: Vec<String>, message: String) -> Res<String> {
+    app.engine.commit(&id, &paths, &message).await.map_err(e)
+}
+
+#[tauri::command]
+async fn push(app: State<'_, App>, id: String) -> Res<Option<String>> {
+    app.engine.push_branch(&id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn suggest_commit(app: State<'_, App>, id: String, paths: Vec<String>) -> Res<String> {
+    app.engine.suggest_message(&id, &paths).await.map_err(e)
+}
+
+#[tauri::command]
+async fn merge_copy(app: State<'_, App>, id: String) -> Res<Value> {
+    app.engine.merge_copy(&id).await.map(|m| json!(m)).map_err(e)
+}
+
+#[tauri::command]
+async fn copy_state(app: State<'_, App>, id: String) -> Res<Value> {
+    app.engine.copy_state(&id).await.map(|c| json!(c)).map_err(e)
+}
+
+#[tauri::command]
+async fn save_settings(app: State<'_, App>, w: WebviewWindow, settings: Settings) -> Res<bool> {
+    let theme = settings.theme.clone();
+    app.engine.update_settings(|s| *s = settings).map_err(e)?;
+    backdrop(&w, &theme);
+    Ok(app.engine.settings().key().is_some())
+}
+
+#[tauri::command]
+async fn set_key(app: State<'_, App>, key: String) -> Res<()> {
+    app.engine.settings().set_key(&key).map_err(e)
+}
+
+#[tauri::command]
+async fn test_connection(app: State<'_, App>) -> Res<String> {
+    app.engine.test_connection().await.map_err(e)
+}
+
+#[tauri::command]
+async fn models(app: State<'_, App>) -> Res<Vec<Value>> {
+    Ok(app.engine.refresh_models().await.iter().map(|m| { let mut v = json!(m); v["factor"] = json!(m.factor()); v }).collect())
+}
+
+#[tauri::command]
+async fn mcp_status(app: State<'_, App>) -> Res<Vec<Value>> {
+    Ok(app.engine.mcp_status().await)
+}
+
+/// Guides and saved prompts for the slash menu.
+#[tauri::command]
+async fn extras(project: String) -> Res<Value> {
+    let p = PathBuf::from(project);
+    Ok(json!({"skills": instructions::skills(&p), "commands": instructions::commands(&p)}))
+}
+
+fn all_files(app: &App, project: &str) -> Arc<Vec<String>> {
+    if let Some((t, l)) = app.files.0.lock().unwrap().get(project) {
+        if t.elapsed().as_secs() < 8 {
+            return l.clone();
+        }
+    }
+    let root = Path::new(project);
+    let walk = ignore::WalkBuilder::new(root).hidden(true).require_git(false).filter_entry(|e| e.file_name() != "node_modules").build();
+    let list: Vec<String> = walk.flatten().skip(1).take(40_000).filter_map(|e| {
+        let dir = e.file_type()?.is_dir();
+        Some(e.path().strip_prefix(root).ok()?.to_string_lossy().replace('\\', "/") + if dir { "/" } else { "" })
+    }).collect();
+    let list = Arc::new(list);
+    app.files.0.lock().unwrap().insert(project.into(), (Instant::now(), list.clone()));
+    list
+}
+
+/// Higher is better. Letters must appear in order; hits in the file name and at word starts count more.
+fn score(path: &str, want: &str) -> Option<i32> {
+    let low = path.to_lowercase();
+    let name = low.trim_end_matches('/').rfind('/').map_or(0, |i| i + 1);
+    if let Some(i) = low[name..].find(want) {
+        return Some(1000 - i as i32 * 4 - path.len() as i32 / 2);
+    }
+    if let Some(i) = low.find(want) {
+        return Some(600 - i as i32 - path.len() as i32 / 2);
+    }
+    let (mut points, mut last, mut at) = (0, None, 0);
+    for c in want.chars() {
+        let i = at + low[at..].find(c)?;
+        points += if last.is_some_and(|l| l + 1 == i) { 8 } else if i == 0 || matches!(low.as_bytes()[i - 1], b'/' | b'-' | b'_' | b'.' | b' ') { 6 } else { 1 };
+        last = Some(i);
+        at = i + c.len_utf8();
+    }
+    Some(points - path.len() as i32 / 3)
+}
+
+#[tauri::command]
+async fn files(app: State<'_, App>, project: String, query: String) -> Res<Vec<String>> {
+    let want = query.to_lowercase();
+    let all = all_files(&app, &project);
+    let mut hits: Vec<(i32, &String)> = all.iter().filter_map(|p| Some((if want.is_empty() { -(p.matches('/').count() as i32) } else { score(p, &want)? }, p))).collect();
+    hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.len().cmp(&b.1.len())));
+    Ok(hits.into_iter().take(12).map(|h| h.1.clone()).collect())
+}
+
+fn data_url(bytes: &[u8]) -> Res<String> {
+    let kind = image::guess_format(bytes).map_err(e)?.to_mime_type();
+    Ok(format!("data:{kind};base64,{}", STANDARD.encode(bytes)))
+}
+
+/// Pictures that belong to a session. Nothing else on the disk can be read this way.
+#[tauri::command]
+async fn read_image(path: String) -> Res<String> {
+    let p = std::fs::canonicalize(&path).map_err(e)?;
+    let root = std::fs::canonicalize(util::home().join("sessions")).map_err(e)?;
+    if !p.starts_with(root) {
+        return Err("Not a session picture.".into());
+    }
+    data_url(&std::fs::read(p).map_err(e)?)
+}
+
+/// A picture the user added, or took back with a message.
+#[tauri::command]
+async fn load_image(path: String) -> Res<String> {
+    if std::fs::metadata(&path).map_err(e)?.len() > 25_000_000 {
+        return Err("That picture is larger than 25 MB.".into());
+    }
+    data_url(&std::fs::read(path).map_err(e)?)
+}
+
+/// A picture the agent shows in its answer.
+#[tauri::command]
+async fn show_picture(app: State<'_, App>, id: String, path: String) -> Res<Value> {
+    let project = app.engine.open(&id).map_err(e)?.peek(|s| s.meta.project.clone());
+    let path = path.trim_start_matches("file:///");
+    let p = util::resolve(Path::new(&project), path);
+    if util::on_network(&p.to_string_lossy()) && !util::on_network(&project) {
+        return Err("Pictures from other computers aren't loaded.".into());
+    }
+    if std::fs::metadata(&p).map_err(e)?.len() > 25_000_000 {
+        return Err("That picture is larger than 25 MB.".into());
+    }
+    let bytes = std::fs::read(&p).map_err(e)?;
+    let url = if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("svg")) { format!("data:image/svg+xml;base64,{}", STANDARD.encode(&bytes)) } else { data_url(&bytes)? };
+    Ok(json!({"url": url, "path": p}))
+}
+
+#[tauri::command]
+async fn watch_screen(app: State<'_, App>, id: String, on: bool) -> Res<()> {
+    app.engine.watch_screen(&id, on).map_err(e)
+}
+
+#[tauri::command]
+async fn release_screen(app: State<'_, App>, id: String) -> Res<()> {
+    app.engine.release_screen(&id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn browser_input(app: State<'_, App>, id: String, event: Value) -> Res<()> {
+    app.engine.browser.user_input(&id, &event).await.map_err(e)
+}
+
+#[tauri::command]
+async fn browser_open(app: State<'_, App>, id: String, url: String) -> Res<()> {
+    let b = &app.engine.browser;
+    match url.as_str() {
+        "back" => b.history(&id, true).await,
+        "forward" => b.history(&id, false).await,
+        "reload" => b.reload(&id).await,
+        u => b.open(&id, u).await,
+    }
+    .map(|_| ())
+    .map_err(e)
+}
+
+/// Shows the agent's browser as a normal window, for sign-ins that need one.
+#[tauri::command]
+async fn browser_window(app: State<'_, App>, on: bool) -> Res<()> {
+    app.engine.browser.set_visible(on).await.map_err(e)
+}
+
+#[tauri::command]
+async fn open_term(app: State<'_, App>, handle: AppHandle, id: String, cwd: String, cols: u16, rows: u16) -> Res<()> {
+    app.terminals.open(handle, id, &cwd, cols, rows).map_err(e)
+}
+
+#[tauri::command]
+async fn write_term(app: State<'_, App>, id: String, text: String) -> Res<()> {
+    app.terminals.write(&id, &text).map_err(e)
+}
+
+#[tauri::command]
+async fn resize_term(app: State<'_, App>, id: String, cols: u16, rows: u16) -> Res<()> {
+    app.terminals.resize(&id, cols, rows).map_err(e)
+}
+
+#[tauri::command]
+async fn close_term(app: State<'_, App>, id: String) -> Res<()> {
+    app.terminals.close(&id);
+    Ok(())
+}
+
+/// Folders open in Explorer. Files are shown there instead of started, since a file the agent wrote could be a program.
+#[tauri::command]
+async fn open_path(app: AppHandle, path: String) -> Res<()> {
+    if util::on_network(&path) && !app.state::<App>().engine.settings().recent_projects.iter().any(|p| util::is_inside(Path::new(&path), Path::new(p))) {
+        return Err("This path is on another computer. Open it in Explorer yourself if you trust it.".into());
+    }
+    if Path::new(&path).is_dir() {
+        app.opener().open_path(path, None::<&str>).map_err(e)
+    } else {
+        app.opener().reveal_item_in_dir(path).map_err(e)
+    }
+}
+
+#[tauri::command]
+async fn open_link(app: AppHandle, url: String) -> Res<()> {
+    if !url.starts_with("https://") && !url.starts_with("http://") && !url.starts_with("mailto:") {
+        return Err("Only web links can be opened.".into());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(e)
+}
+
+#[tauri::command]
+async fn memory(project: Option<String>) -> Res<String> {
+    Ok(std::fs::read_to_string(instructions::memory_file(project.as_deref().map(Path::new))).unwrap_or_default())
+}
+
+#[tauri::command]
+async fn save_memory(project: Option<String>, text: String) -> Res<()> {
+    let f = instructions::memory_file(project.as_deref().map(Path::new));
+    if let Some(p) = f.parent() {
+        std::fs::create_dir_all(p).map_err(e)?;
+    }
+    std::fs::write(f, text).map_err(e)
+}

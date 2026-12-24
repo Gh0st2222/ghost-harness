@@ -1,0 +1,125 @@
+# Using Ghost
+
+Everything Ghost can do, in detail. The [README](../README.md) has the overview.
+
+## Start
+
+1. Download the installer from the [releases](https://github.com/Gh0st2222/ghost-harness/releases/latest) and run it. It installs for your user only. Windows may warn that the publisher is unknown, because the installer isn't signed.
+2. Open Ghost and paste your OpenCode key. You create one in the OpenCode Console, under API keys. It is kept in Windows Credential Manager.
+3. If DeepSeek is refused, switch on the Global region in the Console, under Settings, Privacy.
+4. Choose a project folder and say what you want.
+
+## How much it may do alone
+
+Change this under the message box, or with Shift+Tab.
+
+| Mode | What it does |
+|---|---|
+| Plan | Looks and thinks, changes nothing |
+| Ask | Asks before each edit and command |
+| Auto | Works freely in the project, asks before risky steps such as publishing, deleting or installing |
+| Full access | Doesn't ask, except before something that could wipe a drive |
+
+Ghost takes a snapshot around every turn that changes something. The Changes tab shows the difference and can undo one file or all of them. The arrow on an earlier message of yours, or `/undo`, goes back to before it, with or without the files.
+
+- Undo only touches files this session changed. If you, a program or another session changed one of them as well, Ghost says so and leaves it alone unless you choose otherwise.
+- Files that Git ignores and build folders such as `dist` and `node_modules` aren't recorded.
+- There is no undo without Git, or when the project is a whole drive or your user folder. Ghost tells you when that applies.
+- Undo data is deleted 30 days after a session was last used. You can change that in Settings. Pinned sessions keep it.
+
+### Tasks and steering
+
+For longer work Ghost keeps a task list above the message box. It isn't fixed: Ghost adds, rewords and drops tasks as the work changes, and what you add in a message goes into the list. Changed tasks light up for a moment. Click the head of the list to fold it.
+
+You can talk to Ghost while it works. **Enter** lets your message join at the next step. **Ctrl+Enter**, or "Tell it now", cuts in: Ghost breaks off what it is writing, reads you, and goes on from there. What it wrote stays, a running command goes on in the background, and steps it hadn't started are skipped.
+
+Waiting messages are listed above the box. The pencil takes one back so you can change it, the cross drops it.
+
+### Background commands
+
+Servers, watchers and long builds run in the background while Ghost goes on, or while it waits for you. When one ends by itself, Ghost is told and picks the work up again without a message from you. The **Background** tab shows what each command prints, and stops it. If a normal command takes long, **Move to background** appears next to it.
+
+- Commands you stop yourself don't wake Ghost. Neither do any once you press Stop, until your next message.
+- After 25 wake-ups in a row without a message from you, Ghost waits for you, so nothing runs up costs unnoticed.
+- Closing the app ends its background commands. It asks first.
+
+### Pictures and documents
+
+Paste a picture into the message box, drop it on the window, or attach it with the plus. PNG, JPEG, WebP, GIF and BMP work, up to 25 MB each. The model gets a version of at most 1.7 megapixels. The full picture stays available to Ghost as a file, so "use this as the logo" works. If the chosen model can't see pictures, the box says so.
+
+Ghost can show pictures in its answers, and changed pictures appear in the Changes tab. Click one to enlarge it.
+
+It also reads PDF, Word, Excel and PowerPoint files. For scans and drawings it looks at the PDF pages as pictures. The old formats `.doc` and `.ppt` have to be converted first.
+
+### Sessions
+
+- The search above the session list also looks inside conversations.
+- The branch icon under an answer goes on from there in a new session, and the old one stays as it is. Files aren't copied or put back.
+- The menu of a session can pin, rename, archive or delete it, and save it as Markdown.
+- What you typed but didn't send stays with its session. After a restart only the text is kept, not the pictures.
+- Settings, under Account, shows what Ghost spent today, in the last 7 days and this month.
+
+### Comments, commits and copies
+
+**Comment on changes.** In the Changes tab, point at a line and press the plus, or use the speech bubble for a whole file. Comments wait until you press **Send to Ghost**, then go out as one message, also while it works.
+
+**Commit and push.** In a Git repository, the bottom of the Changes tab shows the branch and has the buttons. Files this session changed are ticked. Files that also hold other work aren't, and the rest of your changes stay uncommitted. "Write it for me" sends the ticked changes to the model for a message, without files that usually hold secrets. Nothing is pushed before you confirm it.
+
+**Several sessions at once.** Under the message box on the start page, choose **In its own copy**. The session then works on a new branch in a separate folder, so sessions and you don't get in each other's way. When it's good, commit it and press **Merge into** your branch. If both sides changed the same place, nothing is merged and Ghost can sort it out first.
+
+- A copy starts from the last commit. Uncommitted work and files that Git ignores, such as `node_modules` and `.env`, aren't in it.
+- Deleting such a session asks what to do with the copy. Commits you haven't merged stay on the branch, uncommitted files are lost.
+
+### Errors after an edit
+
+Ghost checks a file right after it edits it and tells the model what broke. Mistakes that were there before don't count. It knows the grammar of JavaScript, TypeScript, Python, Rust, Go, Java, C#, JSON, TOML, CSS and the scripts and styles in HTML, Svelte and Vue. TypeScript files are also checked for type errors in Auto and Full access, if TypeScript 6 or older is installed in the project. Other languages get no type check. You can switch all of this off in Settings, under Agent.
+
+### Passwords and keys
+
+Except with full access, Ghost asks before a file that usually holds secrets, such as `.env` or an SSH key, reaches the model, whether through a command, the browser or its own tools. From then on it also asks before it contacts a website in that session. It isn't a sandbox: a script in your project, or a command written to hide what it reads, can still get at such a file without Ghost noticing.
+
+## Working in your apps
+
+Ask for something in an app, for example "open Notepad and write the shopping list". Ghost asks which window it may use, then sees and controls only that one. It has its own cursor, so your mouse and keyboard stay yours, and the window can sit behind others. The Window tab shows what it sees.
+
+Good to know:
+
+- When an app starts, it can come to the front for a brief moment before Ghost gives the focus back.
+- Some apps, mostly games and a few that draw their own controls, ignore input from the background. Ghost then asks to borrow the real mouse for a moment.
+- Apps that run as administrator are out of reach, and password managers are always off limits.
+- **Ctrl+Alt+Esc stops every agent, from any app.**
+
+For websites it uses its own hidden browser with a separate profile. None of your sign-ins are in it.
+
+## Guides
+
+`skills` holds the guide library, sorted into categories. The model sees only the names. It searches when a task calls for one and loads that one guide, so all 145 guides cost almost nothing. Type `/` and a name to use one yourself. Your own go in `.ghost\skills` in your user folder.
+
+Ghost also reads `AGENTS.md` and `.agents\skills` in the open project, and `.agents\AGENTS.md` in your user folder. [The instruction files](INSTRUCTIONS.md) explains those.
+
+## Keys
+
+| Keys | Action |
+|---|---|
+| Enter, Shift+Enter | Send, new line. Messages sent while it works join at the next step |
+| Ctrl+Enter | While it works: tell it now. It breaks off what it is writing and reads your message first. A running command goes on in the background |
+| Esc twice | Stop |
+| Ctrl+Alt+Esc | Stop every agent, from any app |
+| Ctrl+K | Go to a session or do something |
+| Ctrl+N, Ctrl+B, Ctrl+J | New session, session list, side pane |
+| Ctrl and +, −, 0 | Larger, smaller, normal text |
+| `@`, `/` | Mention a file, use a guide or command. `/init` writes an AGENTS.md for the project, `/review` checks your uncommitted changes |
+
+## In a terminal
+
+The installer also puts `cli\ghost.exe` in Ghost's folder. It uses the same key and settings.
+
+```powershell
+ghost "find out why the tests fail"
+```
+
+`--mode plan|ask|auto|full` sets the freedom, `--session ID` continues a session, `--copy` works in a separate copy, `--json` prints every event for scripts.
+
+## Where things are kept
+
+Sessions, settings, memory, undo snapshots and separate copies are in `.ghost` in your user folder. The key is in Windows Credential Manager. Requests go to the provider you chose, plus the sites and servers the agent uses for a task.

@@ -1,0 +1,14 @@
+[package]
+name = "ghost-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "ghost"
+path = "src/main.rs"
+
+[dependencies]
+ghost-core = { path = "../ghost-core" }
+anyhow.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

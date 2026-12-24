@@ -1,0 +1,87 @@
+<img alt="Ghost. A desktop agent for code, design and everyday work, with a cursor of its own." src="docs/pictures/banner.png">
+
+<p align="center">
+  <a href="https://github.com/Gh0st2222/ghost-harness/releases/latest"><b>Download for Windows</b></a> &nbsp;·&nbsp;
+  <a href="docs/GUIDE.md">Guide</a> &nbsp;·&nbsp;
+  <a href="skills/INDEX.md">145 skills</a> &nbsp;·&nbsp;
+  <a href="docs/BUILDING.md">Build it</a>
+</p>
+
+Ghost is a Windows app that works on your computer with you. Say what you want, and it reads your files, writes code, runs commands, opens pages in its own browser and uses the desktop apps you allow. It is written in Rust and built around DeepSeek V4.1 Flash on OpenCode Go. You bring your own key.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/pictures/hero-light.png">
+  <img alt="Ghost has built a tide clock and is trying it out in its own browser. The task list shows three of four steps done." src="docs/pictures/hero-dark.png">
+</picture>
+
+## It has its own cursor
+
+Ask for something in an app, and Ghost asks which window it may use. It sees and controls only that one, in the background, even when other windows cover it. Your mouse and keyboard stay yours, so you can keep working.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/pictures/window-light.png">
+  <img alt="Ghost has typed a boat, a berth and a time into a program called Harbour log and pressed Add arrival." src="docs/pictures/window-dark.png">
+</picture>
+
+## You see every change
+
+Each edit appears as a diff. Point at a line, leave a comment and send it back, like in a code review. Undo one file or a whole turn, or commit and push from the same place. Ghost checks a file right after editing it and fixes the errors it caused.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/pictures/changes-light.png">
+  <img alt="The Changes tab with two edited files. A comment under one line asks: Name this number. What is 0.84?" src="docs/pictures/changes-dark.png">
+</picture>
+
+## It asks when it matters
+
+You choose how much it may do alone, and switch at any time with Shift+Tab.
+
+| Mode | What it does |
+|---|---|
+| **Plan** | Looks and thinks, changes nothing |
+| **Ask** | Asks before each edit and command |
+| **Auto** | Works freely in the project, asks before risky steps such as publishing, deleting or installing |
+| **Full access** | Doesn't ask, except before something that could wipe a drive |
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/pictures/question-light.png">
+  <img alt="Asked for a concert poster, Ghost offers three directions to choose from." src="docs/pictures/question-dark.png">
+</picture>
+
+## And also
+
+- **Cut in while it works.** Ctrl+Enter breaks off what it is writing. It reads your message and goes on from there.
+- **Background commands.** Servers and long builds keep running, and Ghost picks the work up again when one ends.
+- **Several sessions at once,** each in its own copy of the project if you like.
+- **Pictures and documents.** Paste a screenshot, or give it PDF, Word, Excel and PowerPoint files.
+- **145 skills** for code, testing, data, security, design and writing. It loads only the one a task needs.
+- **MCP servers, a terminal version, and three themes.**
+
+[The guide](docs/GUIDE.md) covers all of it, with the shortcuts.
+
+## Install
+
+1. Download `Ghost_0.1.0_x64-setup.exe` from the [latest release](https://github.com/Gh0st2222/ghost-harness/releases/latest) and run it. It installs for your user only. The installer isn't signed, so Windows may warn about an unknown publisher.
+2. Paste your OpenCode key. You create one in the OpenCode Console, under API keys. Ghost keeps it in Windows Credential Manager.
+3. If DeepSeek is refused, switch on the Global region in the Console, under Settings, Privacy.
+4. Choose a project folder and say what you want.
+
+Needs 64-bit Windows, tested on Windows 11. With [Git](https://git-scm.com) installed you also get undo.
+
+## Good to know
+
+- **Early version.** The tests use a scripted model that plays the part of DeepSeek. The pictures above show the real app with that model.
+- **Your data** stays in `.ghost` in your user folder. What Ghost reads for a task goes to the model provider you chose, and to the sites and servers the task uses.
+- **It isn't a sandbox.** Ghost asks before it reads files that usually hold secrets, but a script in your project can still get at them.
+- Some apps, mostly games, ignore input from the background. Programs that run as administrator and password managers are off limits.
+- **Ctrl+Alt+Esc stops every agent,** from any app, unless another program already uses these keys.
+
+## Build it yourself
+
+Needs Rust 1.95 or newer, Node and the Visual Studio C++ build tools.
+
+```powershell
+.\build.ps1
+```
+
+The installer lands in `target\release\bundle\nsis`. [Building and testing](docs/BUILDING.md) lists the checks, and [the plan](docs/PLAN.md) explains why Ghost is built the way it is.

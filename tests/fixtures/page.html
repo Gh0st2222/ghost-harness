@@ -1,0 +1,15 @@
+<!doctype html><meta charset="utf-8"><title>Ghost web test</title>
+<style>body{font:16px system-ui;margin:24px}#far{margin-top:1400px}</style>
+<h1>Order form</h1>
+<label>Name <input id="name"></label>
+<label>Size <select id="size"><option>Small<option>Large</select></label>
+<label><input type="checkbox" id="gift"> Gift wrap</label>
+<button id="go">Place order</button><p id="out"></p>
+<div id="host"></div><div id="far"><button id="low">Far button</button></div>
+<script>
+const say=t=>{document.title='Ghost web test: '+t;document.querySelector('#out').textContent=t};
+document.querySelector('#go').onclick=e=>say(`${document.querySelector('#name').value}|${document.querySelector('#size').value}|${document.querySelector('#gift').checked}|trusted=${e.isTrusted}`);
+document.querySelector('#low').onclick=()=>say('low');
+document.querySelector('#host').attachShadow({mode:'open'}).innerHTML='<button onclick="document.title=\'shadow ok\'">In shadow</button>';
+console.warn('a warning from the page');
+</script>

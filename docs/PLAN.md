@@ -1,0 +1,128 @@
+# Ghost - plan
+
+A desktop agent for code, design and everyday work, built around DeepSeek V4.1 Flash on OpenCode Go. Everything that does work is Rust. The window is drawn by the WebView2 that ships with Windows, through Tauri, because rich text, diffs and page previews need a browser engine to look right.
+
+## What the model and API require
+
+Facts read from the live model list and the official docs on 23 December 2026.
+
+| Fact | What Ghost does about it |
+|---|---|
+| Cached input costs 50 times less than new input ($0.003 against $0.15 per million), and only an exact prefix hits the cache | History is append-only. The system prompt and tool list are fixed when a session starts. Date, mode and git state travel inside the newest user message. |
+| With tools, all earlier `reasoning_content` must be sent back, or the API returns 400 | Reasoning is stored with each message and always replayed. |
+| Tool results may contain images, at most 1,024 tokens each, resized to about 1300x1300 pixels | Screenshots go straight into tool results, scaled to that size first. |
+| Effort is `low`, `high` or `max` | One control in the composer. |
+| Go wants an honest user agent and a stable `x-opencode-session` | Both are sent. |
+| Price doubles on weekdays 01:00-04:00 and 06:00-10:00 UTC | The usage readout shows when that applies. |
+| DeepSeek on Go needs the "Global" region switched on in the Console | The error message says exactly that. |
+
+## Weak spots of the model, handled in code
+
+Prompts help, but a harness can enforce.
+
+- **Forgets limits after many steps.** Before a long turn that changed files may end, Ghost puts the original request back in front of the model once, for a last check.
+- **Loops.** Repeating a call with the same result gets a warning the third time and stops the turn at the fifth.
+- **Says "done" without checking.** Ghost knows which files changed after the last command or look. It asks once for a check, or for an honest statement that there wasn't one.
+- **Edits that nearly match.** The edit tool tolerates differences in line endings, trailing space and indentation when the match is unique, and otherwise shows the closest text.
+- **Broken tool arguments.** Slightly malformed JSON is repaired. If it can't be, the model gets a precise error.
+
+## Best ideas taken from each app
+
+| From | Idea |
+|---|---|
+| Claude | Skills, sub-agents, pinned to-do list, questions with options, rewind |
+| Codex | Approval levels, review pane with diffs, steering a running turn |
+| OpenCode | Plan and build modes, open model choice, undo through a shadow git repository |
+| Antigravity | Several agents at once, its own browser with a live view, screenshots as evidence |
+| Freebuff | Background computer control with a visible agent cursor |
+| WorkBuddy | Memory that lasts between sessions, everyday office tasks |
+
+## Structure
+
+```
+crates/ghost-core      agent loop, provider, tools, permissions, sessions, checkpoints, skills, MCP
+crates/ghost-screen    window capture, UI Automation, background input, agent cursor
+crates/ghost-browser   private browser over the DevTools protocol
+crates/ghost-cli       the same agent in a terminal; also used for tests
+app/src-tauri          desktop shell
+app/ui                 interface (Svelte 5, TypeScript)
+```
+
+## Computer control
+
+The rule: the agent works in **one window you allowed**, and everything else doesn't exist for it.
+
+1. **Seeing.** Only the attached window is captured (`PrintWindow`, then Windows Graphics Capture if the result is blank), so it works while other windows cover it. There is no full-screen capture at all. In the window list, titles of windows you haven't allowed are hidden, so "YouTube" never reaches the model.
+2. **Allowing.** Attaching asks you, for once, for the session, or always for that app. Apps the agent starts itself are allowed. Ghost's own window, password managers and security dialogs are never available.
+3. **Acting.** UI Automation first, then messages posted to the window. Neither moves your pointer. A window that jumps forward, which mostly happens while an app starts, is put back and your focus returned. If an app needs real input, the agent has to ask, and Ghost waits for a pause in your typing, acts, and gives focus and pointer back.
+4. **Knowing it worked.** Ghost compares the window before and after each action and tells the model when nothing changed.
+5. **Staying out of the way.** If you use the attached window yourself, the agent waits. Ctrl+Alt+Esc stops it from anywhere.
+6. **The cursor.** A small overlay window that sits just above the attached window in stacking order, so it never floats over your video. It moves on a curved path with natural speed, leans into the movement, leaves two fading afterimages, and pulses on a click.
+
+Web pages go through the private browser instead, where input is complete and nothing touches your screen.
+
+## Permissions
+
+| Mode | Files | Commands | Rest |
+|---|---|---|---|
+| Plan | read only | read-only ones | research allowed |
+| Ask | asks | asks, except read-only ones | asks |
+| Auto (default) | free inside the project | asks for risky ones: publish, delete, install, system changes | asks for new windows |
+| Full | free | free, except wiping drives and the like | asks for new windows |
+
+## Design
+
+**Idea: foxfire.** The pale light that ghosts carry in folklore. Neutral graphite surfaces and one light color, used only where the agent is present: its cursor on your screen, the line it is working on, its caret as it writes. If something glows, the agent is there. Everything else stays quiet.
+
+- Three panes: sessions, conversation, and a stage that shows what the agent is doing (changes, browser, screen, terminal).
+- Hanken Grotesk for reading, Commit Mono for code and data.
+- Themes: Graphite, Paper, and Glass with real window translucency.
+- Tool activity is one line per step that opens on click. Reading twelve files doesn't fill the screen.
+
+## Second look at this plan
+
+Problems found on rereading, and what changed:
+
+1. *Too many tools confuse a small model and cost tokens.* The browser and the screen are one tool each with an `action`, instead of about twenty.
+2. *Changing tools with the mode would break the cache.* The tool list stays the same in every mode. Permission checks do the limiting.
+3. *Undo that only tracks the edit tool misses files changed by commands.* Checkpoints use a separate git repository outside the project, which sees everything and also works in folders that aren't repositories. It is skipped for drive roots and the home folder.
+4. *Posting Ctrl+S to a background window fails, because apps ask the keyboard whether Ctrl is down.* Ghost shares input state with that window for a moment, as AutoHotkey does.
+5. *A cursor that is always on top would cover the user's own work.* It is stacked relative to the target window.
+6. *Driving Chrome in the background is unreliable; Cua's own notes say so.* That is why web work has its own browser.
+7. *A plan file, artifacts, hooks, scheduling, cloud runs and plugins would each be half done.* They are left out of the first version. MCP covers extension.
+
+## Order of work
+
+Each step ends with a check.
+
+1. Core and CLI: a scripted fake model completes a turn that reads, edits, runs and reports. Unit tests for editing, permissions and history.
+2. Browser: opens a local page, clicks, types, returns a screenshot.
+3. Screen: works in a covered window while the pointer and focus stay where they are, measured.
+4. App: every view looked at in screenshots, in all themes, at small and large sizes.
+5. Release build, size and memory measured, usage notes.
+
+A run against the real model needs your API key, which only you should enter.
+
+## Things learned while building
+
+- The app is `ghost-app.exe` and the terminal version `ghost.exe`. Windows ignores capitals in file names, so `Ghost.exe` and `ghost.exe` would overwrite each other.
+- A new shell waits for an answer to its first message. The interface has to listen before the shell starts, or the terminal can stay empty.
+- An API key belongs to one provider. Web search is an OpenCode service, so it only runs with an OpenCode key.
+- Edge signs new profiles in to the Windows account on its own. Ghost's browser and the tests switch that off.
+- A snapshot covers the whole project, so restoring one also takes back what the user and other sessions did. Undo now builds a state from only the files the session changed (`undo.rs`).
+- Git leaves `index.lock` behind when it is cut off, and every later snapshot then fails. An old lock is removed, and a failed snapshot is reported instead of an outdated one.
+- A command that only looks can still show a secret. `secrets.rs` checks the text of a command and the files really there. Only a sandbox could stop a script that reads secrets itself.
+- Grammars made for editors (tree-sitter) reject some valid TypeScript and Rust. The parsers `oxc` and `syn` decide there, and tree-sitter only finds the bracket that is most likely wrong. `examples/scan.rs` measures false alarms over real code.
+- Only errors that are new since the start of the turn are reported. Otherwise the model starts to repair things nobody asked about.
+- Type errors come from the project's own `tsserver`. That runs code from the project, so Plan and Ask leave it out. Language servers for other languages are left out: they are large, have to be installed and kept up to date, and couldn't be tested here. TypeScript 7 has no `tsserver.js`, so it gets the grammar check only.
+- A type check may take longer than an edit should wait. After four seconds the answer comes with a later step, and at the end of a turn every edited file is looked at again, because an edit in one file can break another.
+- Copies are Git worktrees in `.ghost\copies`. `git worktree remove` follows links to other folders and would empty them, for example a linked `node_modules`, so Ghost deletes the folder itself. It renames it first, which fails as a whole while a program still uses it.
+- A merge is tried with `git merge-tree` first. A conflict then never touches the project.
+- A background command that ends wakes the agent through an ordinary message from the app, so the history only grows and the cache stays valid. During a turn the news is added to the last tool result instead. Commands the user stopped, and ends the model has already seen, wake nobody. After 25 wake-ups without the user it stops, because a command that restarts itself could otherwise spend money all night.
+- Pictures from the user are kept twice when they are large: the original as a file for the agent, and a smaller one for the model. When a conversation is condensed the pictures leave it, so the notes list their files.
+- Pictures in answers are loaded by the app, never by the page, and never from the web or another computer. A web address would tell its server that the answer was read, and opening a network path signs in there with the user's Windows account.
+- Documents become text through the same numbered lines as any file. PDF pages as pictures come from Windows itself, so no PDF engine is shipped.
+- A session continued from an earlier point takes no undo data along. Two sessions that could undo the same change would undo each other.
+- Steering breaks off the model's message, not the turn. What it wrote so far stays in the history, a running command moves to the background instead of being lost, and calls that hadn't started are skipped. Helpers and open questions are left to finish.
+- A new window takes the keyboard focus while it is being created. For the tests, position and "never active" are therefore set before the window exists. Anything later lets the user's typing land in the test.
+- Clicks through UI Automation can move the real pointer in older apps, so those controls are driven by window messages.

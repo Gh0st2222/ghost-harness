@@ -1,0 +1,466 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { forget } from './pictures';
+import type { Ask, Changes, Command, CopyState, Entry, Job, Meta, Mode, Model, Note, Settings, Shot, Skill, Stage, Waiting } from './types';
+
+/** What a session is doing right now. Kept for every session, so switching back shows it. */
+export const ESC_HINT = 'Press Esc again to stop the agent.';
+
+export class Live {
+  running = $state(false);
+  since = $state(0);
+  reasoning = $state('');
+  text = $state('');
+  writing = $state<{ name: string; size: number } | null>(null);
+  notice = $state('');
+  active = $state<Record<string, { name: string; args: any }>>({});
+  output = $state<Record<string, string>>({});
+  helpers = $state<Record<string, string[]>>({});
+  asks = $state<Ask[]>([]);
+  queue = $state<Waiting[]>([]);
+  /** The waiting messages should be read right away. */
+  steering = $state(false);
+  processes = $state<Job[]>([]);
+  screen = $state({ app: '', title: '', frame: '' });
+  page = $state({ url: '', title: '', frame: '', width: 1280, height: 820, x: -1, y: -1, press: 0 });
+
+  clear() {
+    this.reasoning = '';
+    this.text = '';
+    this.writing = null;
+  }
+}
+
+/** Counting on needs the start, not the age at the time of the message. */
+const timed = (l: Job[]) => l.map((j) => ({ ...j, since: Date.now() - j.seconds * 1000 }));
+
+class Store {
+  ready = $state(false);
+  settings = $state<Settings>(null!);
+  hasKey = $state(false);
+  user = $state('');
+  home = $state('');
+  version = $state('');
+  sessions = $state<Meta[]>([]);
+  models = $state<Model[]>([]);
+  meta = $state<Meta | null>(null);
+  /** The message whose go-back card is open. */
+  back = $state('');
+  entries = $state.raw<Entry[]>([]);
+  skills = $state.raw<Skill[]>([]);
+  commands = $state.raw<Command[]>([]);
+  project = $state('');
+  sidebar = $state(true);
+  stage = $state<Stage | null>(null);
+  stageTurn = $state<string | null>(null);
+  dialog = $state<'settings' | 'palette' | 'closing' | null>(null);
+  section = $state('account');
+  /** Background commands in all sessions, asked for when the app is about to close. */
+  jobs = $state(0);
+  /** The background command to show first. */
+  job = $state('');
+  /** False when another program holds Ctrl+Alt+Esc. */
+  stopKey = $state(true);
+  toast = $state<{ text: string; bad: boolean } | null>(null);
+  /** Text and pictures for the message box, from a taken back message or a suggestion. */
+  draft = $state.raw<{ text: string; images?: Shot[] } | null>(null);
+  /** Unsent messages, for each session. The start page has the empty name. */
+  drafts = new Map<string, { text: string; images: Shot[] }>(Object.entries(JSON.parse(localStorage.drafts ?? '{}')).map(([k, text]) => [k, { text: String(text), images: [] }]));
+  /** The picture shown large. */
+  zoom = $state<{ src: string; path?: string } | null>(null);
+  /** The next session gets its own copy of the project. */
+  apart = $state(false);
+  /** Comments on code that weren't sent yet, for each session. */
+  notes = $state<Record<string, Note[]>>(saved());
+  #lives = new Map<string, Live>();
+  #empty = new Live();
+  #loading = '';
+  #late: Entry[] = [];
+  #pending = new Map<Live, { r: string; t: string }>();
+  #frame = 0;
+  #toastTimer = 0;
+  /** The user closed the side pane, so it no longer opens by itself in this turn. */
+  #keepClosed = false;
+
+  live(id?: string): Live {
+    if (!id) return this.#empty;
+    let l = this.#lives.get(id);
+    if (!l) this.#lives.set(id, (l = new Live()));
+    return l;
+  }
+  get now(): Live {
+    return this.live(this.meta?.id);
+  }
+
+  say(text: string, bad = false) {
+    this.toast = { text, bad };
+    clearTimeout(this.#toastTimer);
+    this.#toastTimer = window.setTimeout(() => (this.toast = null), bad ? 7000 : 3000);
+  }
+
+  /** Calls the engine and shows any failure to the user. */
+  async do<T>(name: string, args: Record<string, unknown> = {}): Promise<T | undefined> {
+    try {
+      return await invoke<T>(name, args);
+    } catch (e) {
+      this.say(String(e), true);
+      return undefined;
+    }
+  }
+
+  async start() {
+    await listen<any>('ghost', (e) => this.#event(e.payload));
+    await listen<number>('closing', (e) => ((this.jobs = e.payload), (this.dialog = 'closing')));
+    const b = await this.do<any>('boot');
+    if (!b) return;
+    this.settings = b.settings;
+    this.hasKey = b.has_key;
+    this.sessions = b.sessions;
+    this.user = b.user;
+    this.home = b.home;
+    this.version = b.version;
+    this.stopKey = b.stop_key;
+    this.project = b.settings.recent_projects[0] ?? '';
+    this.look();
+    this.ready = true;
+    if (!this.stopKey) this.say('Another program uses Ctrl+Alt+Esc, so it won’t stop Ghost. Press Esc twice in this window instead.', true);
+    this.loadExtras();
+    this.loadModels();
+  }
+
+  look() {
+    document.documentElement.dataset.theme = this.settings.theme;
+    document.documentElement.style.setProperty('--fs', this.settings.text_size + 'px');
+  }
+
+  async loadModels() {
+    this.models = (await this.do<Model[]>('models')) ?? [];
+  }
+  async loadExtras() {
+    const x = await this.do<{ skills: Skill[]; commands: Command[] }>('extras', { project: this.meta?.project ?? this.project });
+    if (x) ((this.skills = x.skills), (this.commands = x.commands));
+  }
+
+  async save() {
+    this.look();
+    const has = await this.do<boolean>('save_settings', { settings: $state.snapshot(this.settings) });
+    if (has !== undefined) this.hasKey = has;
+  }
+
+  async refresh() {
+    this.sessions = (await this.do<Meta[]>('sessions')) ?? this.sessions;
+  }
+
+  async open(id: string) {
+    if (this.meta?.id === id) return;
+    this.#loading = id;
+    this.#late = [];
+    const s = await this.do<any>('open_session', { id });
+    if (!s || this.#loading !== id) return;
+    this.#show(s);
+  }
+
+  #show(s: any) {
+    const known = new Set(s.entries.map((e: Entry) => e.id));
+    this.meta = s.meta;
+    this.project = home(s.meta);
+    this.entries = [...s.entries, ...this.#late.filter((e) => !known.has(e.id))];
+    this.#loading = '';
+    const l = this.live(s.meta.id);
+    l.running = s.running;
+    if (s.running && !l.since) l.since = Date.now();
+    l.asks = s.asks;
+    l.queue = s.queue;
+    l.processes = timed(s.processes);
+    this.stageTurn = null;
+    this.back = '';
+    this.loadExtras();
+  }
+
+  home_() {
+    this.meta = null;
+    this.entries = [];
+    this.stage = null;
+  }
+
+  keepDraft(id: string, text: string, images: Shot[]) {
+    if (text.trim() || images.length) this.drafts.set(id, { text, images });
+    else if (!this.drafts.delete(id)) return;
+    // Pictures are too large to store. Text survives a restart.
+    localStorage.drafts = JSON.stringify(Object.fromEntries([...this.drafts].filter(([, d]) => d.text.trim()).map(([k, d]) => [k, d.text])));
+  }
+
+  async #shots(paths: string[]): Promise<Shot[]> {
+    const all = await Promise.all(paths.map(async (path) => ({ path, src: (await this.do<string>('load_image', { path })) ?? '' })));
+    return all.filter((s) => s.src);
+  }
+
+  /** Puts a waiting message back into the message box. */
+  async takeBack(at: number) {
+    const r = await this.do<{ text: string; images: string[] } | null>('take_back', { id: this.meta!.id, at });
+    if (r) this.draft = { text: r.text, images: await this.#shots(r.images) };
+  }
+
+  async fork(turn: string) {
+    const id = await this.do<string>('fork_session', { id: this.meta!.id, turn });
+    if (!id) return;
+    await this.refresh();
+    await this.open(id);
+    this.say('This is a new session. The old one stays as it was.');
+  }
+
+  async export(s: Meta) {
+    const { save } = await import('@tauri-apps/plugin-dialog');
+    const path = await save({ title: 'Save the conversation', defaultPath: s.title.replace(/[\\/:*?"<>|]/g, ' ').trim() + '.md', filters: [{ name: 'Markdown', extensions: ['md'] }] });
+    if (!path) return;
+    const ok = await this.do<null>('export_session', { id: s.id, path });
+    if (ok !== undefined) this.say('Saved.');
+  }
+
+  async archive(s: Meta) {
+    const archived = !s.archived;
+    await this.change({ archived }, s.id);
+    if (archived && this.meta?.id === s.id) this.home_();
+  }
+
+  static sizes = [13, 14, 15, 17];
+  /** One step larger or smaller, or back to normal. */
+  textSize(step: number) {
+    const all = Store.sizes;
+    const at = Math.max(0, all.indexOf(this.settings.text_size));
+    this.settings.text_size = step ? all[Math.min(all.length - 1, Math.max(0, at + step))] : 14;
+    this.save();
+  }
+
+  async send(text: string, images: { data: string; path?: string }[], start: Partial<Meta> = {}) {
+    if (!this.meta) {
+      const s = await this.do<any>('create_session', { project: this.project, mode: start.mode, copy: this.apart ? text : null });
+      if (!s) return false;
+      this.apart = false;
+      this.#show(s);
+      if (start.effort !== s.meta.effort || start.model !== s.meta.model) await this.change({ effort: start.effort, model: start.model });
+      this.settings.recent_projects = [home(s.meta), ...this.settings.recent_projects.filter((p) => p.toLowerCase() !== home(s.meta).toLowerCase())];
+    }
+    this.#keepClosed = false;
+    try {
+      await invoke('send', { id: this.meta!.id, text, images });
+    } catch (e) {
+      this.say(String(e), true);
+      return false;
+    }
+    this.refresh();
+    return true;
+  }
+
+  /** Lets the agent read the waiting messages now instead of at its next step. */
+  steer() {
+    this.now.steering = true;
+    this.do('steer', { id: this.meta!.id });
+  }
+
+  async change(change: Partial<Meta>, id = this.meta?.id) {
+    if (!id) return;
+    if (this.meta?.id === id) Object.assign(this.meta, change);
+    await this.do('change_session', { id, change });
+    this.refresh();
+  }
+
+  async remove(id: string, withCopy = false) {
+    try {
+      await invoke('delete_session', { id, withCopy });
+    } catch (e) {
+      this.say(String(e), true);
+      return this.refresh();
+    }
+    this.setNotes(id, []);
+    this.keepDraft(id, '', []);
+    this.#lives.delete(id);
+    if (this.meta?.id === id) this.home_();
+    this.refresh();
+  }
+
+  setNotes(id: string, list: Note[]) {
+    if (list.length) this.notes[id] = list;
+    else delete this.notes[id];
+    localStorage.notes = JSON.stringify(this.notes);
+  }
+
+  copyState = (id: string) => this.do<CopyState | null>('copy_state', { id });
+
+  async changes(of: { since?: string; turn?: string | null } = {}): Promise<Changes> {
+    const d = await this.do<Changes>('changes', { id: this.meta!.id, since: of.since, turn: of.turn });
+    return { files: [], patch: '', from: '', now: '', why: 'they couldn’t be read', lost: [], unrecorded: [], ...d };
+  }
+
+  async rewind(entry: string, files: { from: string; now: string; paths: string[] } | null) {
+    const r = await this.do<{ text: string; images: string[]; restored: string[]; kept: string[] }>('rewind', { id: this.meta!.id, entry, from: files?.from ?? '', now: files?.now ?? '', paths: files?.paths ?? null });
+    if (!r) return false;
+    this.entries = this.entries.slice(0, this.entries.findIndex((e) => e.id === entry));
+    if (this.meta) this.meta.plan = [];
+    this.draft = { text: r.text, images: await this.#shots(r.images) };
+    this.say(files ? `Went back and restored ${count(r.restored)}.${kept(r.kept)}` : 'Went back. Files were left as they are.');
+    return true;
+  }
+
+  showStage(s: Stage | null, turn: string | null = null) {
+    this.stage = s;
+    this.stageTurn = turn;
+    if (!s) this.#keepClosed = true;
+  }
+
+  /** Brings up what the agent is using, unless the user closed the pane or is in the terminal. */
+  #follow(id: string, s: Stage) {
+    if (this.meta?.id === id && !this.#keepClosed && this.stage !== 'terminal' && window.innerWidth > 1000) this.stage = s;
+  }
+
+  #flush = () => {
+    this.#frame = 0;
+    for (const [l, p] of this.#pending) {
+      if (p.r) l.reasoning += p.r;
+      if (p.t) l.text += p.t;
+    }
+    this.#pending.clear();
+  };
+
+  #event(e: any) {
+    const l = this.live(e.session);
+    const here = this.meta?.id === e.session;
+    const row = this.sessions.find((s) => s.id === e.session);
+    if (['entry', 'clear', 'ended'].includes(e.kind)) this.#flush();
+    switch (e.kind) {
+      case 'started':
+        l.running = true;
+        l.since = Date.now();
+        if (row) row.running = true;
+        break;
+      case 'reasoning':
+      case 'text': {
+        const p = this.#pending.get(l) ?? { r: '', t: '' };
+        if (e.kind === 'text') p.t += e.text;
+        else p.r += e.text;
+        this.#pending.set(l, p);
+        l.notice = '';
+        // A timer, because a hidden window gets no animation frames.
+        this.#frame ||= window.setTimeout(this.#flush, 40);
+        break;
+      }
+      case 'clear':
+        l.clear();
+        l.notice = e.notice;
+        break;
+      case 'writing':
+        l.writing = { name: e.name, size: e.size };
+        break;
+      case 'entry':
+        if (e.entry.type === 'assistant') l.clear();
+        if (e.entry.type !== 'user' || !e.entry.auto) l.notice = '';
+        if (e.entry.type === 'tool') {
+          delete l.active[e.entry.call_id];
+          delete l.output[e.entry.call_id];
+          delete l.helpers[e.entry.call_id];
+        }
+        if (this.#loading === e.session) this.#late.push(e.entry);
+        if (here) {
+          this.entries = [...this.entries, e.entry];
+          if (e.entry.type === 'turn' && e.entry.files.length && !this.stage) this.#follow(e.session, 'changes');
+        }
+        break;
+      case 'running':
+        l.active[e.call] = { name: e.name, args: e.args };
+        if (e.name === 'browser') this.#follow(e.session, 'browser');
+        break;
+      case 'output': {
+        const s = (l.output[e.call] ?? '') + e.text;
+        l.output[e.call] = s.length > 30000 ? s.slice(-24000) : s;
+        break;
+      }
+      case 'helper':
+        l.helpers[e.call] = [...(l.helpers[e.call] ?? []), e.text].slice(-40);
+        break;
+      case 'plan':
+        if (here) this.meta!.plan = e.steps;
+        break;
+      case 'ask':
+        l.asks = [...l.asks, e.ask];
+        if (row) row.waiting = true;
+        break;
+      case 'answered':
+        l.asks = l.asks.filter((a) => a.id !== e.ask);
+        if (row) row.waiting = l.asks.length > 0;
+        // The answer may have added a rule. Without this, the next saved setting would drop it again.
+        this.do<any>('boot').then((b) => b && (this.settings = b.settings));
+        break;
+      case 'queue':
+        l.queue = e.messages;
+        if (!e.messages.length) l.steering = false;
+        break;
+      case 'meta':
+        if (here) this.meta = e.meta;
+        if (row) Object.assign(row, e.meta);
+        break;
+      case 'processes':
+        l.processes = timed(e.list);
+        break;
+      case 'screen':
+        l.screen = { app: e.app, title: e.title, frame: '' };
+        if (e.app) this.#follow(e.session, 'screen');
+        break;
+      case 'screen_frame':
+        l.screen.frame = 'data:image/jpeg;base64,' + e.data;
+        break;
+      case 'browser': {
+        const b = e.live;
+        if (b.type === 'frame') Object.assign(l.page, { frame: 'data:image/jpeg;base64,' + b.data, width: b.width, height: b.height });
+        else if (b.type === 'cursor') Object.assign(l.page, { x: b.x, y: b.y, press: l.page.press + (b.press ? 1 : 0) });
+        else Object.assign(l.page, { url: b.url, title: b.title });
+        break;
+      }
+      case 'ended':
+        l.running = false;
+        forget();
+        l.steering = false;
+        if (this.toast?.text === ESC_HINT) this.toast = null;
+        l.clear();
+        l.active = {};
+        l.output = {};
+        l.helpers = {};
+        l.notice = '';
+        if (row) ((row.running = false), (row.waiting = false));
+        this.#keepClosed = false;
+        this.refresh();
+        break;
+    }
+  }
+}
+
+function saved(): Record<string, Note[]> {
+  try {
+    return JSON.parse(localStorage.notes ?? '{}');
+  } catch {
+    return {};
+  }
+}
+
+export const app = new Store();
+
+/** The folder the user chose, also when the work happens in a copy of it. */
+export const home = (m: Meta) => m.copy?.of ?? m.project;
+export const many = (n: number, one: string, more = one + 's') => `${n} ${n === 1 ? one : more}`;
+
+export const count = (p: string[]) => (p.length === 1 ? p[0] : `${p.length} files`);
+export const kept = (p: string[]) => (p.length ? ` ${count(p)} changed again in the meantime and stayed as ${p.length === 1 ? 'it is' : 'they are'}.` : '');
+export const base = (p: string) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
+export const tilde = (p: string) => (app.user && p.toLowerCase().startsWith(app.user.toLowerCase()) ? '~' + p.slice(app.user.length) : p);
+export const money = (n: number) => (n === 0 ? '$0' : n < 0.01 ? '<$0.01' : '$' + n.toFixed(2));
+export const tokens = (n: number) => (n < 1000 ? String(n) : n < 1e6 ? Math.round(n / 1000) + 'k' : (n / 1e6).toFixed(n % 1e6 ? 1 : 0) + 'M');
+export const span = (ms: number) => {
+  const s = Math.round(ms / 1000);
+  return ms < 1000 ? '<1s' : s < 60 ? s + 's' : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+};
+export const modes: { id: Mode; name: string; about: string }[] = [
+  { id: 'plan', name: 'Plan', about: 'Looks and thinks, changes nothing' },
+  { id: 'ask', name: 'Ask', about: 'Asks before each edit and command' },
+  { id: 'auto', name: 'Auto', about: 'Works freely in the project, asks before risky steps' },
+  { id: 'full', name: 'Full access', about: "Doesn't ask, except before something that could wipe a drive" },
+];
+export const effortNames: Record<string, string> = { low: 'Quick', high: 'Thorough', max: 'Maximum' };

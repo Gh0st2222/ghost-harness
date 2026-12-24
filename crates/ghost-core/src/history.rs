@@ -1,0 +1,461 @@
+//! What happened in a session, stored as one JSON line per event and never rewritten while the session grows.
+//! Requests are built from it, so an unchanged history means an unchanged prefix and a cache hit.
+
+use crate::config::{write_atomic, Mode};
+use crate::util::{home, now_ms};
+use base64::Engine as _;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::io::Write;
+use std::path::PathBuf;
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub args: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Usage {
+    pub input: u64,
+    pub cached: u64,
+    pub output: u64,
+    #[serde(default)]
+    pub cost: f64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct FileStat {
+    pub path: String,
+    pub added: u32,
+    pub removed: u32,
+    /// "added", "modified" or "deleted"
+    pub kind: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Entry {
+    User {
+        id: String,
+        ts: i64,
+        text: String,
+        #[serde(default)]
+        images: Vec<String>,
+        /// The pictures as the user gave them. `images` can hold smaller versions for the model.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<String>,
+        /// Facts Ghost adds for the model: date, mode, git state.
+        #[serde(default)]
+        context: String,
+        /// Written by the harness, not by the person.
+        #[serde(default)]
+        auto: bool,
+        #[serde(default)]
+        checkpoint: Option<String>,
+    },
+    Assistant {
+        id: String,
+        ts: i64,
+        reasoning: String,
+        text: String,
+        calls: Vec<ToolCall>,
+        #[serde(default)]
+        usage: Usage,
+        #[serde(default)]
+        stopped: bool,
+        #[serde(default)]
+        think_ms: u64,
+    },
+    Tool {
+        id: String,
+        ts: i64,
+        call_id: String,
+        name: String,
+        ok: bool,
+        output: String,
+        #[serde(default)]
+        images: Vec<String>,
+        /// Extra detail for the interface only.
+        #[serde(default)]
+        view: Value,
+        #[serde(default)]
+        ms: u64,
+    },
+    Summary { id: String, ts: i64, text: String },
+    /// Marks the end of a turn, for the review pane and undo.
+    Turn { id: String, ts: i64, ms: u64, before: Option<String>, after: Option<String>, files: Vec<FileStat>, #[serde(default)] cost: f64, /** Why this turn can't be undone, if it may have changed files. */ #[serde(default)] no_undo: Option<String> },
+    Error { id: String, ts: i64, text: String },
+}
+
+impl Entry {
+    pub fn id(&self) -> &str {
+        match self {
+            Entry::User { id, .. } | Entry::Assistant { id, .. } | Entry::Tool { id, .. } | Entry::Summary { id, .. } | Entry::Turn { id, .. } | Entry::Error { id, .. } => id,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct PlanItem {
+    pub text: String,
+    /// "todo", "doing" or "done"
+    pub status: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Meta {
+    pub id: String,
+    pub title: String,
+    pub project: String,
+    pub created: i64,
+    pub updated: i64,
+    pub model: String,
+    pub effort: String,
+    pub mode: Mode,
+    pub pinned: bool,
+    pub archived: bool,
+    pub plan: Vec<PlanItem>,
+    pub total: Usage,
+    /// Size of the last request, which is how full the context is.
+    pub context: u64,
+    /// Fixed at the start so the cached prefix never changes.
+    pub system: String,
+    pub tools: Vec<Value>,
+    /// The model has seen something secret, so sites need the user's OK from then on.
+    pub secrets: bool,
+    /// The state before a turn that hasn't ended yet. Left over after a crash.
+    pub unfinished: Option<String>,
+    /// Set when the session works in its own copy of the project. `project` is then the folder in the copy.
+    pub copy: Option<crate::git::Copy>,
+}
+
+impl Meta {
+    /// The folder the user chose. Memory and permissions belong to it, also while the work happens in a copy.
+    pub fn home(&self) -> &str {
+        self.copy.as_ref().map_or(&self.project, |c| &c.of)
+    }
+}
+
+pub struct Session {
+    pub meta: Meta,
+    pub entries: Vec<Entry>,
+}
+
+pub fn dir(id: &str) -> PathBuf {
+    home().join("sessions").join(id)
+}
+
+impl Session {
+    pub fn load(id: &str) -> anyhow::Result<Self> {
+        let meta: Meta = serde_json::from_slice(&std::fs::read(dir(id).join("meta.json"))?)?;
+        let log = std::fs::read_to_string(dir(id).join("log.jsonl")).unwrap_or_default();
+        // A crash can leave half a line at the end. Skip what doesn't parse.
+        let mut entries: Vec<Entry> = log.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+        close_open_calls(&mut entries);
+        Ok(Self { meta, entries })
+    }
+
+    pub fn save_meta(&self) -> anyhow::Result<()> {
+        std::fs::create_dir_all(dir(&self.meta.id))?;
+        write_atomic(&dir(&self.meta.id).join("meta.json"), &serde_json::to_vec(&self.meta)?)
+    }
+
+    pub fn push(&mut self, entry: Entry) -> anyhow::Result<()> {
+        std::fs::create_dir_all(dir(&self.meta.id))?;
+        let mut line = serde_json::to_vec(&entry)?;
+        line.push(b'\n');
+        std::fs::OpenOptions::new().create(true).append(true).open(dir(&self.meta.id).join("log.jsonl"))?.write_all(&line)?;
+        self.entries.push(entry);
+        self.meta.updated = now_ms();
+        self.save_meta()
+    }
+
+    /// Drops everything from the given entry on. Used by rewind.
+    pub fn truncate_at(&mut self, id: &str) -> anyhow::Result<Vec<Entry>> {
+        let at = self.entries.iter().position(|e| e.id() == id).ok_or_else(|| anyhow::anyhow!("that message is no longer in the session"))?;
+        let cut = self.entries.split_off(at);
+        self.save_all()?;
+        Ok(cut)
+    }
+
+    /// Writes everything new, instead of adding a line.
+    pub fn save_all(&self) -> anyhow::Result<()> {
+        let mut data = Vec::new();
+        for e in &self.entries {
+            serde_json::to_writer(&mut data, e)?;
+            data.push(b'\n');
+        }
+        std::fs::create_dir_all(dir(&self.meta.id))?;
+        write_atomic(&dir(&self.meta.id).join("log.jsonl"), &data)?;
+        self.save_meta()
+    }
+
+    /// The conversation to read or pass on, with one line for each step.
+    pub fn markdown(&self) -> String {
+        let mut out = format!("# {}\n", self.meta.title);
+        for e in &self.entries {
+            match e {
+                Entry::User { text, images, auto: false, .. } => {
+                    out.push_str(&format!("\n## You\n\n{}\n", text.trim()));
+                    if !images.is_empty() {
+                        out.push_str(&format!("\n({} picture{})\n", images.len(), if images.len() == 1 { "" } else { "s" }));
+                    }
+                    out.push_str("\n## Ghost\n");
+                }
+                Entry::Assistant { text, calls, .. } => {
+                    if !text.trim().is_empty() {
+                        out.push_str(&format!("\n{}\n", text.trim()));
+                    }
+                    if !calls.is_empty() {
+                        out.push('\n');
+                    }
+                    for c in calls.iter().filter(|c| c.name != "plan") {
+                        let a: Value = serde_json::from_str(&c.args).unwrap_or_default();
+                        let what = ["about", "path", "title", "query", "url", "pattern", "question", "name", "action"].iter().find_map(|k| a[k].as_str()).unwrap_or("");
+                        out.push_str(&format!("- `{}` {}\n", c.name, crate::util::clip(&what.replace('\n', " "), 160)));
+                    }
+                }
+                Entry::Summary { .. } => out.push_str("\n(The conversation was condensed here.)\n"),
+                Entry::Error { text, .. } => out.push_str(&format!("\n> {}\n", text.replace('\n', "\n> "))),
+                _ => {}
+            }
+        }
+        out
+    }
+}
+
+/// Sessions whose conversation contains the words, newest first, each with the place it was found.
+pub fn search(words: &str) -> Vec<(String, String)> {
+    let want = words.trim().to_lowercase();
+    let mut out = vec![];
+    if want.is_empty() {
+        return out;
+    }
+    for m in list() {
+        let Ok(log) = std::fs::read_to_string(dir(&m.id).join("log.jsonl")) else { continue };
+        let hit = log.lines().rev().filter(|l| l.starts_with("{\"type\":\"user\"") || l.starts_with("{\"type\":\"assistant\"")).find_map(|l| {
+            let text = match serde_json::from_str(l).ok()? {
+                Entry::User { text, auto: false, .. } | Entry::Assistant { text, .. } => text,
+                _ => return None,
+            };
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            // Lowercase can have another length, so the place is only a good guess, moved to a whole character.
+            let at = text.to_lowercase().find(&want)?;
+            let from = crate::util::floor_char(&text, at.saturating_sub(24));
+            Some(format!("{}{}", if from > 0 { "…" } else { "" }, crate::util::clip(&text[from..], 110)))
+        });
+        if let Some(h) = hit {
+            out.push((m.id, h));
+            if out.len() >= 30 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// What the sessions on this computer cost today, in the last seven days and in this month.
+pub fn spent() -> [f64; 3] {
+    use chrono::{Datelike, Local, TimeZone};
+    let now = Local::now();
+    let midnight = Local.from_local_datetime(&now.date_naive().and_hms_opt(0, 0, 0).unwrap_or_default()).earliest().unwrap_or(now);
+    let from = [midnight, midnight - chrono::Duration::days(6), midnight - chrono::Duration::days(now.day0() as i64)].map(|t| t.timestamp_millis());
+    let mut sum = [0.0; 3];
+    for m in list().into_iter().take_while(|m| m.updated >= from[1].min(from[2])) {
+        let log = std::fs::read_to_string(dir(&m.id).join("log.jsonl")).unwrap_or_default();
+        for l in log.lines().filter(|l| l.starts_with("{\"type\":\"turn\"")) {
+            if let Ok(Entry::Turn { ts, cost, .. }) = serde_json::from_str(l) {
+                (0..3).filter(|i| ts >= from[*i]).for_each(|i| sum[i] += cost);
+            }
+        }
+    }
+    sum
+}
+
+pub fn list() -> Vec<Meta> {
+    let mut all: Vec<Meta> = std::fs::read_dir(home().join("sessions"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|d| serde_json::from_slice(&std::fs::read(d.path().join("meta.json")).ok()?).ok())
+        .map(|mut m: Meta| {
+            // The list doesn't need these, and they are large.
+            m.system.clear();
+            m.tools.clear();
+            m
+        })
+        .collect();
+    all.sort_by_key(|m| std::cmp::Reverse(m.updated));
+    all
+}
+
+/// The API rejects a tool call without a result, so a run that died midway gets one here.
+pub fn close_open_calls(entries: &mut Vec<Entry>) {
+    let Some(at) = entries.iter().rposition(|e| matches!(e, Entry::Assistant { calls, .. } if !calls.is_empty())) else { return };
+    let Entry::Assistant { calls, ts, .. } = entries[at].clone() else { return };
+    let mut end = at + 1;
+    while matches!(entries.get(end), Some(Entry::Tool { .. })) {
+        end += 1;
+    }
+    for call in calls {
+        let answered = entries[at + 1..end].iter().any(|e| matches!(e, Entry::Tool { call_id, .. } if *call_id == call.id));
+        if !answered {
+            entries.insert(
+                end,
+                Entry::Tool { id: format!("closed_{}", call.id), ts, call_id: call.id, name: call.name, ok: false, output: "Interrupted before it finished.".into(), images: vec![], view: Value::Null, ms: 0 },
+            );
+            end += 1;
+        }
+    }
+}
+
+fn data_url(path: &str) -> Option<Value> {
+    let bytes = std::fs::read(path).ok()?;
+    let kind = match image::guess_format(&bytes).ok()? {
+        image::ImageFormat::Png => "png",
+        image::ImageFormat::WebP => "webp",
+        image::ImageFormat::Gif => "gif",
+        _ => "jpeg",
+    };
+    Some(json!({"type": "image_url", "image_url": {"url": format!("data:image/{kind};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))}}))
+}
+
+/// How a request treats pictures.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Pictures {
+    /// Inside the tool result, as DeepSeek documents it.
+    InTool,
+    /// In a user message after the results, for servers that refuse the above.
+    AfterTool,
+    /// Left out, for models that can't see.
+    None,
+}
+
+/// Newest pictures are kept up to this many. Dropping happens in large steps, because every drop costs a cache miss.
+const KEEP_PICTURES: usize = 60;
+
+pub fn to_messages(system: &str, entries: &[Entry], pictures: Pictures) -> Vec<Value> {
+    let start = entries.iter().rposition(|e| matches!(e, Entry::Summary { .. })).unwrap_or(0);
+    let live = &entries[start..];
+    let total: usize = live.iter().map(|e| if let Entry::Tool { images, .. } | Entry::User { images, .. } = e { images.len() } else { 0 }).sum();
+    let mut skip = if total > KEEP_PICTURES { (total - KEEP_PICTURES).div_ceil(KEEP_PICTURES / 2) * (KEEP_PICTURES / 2) } else { 0 };
+
+    let mut out = vec![json!({"role": "system", "content": system})];
+    let mut held: Vec<Value> = vec![];
+    for (i, e) in live.iter().enumerate() {
+        let mut attach = |text: String, images: &[String]| -> (Value, Vec<Value>) {
+            if images.is_empty() {
+                return (Value::String(text), vec![]);
+            }
+            if pictures == Pictures::None {
+                return (Value::String(format!("{text}\n[This model can't view images.]")), vec![]);
+            }
+            let mut parts = vec![];
+            for path in images {
+                if skip > 0 {
+                    skip -= 1;
+                    parts.push(json!({"type": "text", "text": "[An older picture was removed here.]"}));
+                } else {
+                    parts.push(data_url(path).unwrap_or_else(|| json!({"type": "text", "text": "[The picture is missing.]"})));
+                }
+            }
+            (Value::String(text), parts)
+        };
+        let join = |text: Value, parts: Vec<Value>| {
+            if parts.is_empty() {
+                return text;
+            }
+            let mut all = vec![json!({"type": "text", "text": text})];
+            all.extend(parts);
+            Value::Array(all)
+        };
+        match e {
+            Entry::User { text, images, context, .. } => {
+                let text = if context.is_empty() { text.clone() } else { format!("{text}\n\n<context>\n{context}\n</context>") };
+                let (text, parts) = attach(text, images);
+                out.push(json!({"role": "user", "content": join(text, parts)}));
+            }
+            Entry::Summary { text, .. } => out.push(json!({"role": "user", "content": format!("The conversation so far was condensed to save space. Continue from these notes.\n\n{text}")})),
+            Entry::Assistant { reasoning, text, calls, .. } => {
+                // Always present, even when empty: DeepSeek refuses a history where it's missing.
+                // A message broken off while the model was still thinking has no text, and some servers refuse that.
+                let text = if text.is_empty() && calls.is_empty() { "(Broken off.)" } else { text };
+                let mut m = json!({"role": "assistant", "content": text, "reasoning_content": reasoning});
+                if !calls.is_empty() {
+                    m["tool_calls"] = calls
+                        .iter()
+                        .map(|c| json!({"id": c.id, "type": "function", "function": {"name": c.name, "arguments": if serde_json::from_str::<Value>(&c.args).is_ok() { c.args.clone() } else { "{}".into() }}}))
+                        .collect();
+                }
+                out.push(m);
+            }
+            Entry::Tool { call_id, name, output, images, .. } => {
+                let text = if output.is_empty() { "(no output)".to_string() } else { output.clone() };
+                let (text, parts) = attach(text, images);
+                if pictures == Pictures::AfterTool && !parts.is_empty() {
+                    held.push(json!({"type": "text", "text": format!("Picture from {name}:")}));
+                    held.extend(parts);
+                    out.push(json!({"role": "tool", "tool_call_id": call_id, "content": text}));
+                } else {
+                    out.push(json!({"role": "tool", "tool_call_id": call_id, "content": join(text, parts)}));
+                }
+                let more = matches!(live.get(i + 1), Some(Entry::Tool { .. }));
+                if !more && !held.is_empty() {
+                    out.push(json!({"role": "user", "content": std::mem::take(&mut held)}));
+                }
+            }
+            Entry::Turn { .. } | Entry::Error { .. } => {}
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub fn user(text: &str) -> Entry {
+        Entry::User { id: crate::util::id("u"), ts: 0, text: text.into(), images: vec![], files: vec![], context: String::new(), auto: false, checkpoint: None }
+    }
+    fn assistant(calls: &[&str]) -> Entry {
+        let calls = calls.iter().map(|c| ToolCall { id: c.to_string(), name: "read".into(), args: "{}".into() }).collect();
+        Entry::Assistant { id: crate::util::id("a"), ts: 0, reasoning: "because".into(), text: String::new(), calls, usage: Usage::default(), stopped: false, think_ms: 0 }
+    }
+
+    #[test]
+    fn every_call_gets_an_answer() {
+        let mut e = vec![user("hi"), assistant(&["a", "b"])];
+        close_open_calls(&mut e);
+        let m = to_messages("s", &e, Pictures::InTool);
+        assert_eq!(m.len(), 5);
+        assert_eq!(m[4]["tool_call_id"], "b");
+        close_open_calls(&mut e);
+        assert_eq!(e.len(), 4);
+    }
+
+    #[test]
+    fn reasoning_is_always_sent_back() {
+        let m = to_messages("s", &[user("hi"), assistant(&[]), user("more")], Pictures::InTool);
+        assert_eq!(m[2]["reasoning_content"], "because");
+    }
+
+    #[test]
+    fn growing_history_keeps_its_prefix() {
+        let mut e = vec![user("one"), assistant(&[])];
+        let short = to_messages("s", &e, Pictures::InTool);
+        e.push(user("two"));
+        let long = to_messages("s", &e, Pictures::InTool);
+        assert_eq!(short[..], long[..short.len()]);
+    }
+
+    #[test]
+    fn a_summary_replaces_what_came_before() {
+        let e = vec![user("old"), Entry::Summary { id: "s".into(), ts: 0, text: "notes".into() }, user("new")];
+        let m = to_messages("sys", &e, Pictures::InTool);
+        assert_eq!(m.len(), 3);
+        assert!(m[1]["content"].as_str().unwrap().contains("notes"));
+    }
+}

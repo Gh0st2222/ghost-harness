@@ -1,0 +1,1 @@
+{ "bundle": { "resources": { "../../skills": "skills", "../../target/release/ghost.exe": "cli/ghost.exe" } } }

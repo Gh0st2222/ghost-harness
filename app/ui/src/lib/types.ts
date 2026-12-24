@@ -1,0 +1,42 @@
+export type Mode = 'plan' | 'ask' | 'auto' | 'full';
+export interface Settings {
+  provider: string; custom_url: string; model: string; effort: string; mode: Mode; theme: string; text_size: number; notify: boolean; web_search: boolean;
+  final_check: boolean; code_check: boolean; keep_awake: boolean; real_input: boolean; compact_at: number; shell_timeout: number; allowed_apps: string[]; allowed_commands: Record<string, string[]>;
+  mcp: Record<string, unknown>; allowed_tools: Record<string, string[]>; undo_days: number; recent_projects: string[];
+}
+export interface Usage { input: number; cached: number; output: number; cost: number }
+export interface PlanItem { text: string; status: 'todo' | 'doing' | 'done' }
+export interface Meta {
+  id: string; title: string; project: string; created: number; updated: number; model: string; effort: string; mode: Mode; pinned: boolean; archived: boolean;
+  plan: PlanItem[]; total: Usage; context: number; running?: boolean; waiting?: boolean;
+  /** Set when the session works in its own copy of `of`. Then `project` is the folder in the copy. */
+  copy: { of: string; root: string; branch: string } | null;
+}
+export interface Call { id: string; name: string; args: string }
+export interface FileStat { path: string; added: number; removed: number; kind: string }
+/** A file this session changed. `mixed` says why undoing it would also take back somebody else's work. */
+export interface Change extends FileStat { mixed: string | null }
+export interface Changes { files: Change[]; patch: string; from: string; now: string; why: string | null; lost: string[]; unrecorded: string[] }
+export type Entry =
+  | { type: 'user'; id: string; ts: number; text: string; images: string[]; files?: string[]; auto: boolean }
+  | { type: 'assistant'; id: string; ts: number; reasoning: string; text: string; calls: Call[]; usage: Usage; stopped: boolean; think_ms: number }
+  | ToolEntry
+  | { type: 'summary'; id: string; ts: number; text: string }
+  | { type: 'turn'; id: string; ts: number; ms: number; before: string | null; after: string | null; files: FileStat[]; cost: number; no_undo?: string | null }
+  | { type: 'error'; id: string; ts: number; text: string };
+export interface ToolEntry { type: 'tool'; id: string; ts: number; call_id: string; name: string; ok: boolean; output: string; images: string[]; view: any; ms: number }
+export interface Ask { id: string; call: string; kind: string; title: string; detail: string; reason: string; view: any; always: string }
+export interface Model { id: string; name: string; description: string; context: number; output: number; vision: boolean; efforts: string[]; price_in: number; price_out: number; price_cached: number; factor: number; featured: boolean }
+export interface Skill { name: string; description: string; category: string; path: string }
+export interface Command { name: string; description: string; body: string }
+export interface Repo { branch: string | null; commits: boolean; upstream: string | null; remote: string | null; ahead: number; behind: number; busy: string | null; files: { path: string; new: boolean }[]; elsewhere: number }
+export interface CopyState { exists: boolean; uncommitted: number; ahead: number; target: string | null }
+export interface Problem { line: number; column: number; text: string; code: string }
+/** A comment on changed code. Without a line it is about the whole file. `old` marks a removed line. */
+export interface Note { id: string; file: string; line: number; old: boolean; code: string; text: string }
+/** A command that runs, or ran, in the background. */
+export interface Job { id: string; about: string; command: string; running: boolean; stopped: boolean; exit: number | null; seconds: number; since: number }
+/** A picture in the message box. `path` is set when it came from the disk. */
+export interface Shot { src: string; path?: string }
+export interface Waiting { text: string; pictures: number }
+export type Stage = 'changes' | 'browser' | 'screen' | 'terminal' | 'jobs';

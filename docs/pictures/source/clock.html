@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Tide clock</title>
+<link rel="stylesheet" href="clock.css">
+<main>
+  <svg id="dial" viewBox="-200 -200 400 400" role="img" aria-label="Tide clock"></svg>
+  <section>
+    <p class="port">Vlissingen</p>
+    <h1 id="state">Rising</h1>
+    <p id="next"></p>
+    <dl id="times"></dl>
+    <nav><button data-day="0" aria-pressed="true">Today</button><button data-day="1">Tomorrow</button></nav>
+    <p class="note">Sample times, not for navigation</p>
+  </section>
+</main>
+<script type="module" src="clock.js"></script>
+</html>

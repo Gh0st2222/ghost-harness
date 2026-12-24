@@ -1,0 +1,62 @@
+import type { Call, ToolEntry } from './types';
+
+export interface Label { icon: string; verb: string; what: string; code?: boolean }
+
+/** Half-written arguments still say what the step is about. */
+export function args(c: Call): any {
+  try {
+    return JSON.parse(c.args);
+  } catch {
+    const out: any = {};
+    for (const m of c.args.matchAll(/"(\w+)"\s*:\s*"((?:[^"\\]|\\.)*)"/g)) out[m[1]] = m[2];
+    return out;
+  }
+}
+
+const host = (u: string) => {
+  try {
+    const x = new URL(u);
+    return x.protocol === 'file:' ? decodeURIComponent(x.pathname.split('/').pop() ?? u) : x.host + (x.pathname.length > 1 ? x.pathname : '');
+  } catch {
+    return u;
+  }
+};
+
+/** What the user would call control 4: its name from the list the agent was looking at. */
+export function named(list: string, n: unknown): string {
+  const line = list.match(new RegExp(`^\\s*\\[${Number(n)}\\] (.*)$`, 'm'))?.[1];
+  return line?.match(/"([^"]+)"/)?.[1] ?? '';
+}
+
+export function label(name: string, a: any, r?: ToolEntry, running = false, seen = ''): Label {
+  const t = (done: string, doing: string) => (running ? doing : done);
+  const spot = a.element ? named(seen, a.element) || 'a control' : a.x != null ? `at ${a.x}, ${a.y}` : '';
+  switch (name) {
+    case 'read': return { icon: 'file', verb: t('Read', 'Reading'), what: a.path ?? '', code: true };
+    case 'grep': return { icon: 'search', verb: t('Searched for', 'Searching for'), what: a.pattern ?? '', code: true };
+    case 'glob': return { icon: 'search', verb: t('Listed files', 'Listing files'), what: a.pattern ?? '', code: true };
+    case 'edit': return { icon: 'pencil', verb: t(r && !r.ok ? "Couldn't edit" : 'Edited', 'Editing'), what: a.path ?? '', code: true };
+    case 'write': return { icon: 'pencil', verb: t(r?.view?.created ? 'Created' : 'Wrote', 'Writing'), what: a.path ?? '', code: true };
+    case 'shell': return a.about ? { icon: 'terminal', verb: a.about, what: '' } : { icon: 'terminal', verb: t('Ran', 'Running'), what: a.command ?? '', code: true };
+    case 'process': return { icon: 'terminal', verb: a.action === 'stop' ? t('Stopped a background command', 'Stopping a background command') : t('Checked a background command', 'Watching a background command'), what: '' };
+    case 'plan': return { icon: 'list', verb: 'Updated the plan', what: '' };
+    case 'ask': return { icon: 'question', verb: t('Asked you', 'Asking you'), what: a.question ?? '' };
+    case 'agent': return { icon: 'split', verb: t('Helper finished', 'Helper working'), what: a.title ?? '' };
+    case 'skill': return a.name ? { icon: 'book', verb: t('Read the guide', 'Reading the guide'), what: a.name, code: true } : { icon: 'book', verb: 'Looked for a guide', what: a.search ?? a.category ?? '' };
+    case 'fetch': return { icon: 'globe', verb: t('Fetched', 'Fetching'), what: host(a.url ?? '') };
+    case 'search': return { icon: 'globe', verb: t('Searched the web for', 'Searching the web for'), what: a.query ?? '' };
+    case 'remember': return { icon: 'bookmark', verb: 'Saved for later', what: a.note ?? '' };
+    case 'browser': {
+      const v: Record<string, [string, string]> = { open: [t('Opened', 'Opening'), host(a.url ?? '')], look: ['Looked at the page', ''], click: ['Clicked', spot], hover: ['Hovered over', spot], type: ['Typed', a.text ?? ''], key: ['Pressed', a.keys ?? ''], scroll: ['Scrolled the page', ''], drag: ['Dragged', spot], back: ['Went back', ''], forward: ['Went forward', ''], reload: ['Reloaded the page', ''], resize: ['Resized the page', `${a.width ?? ''} × ${a.height ?? ''}`], script: ['Ran a script in the page', ''], console: ['Read the page console', ''] };
+      const [verb, what] = v[a.action] ?? ['Used the browser', ''];
+      return { icon: 'globe', verb, what };
+    }
+    case 'screen': {
+      const v: Record<string, [string, string]> = { apps: ['Listed open windows', ''], attach: [t('Joined a window', 'Asking for a window'), r?.view?.title ?? ''], launch: [t('Opened', 'Opening'), String(a.app ?? '').split(/[\\/]/).pop()!.replace(/\.exe$/i, '')], look: ['Looked at the window', ''], click: ['Clicked', spot], type: ['Typed', a.text ?? ''], set: ['Filled in', a.text ?? ''], key: ['Pressed', a.keys ?? ''], scroll: ['Scrolled', ''], drag: ['Dragged', spot], wait: ['Waited', ''], release: ['Let go of the window', ''] };
+      const [verb, what] = v[a.action] ?? ['Used a window', ''];
+      return { icon: 'cursor', verb, what };
+    }
+  }
+  const m = name.match(/^mcp__(.+?)__(.+)$/);
+  return { icon: 'plug', verb: m ? m[1] : name, what: m ? m[2] : '' };
+}
