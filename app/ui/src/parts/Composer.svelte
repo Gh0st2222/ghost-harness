@@ -1,7 +1,7 @@
 <script lang="ts">
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
-  import { app, effortNames, many, modes, money, tokens, ESC_HINT } from '../lib/store.svelte';
+  import { app, dollars, effortNames, many, modes, money, tokens, ESC_HINT } from '../lib/store.svelte';
   import type { Mode, Shot } from '../lib/types';
   import Icon from './Icon.svelte';
   import Menu from './Menu.svelte';
@@ -38,13 +38,16 @@
   let width = $state(0);
   const away = $derived(app.meta ? app.meta.away : newAway === null ? null : { since: 0, limit: newAway, start: 0, rounds: 0, rest: 0 });
   const sleep = (limit: number | null) => (app.meta ? app.sleep(limit) : (newAway = limit));
+  /** The amount typed into the menu. The last one is offered again. */
+  let amount = $state(localStorage.amount ?? '');
+  const typed = $derived(/^\s*\$?\s*\d+([.,]\d{1,2})?\s*$/.test(amount) ? +amount.replace(/[$\s]/g, '').replace(',', '.') : 0);
   const night = $derived.by(() => {
     if (!away) return '';
     const cost = app.meta ? money(Math.max(0, app.meta.total.cost - away.start)) : '';
     const parts = [
       away.rest ? `waits until ${new Date(away.rest).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '',
       away.rounds ? `sent on ${away.rounds === 1 ? 'once' : `${away.rounds} times`}` : '',
-      cost ? (away.limit ? `${cost} of $${away.limit}` : cost) : away.limit ? `up to $${away.limit}` : '',
+      cost ? (away.limit ? `${cost} of ${dollars(away.limit)}` : cost) : away.limit ? `up to ${dollars(away.limit)}` : '',
     ];
     return parts.filter(Boolean).join(', ');
   });
@@ -251,7 +254,15 @@
       <Menu up cls="pick model" label="Model" items={offered.map((m) => ({ name: m.name, about: `${m.vision ? 'Sees pictures' : 'No pictures'}, $${m.price_in} in, $${m.price_out} out`, on: m.id === model?.id, pick: () => (app.meta ? app.change({ model: m.id }) : (newModel = m.id)) }))}><span class="cut">{model?.name ?? 'Model'}</span><Icon name="down" size={12} /></Menu>
     {/if}
     {#if !away}
-      <Menu up cls="pick" label="I’m sleeping: Ghost keeps working until everything is finished" items={[1, 3, 10, 0].map((n) => ({ name: n ? `Spend up to $${n}` : 'No spending limit', about: n === 1 ? 'Ghost works on until everything you asked for is finished' : n ? undefined : 'It still stops when it gets nowhere', pick: () => void sleep(n) }))}><Icon name="moon" size={14} />{#if width > 560}<span class="sleep">I’m sleeping</span>{/if}</Menu>
+      <Menu up cls="pick" label="I’m sleeping: Ghost keeps working until everything is finished" items={[1, 3, 10, 0].map((n) => ({ name: n ? `Spend up to $${n}` : 'No spending limit', about: n === 1 ? 'Ghost works on until everything you asked for is finished' : n ? undefined : 'It still stops when it gets nowhere', pick: () => void sleep(n) }))}><Icon name="moon" size={14} />{#if width > 560}<span class="sleep">I’m sleeping</span>{/if}
+        {#snippet own(close: () => void)}
+          <form class="own" onsubmit={(e) => { e.preventDefault(); if (typed) ((localStorage.amount = amount.trim()), close(), sleep(typed)); }}>
+            <label for="amount">Your own limit</label>
+            <span class="sum">$<input id="amount" bind:value={amount} inputmode="decimal" maxlength="8" placeholder="5.00" autocomplete="off" /></span>
+            <button class="btn small" disabled={!typed}>Start</button>
+          </form>
+        {/snippet}
+      </Menu>
     {/if}
     <span class="grow"></span>
     {#if app.meta && app.meta.context > 0}
@@ -280,6 +291,9 @@
   .bar :global(.pick.full) { color: var(--warn); }
   .bar :global(.model) { min-width: 0; max-width: 190px; } @media (max-width: 640px) { .bar :global(.model) { display: none; } }
   .bar .sleep { white-space: nowrap; }
+  .own { display: flex; align-items: center; gap: 9px; margin-top: 5px; padding: 8px 4px 4px 9px; border-top: 1px solid var(--line); } .own label { white-space: nowrap; }
+  .sum { display: flex; align-items: center; gap: 4px; flex: 1; height: 27px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 7px; color: var(--faint); } .sum:focus-within { border-color: var(--faint); }
+  .sum input { width: 100%; min-width: 48px; padding: 0; border: 0; background: none; color: var(--text); font-variant-numeric: tabular-nums; }
   .night { display: flex; align-items: center; gap: 10px; margin: 0 12px; padding: 5px 6px 5px 13px; min-height: 38px; border: 1px solid var(--line); border-bottom: 0; background: var(--light-wash); color: var(--text); } .night > :global(svg) { color: var(--light-text); flex: none; }
   .night small { flex: none; margin-right: 4px; font-variant-numeric: tabular-nums; }
   .go { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--button); color: var(--button-text); margin-left: 8px; flex: none; }

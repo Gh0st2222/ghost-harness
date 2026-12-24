@@ -450,6 +450,8 @@ export const kept = (p: string[]) => (p.length ? ` ${count(p)} changed again in 
 export const base = (p: string) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
 export const tilde = (p: string) => (app.user && p.toLowerCase().startsWith(app.user.toLowerCase()) ? '~' + p.slice(app.user.length) : p);
 export const money = (n: number) => (n === 0 ? '$0' : n < 0.01 ? '<$0.01' : '$' + n.toFixed(2));
+/** An amount the user chose, without empty cents. */
+export const dollars = (n: number) => '$' + (Number.isInteger(n) ? n : n.toFixed(2));
 export const tokens = (n: number) => (n < 1000 ? String(n) : n < 1e6 ? Math.round(n / 1000) + 'k' : (n / 1e6).toFixed(n % 1e6 ? 1 : 0) + 'M');
 export const span = (ms: number) => {
   const s = Math.round(ms / 1000);

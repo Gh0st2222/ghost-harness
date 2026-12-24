@@ -93,7 +93,7 @@ For websites it uses its own hidden browser with a separate profile. None of you
 
 ## While you sleep
 
-Click **I'm sleeping** below the message box and choose what it may spend. From then on Ghost doesn't stop when it would normally end its turn. It is sent on until it says itself that everything you asked for is finished and checked. Then it writes a report and the mode switches itself off.
+Click **I'm sleeping** below the message box and choose what it may spend: one of the amounts, your own, or no limit. From then on Ghost doesn't stop when it would normally end its turn. It is sent on until it says itself that everything you asked for is finished and checked. Then it writes a report and the mode switches itself off.
 
 - Switch it on or off whenever you like, also while Ghost works. Nothing is interrupted: Ghost hears of it with its next step. After **I'm back** it finishes what it's doing and stops as usual. You can also write to it as always.
 - **Your permissions stay as they are.** What needs your OK waits a minute and a half in case you're still there. After that Ghost leaves it undone, goes on with the rest and names it in the report. Questions it answers itself where the choice can be changed later.

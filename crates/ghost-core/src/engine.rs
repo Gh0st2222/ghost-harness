@@ -723,7 +723,7 @@ impl Engine {
                 end = Some(None);
             } else if away.limit > 0.0 && spent >= away.limit {
                 if n.closing {
-                    end = Some(Some(format!("it reached your limit of ${:.0}.", away.limit)));
+                    end = Some(Some(format!("it reached your limit of ${}.", if away.limit.fract() == 0.0 { format!("{:.0}", away.limit) } else { format!("{:.2}", away.limit) })));
                 } else {
                     n.closing = true;
                     why = Some("Your spending limit for this is reached. Bring what you're doing into a working state in as few steps as possible, then call finish and say what is left.".to_string());

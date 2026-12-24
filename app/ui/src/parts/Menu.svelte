@@ -5,7 +5,8 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import Icon from './Icon.svelte';
-  let { items, children, label, up = false, end = false, cls = '' }: { items: Item[]; children: Snippet; label: string; up?: boolean; end?: boolean; cls?: string } = $props();
+  /** `own` adds a line below the items, for a value the user types. It gets a function that closes the menu. */
+  let { items, children, label, up = false, end = false, cls = '', own }: { items: Item[]; children: Snippet; label: string; up?: boolean; end?: boolean; cls?: string; own?: Snippet<[() => void]> } = $props();
   let at = $state<DOMRect | null>(null);
   let button: HTMLButtonElement;
   let list = $state<HTMLDivElement>();
@@ -40,6 +41,7 @@
         {#if i.on}<Icon name="check" size={14} />{/if}
       </button>
     {/each}
+    {@render own?.(() => (at = null))}
   </div>
 {/if}
 

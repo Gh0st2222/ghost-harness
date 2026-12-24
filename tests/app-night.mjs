@@ -19,8 +19,11 @@ export default async (t) => {
   await t.click('I’m back', '.night button'); await t.sleep(400);
   t.check('off in the middle, and it still works', !(await night()) && (await t.js("!!document.querySelector('.step.running')")));
   await t.until("[...document.querySelectorAll('.step.running')].some(s => s.textContent.includes('second half'))");
-  await on('Spend up to $10');
-  t.check('on in the middle, and it still works', (await night()).includes('of $10') && (await t.js("!!document.querySelector('.step.running')")));
+  await t.click('I’m sleeping', '.bar button'); await t.sleep(200);
+  const put = async (s) => { await t.js("document.querySelector('#amount').focus(); document.querySelector('#amount').select()"); await t.type(s); await t.sleep(80); };
+  await put('abc'); t.check('nonsense is no amount', await t.js("document.querySelector('.own button').disabled"));
+  await put('2,50'); await t.shot('n7-own'); await t.key('Enter'); await t.sleep(200);
+  t.check('on in the middle, and it still works', (await night()).includes('of $2.50') && !(await t.js("!!document.querySelector('.menu')")) && (await t.js("!!document.querySelector('.step.running')")));
   await t.until("document.querySelector('.chat').textContent.includes('I chose oak.')"); await t.until(idle); await t.sleep(300); await t.shot('n5-report');
   t.check('it ends by itself with a report', !(await night()));
   t.check('nothing was called refused by the user', !(await all()).includes('you refused'));
