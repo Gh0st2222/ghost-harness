@@ -1,1 +1,1 @@
-export default async (t) => { await t.size(1100, 800); await t.shot('f1-connect'); await t.click('Other'); await t.shot('f2-other'); };
+export default async (t) => { await t.size(1100, 800); await t.shot('f1-connect'); await t.click('Show all services'); await t.click('Another server', '.kinds button'); await t.shot('f2-other'); t.check('the form asks for an address', await t.js("!!document.querySelector('form .mono')")); };

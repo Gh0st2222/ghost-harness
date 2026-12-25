@@ -1,9 +1,11 @@
 export type Mode = 'plan' | 'ask' | 'auto' | 'full';
 export interface Settings {
-  provider: string; custom_url: string; model: string; effort: string; mode: Mode; theme: string; text_size: number; notify: boolean; web_search: boolean; paid_search: boolean;
+  provider: string; connected: string[]; own: Omit<Service, 'connected' | 'own'>[]; model: string; effort: string; mode: Mode; theme: string; text_size: number; notify: boolean; web_search: boolean; paid_search: boolean;
   final_check: boolean; code_check: boolean; keep_awake: boolean; real_input: boolean; compact_at: number; shell_timeout: number; allowed_apps: string[]; allowed_commands: Record<string, string[]>;
   mcp: Record<string, unknown>; allowed_tools: Record<string, string[]>; undo_days: number; recent_projects: string[];
 }
+/** Where models come from. */
+export interface Service { id: string; name: string; about: string; url: string; api: 'chat' | 'messages' | 'responses'; keys: string; keyless: boolean; connected: boolean; /** Added by the user. */ own: boolean }
 export interface Usage { input: number; cached: number; output: number; cost: number }
 export interface PlanItem { text: string; status: 'todo' | 'doing' | 'done' }
 export interface Meta {
@@ -11,8 +13,8 @@ export interface Meta {
   plan: PlanItem[]; total: Usage; context: number; running?: boolean; waiting?: boolean;
   /** Set when the session works in its own copy of `of`. Then `project` is the folder in the copy. */
   copy: { of: string; root: string; branch: string } | null;
-  /** The user is asleep and Ghost goes on by itself. `limit` and `start` are dollars, `rest` is when it goes on after a pause. */
-  away: { since: number; limit: number; start: number; rounds: number; rest: number } | null;
+  /** The user is asleep and Ghost goes on by itself. `goal` is what has to be reached, empty for everything asked for. `limit` and `start` are dollars, `rest` is when it goes on after a pause. */
+  away: { since: number; goal: string; limit: number; start: number; rounds: number; rest: number } | null;
 }
 export interface Call { id: string; name: string; args: string }
 export interface FileStat { path: string; added: number; removed: number; kind: string }
@@ -28,7 +30,8 @@ export type Entry =
   | { type: 'error'; id: string; ts: number; text: string };
 export interface ToolEntry { type: 'tool'; id: string; ts: number; call_id: string; name: string; ok: boolean; output: string; images: string[]; view: any; ms: number }
 export interface Ask { id: string; call: string; kind: string; title: string; detail: string; reason: string; view: any; always: string }
-export interface Model { id: string; name: string; description: string; context: number; output: number; vision: boolean; efforts: string[]; price_in: number; price_out: number; price_cached: number; factor: number; featured: boolean }
+/** `id` is "service:model". */
+export interface Model { priced: boolean; id: string; name: string; description: string; context: number; output: number; vision: boolean; efforts: string[]; price_in: number; price_out: number; price_cached: number; factor: number; featured: boolean }
 export interface Skill { name: string; description: string; category: string; path: string }
 export interface Command { name: string; description: string; body: string }
 export interface Repo { branch: string | null; commits: boolean; upstream: string | null; remote: string | null; ahead: number; behind: number; busy: string | null; files: { path: string; new: boolean }[]; elsewhere: number }
@@ -37,8 +40,13 @@ export interface Problem { line: number; column: number; text: string; code: str
 /** A comment on changed code. Without a line it is about the whole file. `old` marks a removed line. */
 export interface Note { id: string; file: string; line: number; old: boolean; code: string; text: string }
 /** A command that runs, or ran, in the background. */
-export interface Job { id: string; about: string; command: string; running: boolean; stopped: boolean; exit: number | null; seconds: number; since: number }
+export interface Job { id: string; about: string; command: string; running: boolean; /** Programs that go on although the command has ended. */ left: string[]; stopped: boolean; exit: number | null; seconds: number; since: number }
 /** A picture in the message box. `path` is set when it came from the disk. */
 export interface Shot { src: string; path?: string }
 export interface Waiting { text: string; pictures: number }
-export type Stage = 'changes' | 'browser' | 'screen' | 'terminal' | 'jobs';
+export interface Check { name: string; state: 'ok' | 'bad' | 'run' | 'skip'; url: string }
+export interface Pull { number: number; title: string; url: string; state: 'open' | 'merged' | 'closed'; draft: boolean; author: string; branch: string; base: string; review: 'approved' | 'changes' | 'waiting' | ''; conflicts: boolean; comments: number; checks: Check[]; updated: string }
+export interface Issue { number: number; title: string; url: string; author: string; labels: string[]; updated: string }
+/** How a project stands on GitHub. */
+export interface Hub { installed: boolean; user: string | null; name: string | null; remote: boolean; branch: string; base: string; private: boolean; trouble: string | null; here: Pull | null }
+export type Stage = 'changes' | 'github' | 'browser' | 'screen' | 'terminal' | 'jobs';

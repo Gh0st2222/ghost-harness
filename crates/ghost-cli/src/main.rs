@@ -13,12 +13,13 @@ Usage: ghost [options] \"what to do\"
   --yes                       approve what it asks for, for unattended use
   --session ID                continue an earlier session
   --json                      print every event as one JSON line
-  --key                       save an API key, read from standard input";
+  --model SERVICE:MODEL       use this model, such as anthropic:claude-opus-5-6 or ollama:qwen3:8b
+  --key [SERVICE]             save an API key, read from standard input (default: OpenCode Go)";
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
-    let (mut mode, mut yes, mut json, mut copy, mut session, mut words) = (None, false, false, false, None, vec![]);
+    let (mut mode, mut yes, mut json, mut copy, mut session, mut model, mut words) = (None, false, false, false, None, None, vec![]);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--mode" => mode = Some(match args.next().as_deref() { Some("plan") => Mode::Plan, Some("ask") => Mode::Ask, Some("full") => Mode::Full, _ => Mode::Auto }),
@@ -26,11 +27,19 @@ async fn main() -> anyhow::Result<()> {
             "--copy" => copy = true,
             "--json" => json = true,
             "--session" => session = args.next(),
+            "--model" => model = args.next(),
             "--key" => {
                 let mut k = String::new();
                 std::io::stdin().read_line(&mut k)?;
-                ghost_core::Settings::load().set_key(&k)?;
-                println!("Saved.");
+                let id = args.next().unwrap_or("go".into());
+                let mut s = ghost_core::Settings::load();
+                let Some(service) = s.service(&id) else { anyhow::bail!("There is no service called {id}. These are known: {}", ghost_core::services::known().map(|s| s.id).collect::<Vec<_>>().join(", ")) };
+                s.set_key(&service, &k)?;
+                if !s.connected.contains(&id) {
+                    s.connected.push(id);
+                    s.save()?;
+                }
+                println!("Saved for {}.", service.name);
                 return Ok(());
             }
             "-h" | "--help" => {
@@ -52,6 +61,10 @@ async fn main() -> anyhow::Result<()> {
         None if copy => engine.create_copy(&std::env::current_dir()?, mode, &words.join(" ")).await?,
         None => engine.create(&std::env::current_dir()?, mode)?,
     };
+    if let Some(m) = model {
+        let m = engine.settings().full(&m);
+        engine.change_meta(&live.id, |meta| meta.model = m)?;
+    }
     engine.send(&live.id, words.join(" "), vec![])?;
     let mut ok = true;
     while let Some(e) = rx.recv().await {

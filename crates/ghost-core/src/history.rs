@@ -5,7 +5,7 @@ use crate::config::{write_atomic, Mode};
 use crate::util::{home, now_ms};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -21,8 +21,23 @@ pub struct Usage {
     pub input: u64,
     pub cached: u64,
     pub output: u64,
+    /// The part of `input` that was put into the cache, which some services charge extra for.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub written: u64,
     #[serde(default)]
     pub cost: f64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// The answer as the service sent it. Some want exactly this back, for example with signed thoughts.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Native {
+    /// The model it came from, as "service:model".
+    pub by: String,
+    pub data: Value,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -67,6 +82,8 @@ pub enum Entry {
         stopped: bool,
         #[serde(default)]
         think_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        native: Option<Native>,
     },
     Tool {
         id: String,
@@ -94,6 +111,15 @@ impl Entry {
         match self {
             Entry::User { id, .. } | Entry::Assistant { id, .. } | Entry::Tool { id, .. } | Entry::Summary { id, .. } | Entry::Turn { id, .. } | Entry::Error { id, .. } => id,
         }
+    }
+
+    /// For the interface, which has no use for the service's own form.
+    pub fn plain(&self) -> Self {
+        let mut e = self.clone();
+        if let Entry::Assistant { native, .. } = &mut e {
+            *native = None;
+        }
+        e
     }
 }
 
@@ -138,6 +164,8 @@ pub struct Meta {
 #[serde(default)]
 pub struct Away {
     pub since: i64,
+    /// What has to be reached, in the user's words. Empty for everything they asked for.
+    pub goal: String,
     /// What it may cost at most in dollars, 0 for no limit.
     pub limit: f64,
     /// What the session had cost before.
@@ -330,19 +358,8 @@ pub fn close_open_calls(entries: &mut Vec<Entry>) {
     }
 }
 
-fn data_url(path: &str) -> Option<Value> {
-    let bytes = std::fs::read(path).ok()?;
-    let kind = match image::guess_format(&bytes).ok()? {
-        image::ImageFormat::Png => "png",
-        image::ImageFormat::WebP => "webp",
-        image::ImageFormat::Gif => "gif",
-        _ => "jpeg",
-    };
-    Some(json!({"type": "image_url", "image_url": {"url": format!("data:image/{kind};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))}}))
-}
-
 /// How a request treats pictures.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Pictures {
     /// Inside the tool result, as DeepSeek documents it.
     InTool,
@@ -355,92 +372,86 @@ pub enum Pictures {
 /// Newest pictures are kept up to this many. Dropping happens in large steps, because every drop costs a cache miss.
 const KEEP_PICTURES: usize = 60;
 
-pub fn to_messages(system: &str, entries: &[Entry], pictures: Pictures) -> Vec<Value> {
+pub enum Part {
+    Text(String),
+    /// A picture: its type, such as "image/png", and its data in base64.
+    Picture(&'static str, String),
+}
+
+/// One step of the conversation as the model should see it, before it takes the form of a certain service.
+pub enum Step<'a> {
+    User(Vec<Part>),
+    Assistant { reasoning: &'a str, text: &'a str, calls: &'a [ToolCall], native: Option<&'a Native> },
+    Tool { call: &'a str, name: &'a str, ok: bool, parts: Vec<Part> },
+}
+
+fn picture(path: &str) -> Part {
+    let read = || {
+        let bytes = std::fs::read(path).ok()?;
+        let kind = match image::guess_format(&bytes).ok()? {
+            image::ImageFormat::Png => "image/png",
+            image::ImageFormat::WebP => "image/webp",
+            image::ImageFormat::Gif => "image/gif",
+            _ => "image/jpeg",
+        };
+        Some(Part::Picture(kind, base64::engine::general_purpose::STANDARD.encode(bytes)))
+    };
+    read().unwrap_or_else(|| Part::Text("[The picture is missing.]".into()))
+}
+
+/// The conversation since the last summary. The first part of each message is its text.
+pub fn flow(entries: &[Entry], pictures: Pictures) -> Vec<Step<'_>> {
     let start = entries.iter().rposition(|e| matches!(e, Entry::Summary { .. })).unwrap_or(0);
     let live = &entries[start..];
     let total: usize = live.iter().map(|e| if let Entry::Tool { images, .. } | Entry::User { images, .. } = e { images.len() } else { 0 }).sum();
     let mut skip = if total > KEEP_PICTURES { (total - KEEP_PICTURES).div_ceil(KEEP_PICTURES / 2) * (KEEP_PICTURES / 2) } else { 0 };
-
-    let mut out = vec![json!({"role": "system", "content": system})];
-    let mut held: Vec<Value> = vec![];
-    for (i, e) in live.iter().enumerate() {
-        let mut attach = |text: String, images: &[String]| -> (Value, Vec<Value>) {
-            if images.is_empty() {
-                return (Value::String(text), vec![]);
-            }
-            if pictures == Pictures::None {
-                return (Value::String(format!("{text}\n[This model can't view images.]")), vec![]);
-            }
-            let mut parts = vec![];
-            for path in images {
-                if skip > 0 {
-                    skip -= 1;
-                    parts.push(json!({"type": "text", "text": "[An older picture was removed here.]"}));
-                } else {
-                    parts.push(data_url(path).unwrap_or_else(|| json!({"type": "text", "text": "[The picture is missing.]"})));
-                }
-            }
-            (Value::String(text), parts)
-        };
-        let join = |text: Value, parts: Vec<Value>| {
-            if parts.is_empty() {
-                return text;
-            }
-            let mut all = vec![json!({"type": "text", "text": text})];
-            all.extend(parts);
-            Value::Array(all)
-        };
-        match e {
-            Entry::User { text, images, context, .. } => {
-                let text = if context.is_empty() { text.clone() } else { format!("{text}\n\n<context>\n{context}\n</context>") };
-                let (text, parts) = attach(text, images);
-                out.push(json!({"role": "user", "content": join(text, parts)}));
-            }
-            Entry::Summary { text, .. } => out.push(json!({"role": "user", "content": format!("The conversation so far was condensed to save space. Continue from these notes.\n\n{text}")})),
-            Entry::Assistant { reasoning, text, calls, .. } => {
-                // Always present, even when empty: DeepSeek refuses a history where it's missing.
-                // A message broken off while the model was still thinking has no text, and some servers refuse that.
-                let text = if text.is_empty() && calls.is_empty() { "(Broken off.)" } else { text };
-                let mut m = json!({"role": "assistant", "content": text, "reasoning_content": reasoning});
-                if !calls.is_empty() {
-                    m["tool_calls"] = calls
-                        .iter()
-                        .map(|c| json!({"id": c.id, "type": "function", "function": {"name": c.name, "arguments": if serde_json::from_str::<Value>(&c.args).is_ok() { c.args.clone() } else { "{}".into() }}}))
-                        .collect();
-                }
-                out.push(m);
-            }
-            Entry::Tool { call_id, name, output, images, .. } => {
-                let text = if output.is_empty() { "(no output)".to_string() } else { output.clone() };
-                let (text, parts) = attach(text, images);
-                if pictures == Pictures::AfterTool && !parts.is_empty() {
-                    held.push(json!({"type": "text", "text": format!("Picture from {name}:")}));
-                    held.extend(parts);
-                    out.push(json!({"role": "tool", "tool_call_id": call_id, "content": text}));
-                } else {
-                    out.push(json!({"role": "tool", "tool_call_id": call_id, "content": join(text, parts)}));
-                }
-                let more = matches!(live.get(i + 1), Some(Entry::Tool { .. }));
-                if !more && !held.is_empty() {
-                    out.push(json!({"role": "user", "content": std::mem::take(&mut held)}));
-                }
-            }
-            Entry::Turn { .. } | Entry::Error { .. } => {}
+    let mut attach = |text: String, images: &[String]| -> Vec<Part> {
+        if !images.is_empty() && pictures == Pictures::None {
+            return vec![Part::Text(format!("{text}\n[This model can't view images.]"))];
         }
-    }
-    out
+        let mut parts = vec![Part::Text(text)];
+        for path in images {
+            parts.push(if skip > 0 {
+                skip -= 1;
+                Part::Text("[An older picture was removed here.]".into())
+            } else {
+                picture(path)
+            });
+        }
+        parts
+    };
+    live.iter()
+        .filter_map(|e| {
+            Some(match e {
+                Entry::User { text, images, context, .. } => Step::User(attach(if context.is_empty() { text.clone() } else { format!("{text}\n\n<context>\n{context}\n</context>") }, images)),
+                Entry::Summary { text, .. } => Step::User(vec![Part::Text(format!("The conversation so far was condensed to save space. Continue from these notes.\n\n{text}"))]),
+                // A message broken off while the model was still thinking has no text, and some servers refuse that.
+                Entry::Assistant { reasoning, text, calls, native, .. } => Step::Assistant { reasoning, text: if text.trim().is_empty() && calls.is_empty() { "(Broken off.)" } else { text }, calls, native: native.as_ref() },
+                Entry::Tool { call_id, name, output, images, ok, .. } => Step::Tool { call: call_id, name, ok: *ok, parts: attach(if output.is_empty() { "(no output)".into() } else { output.clone() }, images) },
+                Entry::Turn { .. } | Entry::Error { .. } => return None,
+            })
+        })
+        .collect()
+}
+
+/// The arguments of a call as the server will accept them.
+pub fn valid_args(c: &ToolCall) -> &str {
+    if serde_json::from_str::<Value>(&c.args).is_ok_and(|v| v.is_object()) { &c.args } else { "{}" }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn to_messages(system: &str, e: &[Entry], p: Pictures) -> Vec<Value> {
+        crate::wire::chat::messages(system, e, p, &crate::models::Model { echo: true, ..Default::default() })
+    }
     pub fn user(text: &str) -> Entry {
         Entry::User { id: crate::util::id("u"), ts: 0, text: text.into(), images: vec![], files: vec![], context: String::new(), auto: false, checkpoint: None }
     }
     fn assistant(calls: &[&str]) -> Entry {
         let calls = calls.iter().map(|c| ToolCall { id: c.to_string(), name: "read".into(), args: "{}".into() }).collect();
-        Entry::Assistant { id: crate::util::id("a"), ts: 0, reasoning: "because".into(), text: String::new(), calls, usage: Usage::default(), stopped: false, think_ms: 0 }
+        Entry::Assistant { id: crate::util::id("a"), ts: 0, reasoning: "because".into(), text: String::new(), calls, usage: Usage::default(), stopped: false, think_ms: 0, native: None }
     }
 
     #[test]

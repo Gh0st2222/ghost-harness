@@ -61,7 +61,10 @@ fn tool(name: &str, about: &str, props: Value, required: &[&str]) -> Value {
 
 /// How the agent ends its work while the user is asleep.
 pub fn finish() -> Value {
-    tool("finish", "Only while the user is asleep and the app keeps sending you on: say that you're finished. Call it when everything they asked for is done and checked, or when only they can solve what is left. Then write your report.", json!({"state": {"type": "string", "enum": ["done", "blocked"], "description": "blocked when something is left that only the user can solve"}}), &["state"])
+    tool("finish", "Only while the user is asleep and the app keeps sending you on: say that you're finished. Call it when their goal and everything they asked for is done and checked, or when only they can solve what is left. Then write your report.", json!({
+        "state": {"type": "string", "enum": ["done", "blocked"], "description": "blocked when something is left that only the user can solve"},
+        "missing": {"type": "array", "items": {"type": "string"}, "description": "Everything from their goal and requests, also earlier ones, that isn't done or isn't checked yet. Empty when nothing is"}
+    }), &["state", "missing"])
 }
 
 pub fn definitions(vision: bool, web_search: bool) -> Vec<Value> {
@@ -142,7 +145,7 @@ pub async fn run(c: &Ctx, name: &str, a: &Value) -> Output {
         "process" => process(c, a).await,
         "plan" => plan(c, a).await,
         "ask" => ask(c, a).await,
-        "finish" => c.engine.finish(&c.live, a["state"] == "blocked").map(Output::ok).map_err(Output::fail),
+        "finish" => c.engine.finish(&c.live, a["state"] == "blocked", &a["missing"].as_array().into_iter().flatten().filter_map(|m| m.as_str().map(str::to_string)).filter(|m| !m.trim().is_empty()).collect::<Vec<_>>()).map(Output::ok).map_err(Output::fail),
         "agent" => match (text(a, "title"), text(a, "prompt")) {
             (Ok(t), Ok(p)) => Ok(c.engine.clone().helper(c, t, p, a["kind"] != "work").await),
             (Err(e), _) | (_, Err(e)) => Err(e),
@@ -648,7 +651,7 @@ async fn shell_run(c: &Ctx, a: &Value) -> Out {
         let mail = async {
             c.steer.cancelled().await;
             tokio::time::sleep(Duration::from_secs(5)).await;
-            if !c.live.has_mail() {
+            if !c.live.has_mail() && !c.live.winding() {
                 std::future::pending::<()>().await;
             }
         };
@@ -665,7 +668,7 @@ async fn shell_run(c: &Ctx, a: &Value) -> Out {
     if let Some(id) = r.moved {
         quiet.store(false, SeqCst);
         c.engine.follow(&c.live, &id);
-        let why = if c.live.has_mail() { "The user sent a message, so the command goes on in the background" } else { "The user moved the command to the background, so you can go on. It" };
+        let why = if c.live.winding() { "The user wants you to stop soon, so the command goes on in the background" } else if c.live.has_mail() { "The user sent a message, so the command goes on in the background" } else { "The user moved the command to the background, so you can go on. It" };
         let so_far = shell::for_model(&r.text, &crate::history::dir(&c.live.id).join("output"));
         return Ok(Output::ok(format!("{}\n(Still running. {why} and no longer has a time limit. Id: {id}. You'll be told when it ends. Use process to read its output or stop it.)", so_far.trim_start_matches('\n'))).view(json!({"background": id})));
     }
@@ -678,11 +681,15 @@ async fn shell_run(c: &Ctx, a: &Value) -> Out {
     } else if !ok {
         out.push_str(&format!("\n(Exit code {})", r.exit.unwrap_or(-1)));
     }
+    if let Some((id, names)) = &r.left {
+        c.engine.watch_left(&c.live, id);
+        out.push_str(&format!("\n(Still running after this command: {names}. Listed as background command {id}. Stop it with process as soon as nobody needs it.)"));
+    }
     if ok && !looks {
         c.live.checked();
     }
     let out = if out.trim().is_empty() { "(Finished without output.)".to_string() } else { out.trim_start_matches('\n').to_string() };
-    Ok(Output { ok, ..Output::ok(out) }.view(json!({"exit": r.exit})))
+    Ok(Output { ok, ..Output::ok(out) }.view(json!({"exit": r.exit, "left": r.left.map(|l| l.1)})))
 }
 
 async fn process(c: &Ctx, a: &Value) -> Out {
@@ -837,8 +844,8 @@ async fn search(c: &Ctx, a: &Value) -> Out {
         }
     }
     let s = c.engine.settings();
-    // The key belongs to the chosen provider. Only OpenCode's own may go to OpenCode.
-    let paid = (s.paid_search && matches!(s.provider.as_str(), "go" | "zen")).then(|| s.key()).flatten();
+    // A key only goes to the service it belongs to. This search is OpenCode's.
+    let paid = ["go", "zen"].iter().find(|id| s.paid_search && s.usable(id)).and_then(|id| s.key(&s.service(id)?));
     let found = tokio::select! {
         r = c.engine.search.ask(&q, paid.as_deref()) => r.map_err(Output::fail)?,
         _ = c.cancel.cancelled() => return Err(Output::fail("Stopped by the user.")),

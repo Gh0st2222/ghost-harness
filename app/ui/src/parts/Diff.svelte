@@ -1,10 +1,11 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { highlightLines, language } from '../lib/md';
   import type { Note } from '../lib/types';
   import Icon from './Icon.svelte';
   interface Review { notes: Note[]; draft: Note | null; write: (n: Omit<Note, 'file'>) => void; save: () => void; cancel: () => void; remove: (id: string) => void }
   /** With `review`, lines can be commented on. */
-  let { patch, limit = 400, review }: { patch: string; limit?: number; review?: Review } = $props();
+  let { patch, limit = 400, review, wrap = false }: { patch: string; limit?: number; review?: Review; wrap?: boolean } = $props();
   let all = $state(false);
   let width = $state(0);
   type Line = { kind: string; a: number | string; b: number | string; text: string };
@@ -21,6 +22,23 @@
       else if (l.startsWith('+')) out.push({ kind: 'add', a: '', b: b++, text: l.slice(1) });
       else if (l.startsWith('-')) out.push({ kind: 'del', a: a++, b: '', text: l.slice(1) });
       else if (l.startsWith(' ')) out.push({ kind: '', a: a++, b: b++, text: l.slice(1) });
+    }
+    return out;
+  });
+  /** The colours of the code, for each line. A file is read twice, as it was and as it is. */
+  const colours = $derived.by(() => {
+    const lang = language(patch.match(/^\+\+\+ (?:b\/)?(.*?)\s*$/m)?.[1]?.replace(/^\/dev\/null$/, '') || patch.match(/^--- (?:a\/)?(.*?)\s*$/m)?.[1] || '');
+    const out: string[] = [];
+    if (!lang || patch.length > 400_000 || lines.length > 4000) return out;
+    for (let from = 0; from < lines.length; ) {
+      let to = lines.findIndex((l, i) => i > from && l.kind === 'gap');
+      if (to < 0) to = lines.length;
+      for (const skip of ['add', 'del']) {
+        const own = lines.slice(from, to).map((l, i) => ({ l, i: i + from })).filter((x) => x.l.kind !== skip && x.l.kind !== 'gap');
+        const html = highlightLines(own.map((x) => x.l.text).join('\n'), lang);
+        own.forEach((x, k) => (out[x.i] = html[k]));
+      }
+      from = to;
     }
     return out;
   });
@@ -68,11 +86,11 @@
   </div>
 {/snippet}
 
-<div class="diff select" bind:clientWidth={width}>
+<div class="diff select" class:wrap class:lit={colours.length > 0} bind:clientWidth={width}>
   <div class="sheet">
     {#each placed.get(-1) ?? [] as n (n.id)}{@render card(n, true)}{/each}
     {#each shown as l, i}
-      <div class="l {l.kind}">{#if review && l.kind !== 'gap'}<button class="plus" tabindex="-1" aria-label="Comment on line {l.b || l.a}" title="Comment on this line" onclick={() => start(l)}><Icon name="plus" size={12} /></button>{/if}<span class="n">{l.b || l.a}</span><span class="s">{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ''}</span><span class="t">{l.text || ' '}</span></div>
+      <div class="l {l.kind}">{#if review && l.kind !== 'gap'}<button class="plus" tabindex="-1" aria-label="Comment on line {l.b || l.a}" title="Comment on this line" onclick={() => start(l)}><Icon name="plus" size={12} /></button>{/if}<span class="n">{l.b || l.a}</span><span class="s">{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ''}</span><span class="t">{#if colours[i]}{@html colours[i]}{:else}{l.text || ' '}{/if}</span></div>
       {#each placed.get(i) ?? [] as n (n.id)}{@render card(n, false)}{/each}
     {/each}
   </div>
@@ -86,7 +104,8 @@
   .n { width: 46px; padding-right: 10px; text-align: right; color: var(--faint); user-select: none; flex: none; }
   .s { width: 15px; user-select: none; flex: none; }
   .add { background: var(--add-wash); } .add .s { color: var(--add); }
-  .del { background: var(--del-wash); } .del .s, .del .t { color: var(--del); }
+  .del { background: var(--del-wash); } .del .s, .diff:not(.lit) .del .t { color: var(--del); }
+  .wrap .sheet { min-width: 0; } .wrap .t { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .gap { height: 9px; margin: 4px 0; border-top: 1px dashed var(--line-strong); }
   .gap * { display: none; }
   .plus { position: absolute; left: 3px; top: 1px; width: 19px; height: calc(100% - 2px); display: grid; place-items: center; border-radius: 5px; background: var(--button); color: var(--button-text); opacity: 0; user-select: none; }

@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { app, span } from '../lib/store.svelte';
+  import { app, span, busy } from '../lib/store.svelte';
   import Icon from './Icon.svelte';
   let { spent }: { spent: number } = $props();
   // Open by default, unless there is little room. What the user chooses is kept.
   let open = $state(localStorage.plan ? localStorage.plan === 'open' : innerHeight > 640);
   const live = $derived(app.now);
-  const jobs = $derived(live.processes.filter((p) => p.running));
+  const jobs = $derived(live.processes.filter(busy));
   const plan = $derived(app.meta?.plan ?? []);
   const done = $derived(plan.filter((p) => p.status === 'done').length);
   const now = $derived(plan.find((p) => p.status === 'doing') ?? plan.find((p) => p.status === 'todo'));

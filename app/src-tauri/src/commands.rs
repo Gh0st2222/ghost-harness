@@ -4,7 +4,8 @@ use crate::App;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use ghost_core::config::{Mode, Settings};
 use ghost_core::engine::{Answer, Picture};
-use ghost_core::{git, instructions, util};
+use ghost_core::services::Service;
+use ghost_core::{git, github, instructions, util};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -33,8 +34,8 @@ fn e(x: impl std::fmt::Display) -> String {
 
 pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
-        boot, sessions, open_session, create_session, delete_session, fork_session, export_session, search_sessions, spent, change_session, send, set_away, stop, clear_queue, take_back, show_picture, job_output, stop_job, clear_jobs, set_aside, answer, compact, rewind, changes, restore, repo, folder_repo, commit, push, suggest_commit, merge_copy, copy_state, save_settings, set_key, test_connection, models, mcp_status, extras, files,
-        read_image, load_image, watch_screen, release_screen, browser_input, browser_open, browser_window, open_term, write_term, resize_term, close_term, open_path, open_link, memory, save_memory, ready, quit
+        boot, sessions, open_session, create_session, delete_session, fork_session, export_session, search_sessions, spent, change_session, send, set_away, wind_down, stop, clear_queue, take_back, show_picture, job_output, stop_job, clear_jobs, set_aside, answer, compact, rewind, changes, restore, repo, folder_repo, commit, push, suggest_commit, merge_copy, github, github_lists, create_pull, suggest_pull, pull, publish, copy_state, save_settings, services, connect, disconnect, models, mcp_status, extras, files,
+        read_image, load_image, watch_screen, release_screen, browser_input, browser_open, browser_window, browser_size, browser_console, local_pages, open_term, write_term, resize_term, close_term, open_path, open_link, memory, save_memory, ready, quit
     ]
 }
 
@@ -47,7 +48,7 @@ pub fn backdrop(w: &WebviewWindow, theme: &str) {
 #[tauri::command]
 async fn boot(app: State<'_, App>) -> Res<Value> {
     let s = app.engine.settings();
-    Ok(json!({"settings": s, "has_key": s.key().is_some(), "sessions": app.engine.list(), "home": util::home(), "user": std::env::var("USERPROFILE").unwrap_or_default(), "version": env!("CARGO_PKG_VERSION"), "stop_key": app.stop_key.load(std::sync::atomic::Ordering::Relaxed)}))
+    Ok(json!({"settings": s, "has_key": s.ready(), "sessions": app.engine.list(), "home": util::home(), "user": std::env::var("USERPROFILE").unwrap_or_default(), "version": env!("CARGO_PKG_VERSION"), "stop_key": app.stop_key.load(std::sync::atomic::Ordering::Relaxed)}))
 }
 
 /// The window stays hidden until the interface has drawn itself, so it never flashes white.
@@ -83,7 +84,7 @@ async fn create_session(app: State<'_, App>, project: String, mode: Option<Mode>
 
 #[tauri::command]
 async fn delete_session(app: State<'_, App>, id: String, with_copy: bool) -> Res<()> {
-    app.terminals.close(&id);
+    app.terminals.close_session(&id);
     app.engine.delete(&id, with_copy).await.map_err(e)
 }
 
@@ -144,8 +145,14 @@ async fn send(app: State<'_, App>, id: String, text: String, images: Vec<Sent>) 
 
 /// `limit` is what it may cost in dollars, 0 for no limit. None means the user is back.
 #[tauri::command]
-async fn set_away(app: State<'_, App>, id: String, limit: Option<f64>) -> Res<()> {
-    app.engine.set_away(&id, limit).map_err(e)
+async fn set_away(app: State<'_, App>, id: String, limit: Option<f64>, goal: Option<String>) -> Res<()> {
+    app.engine.set_away(&id, limit, &goal.unwrap_or_default()).map_err(e)
+}
+
+/// Stop at the next safe point, or not after all.
+#[tauri::command]
+async fn wind_down(app: State<'_, App>, id: String, on: bool) -> Res<()> {
+    app.engine.wind_down(&id, on).map_err(e)
 }
 
 #[tauri::command]
@@ -239,6 +246,43 @@ async fn suggest_commit(app: State<'_, App>, id: String, paths: Vec<String>) -> 
     app.engine.suggest_message(&id, &paths).await.map_err(e)
 }
 
+/// How the project of a session stands on GitHub, or null without a repository.
+#[tauri::command]
+async fn github(app: State<'_, App>, id: String, fetch: bool) -> Res<Value> {
+    let project = app.engine.open(&id).map_err(e)?.peek(|s| s.meta.project.clone());
+    if fetch {
+        // Without a connection the last known state is still worth showing.
+        let _ = git::fetch(Path::new(&project)).await;
+    }
+    github::state(Path::new(&project)).await.map(|h| json!(h)).map_err(e)
+}
+
+#[tauri::command]
+async fn github_lists(app: State<'_, App>, id: String) -> Res<Value> {
+    let project = app.engine.open(&id).map_err(e)?.peek(|s| s.meta.project.clone());
+    github::lists(Path::new(&project)).await.map(|(pulls, issues)| json!({"pulls": pulls, "issues": issues})).map_err(e)
+}
+
+#[tauri::command]
+async fn create_pull(app: State<'_, App>, id: String, title: String, body: String, base: String, draft: bool) -> Res<String> {
+    app.engine.create_pull(&id, &title, &body, &base, draft).await.map_err(e)
+}
+
+#[tauri::command]
+async fn suggest_pull(app: State<'_, App>, id: String, base: String) -> Res<(String, String)> {
+    app.engine.suggest_pull(&id, &base).await.map_err(e)
+}
+
+#[tauri::command]
+async fn pull(app: State<'_, App>, id: String) -> Res<u32> {
+    app.engine.pull_branch(&id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn publish(app: State<'_, App>, id: String, name: String, private: bool) -> Res<String> {
+    app.engine.publish(&id, &name, private).await.map_err(e)
+}
+
 #[tauri::command]
 async fn merge_copy(app: State<'_, App>, id: String) -> Res<Value> {
     app.engine.merge_copy(&id).await.map(|m| json!(m)).map_err(e)
@@ -254,17 +298,22 @@ async fn save_settings(app: State<'_, App>, w: WebviewWindow, settings: Settings
     let theme = settings.theme.clone();
     app.engine.update_settings(|s| *s = settings).map_err(e)?;
     backdrop(&w, &theme);
-    Ok(app.engine.settings().key().is_some())
+    Ok(app.engine.settings().ready())
 }
 
 #[tauri::command]
-async fn set_key(app: State<'_, App>, key: String) -> Res<()> {
-    app.engine.settings().set_key(&key).map_err(e)
+async fn services(app: State<'_, App>) -> Res<Vec<Value>> {
+    Ok(app.engine.services())
 }
 
 #[tauri::command]
-async fn test_connection(app: State<'_, App>) -> Res<String> {
-    app.engine.test_connection().await.map_err(e)
+async fn connect(app: State<'_, App>, service: Service, key: String) -> Res<String> {
+    app.engine.connect(service, &key).await.map_err(e)
+}
+
+#[tauri::command]
+async fn disconnect(app: State<'_, App>, id: String) -> Res<()> {
+    app.engine.disconnect(&id).await.map_err(e)
 }
 
 #[tauri::command]
@@ -398,6 +447,23 @@ async fn browser_open(app: State<'_, App>, id: String, url: String) -> Res<()> {
     }
     .map(|_| ())
     .map_err(e)
+}
+
+/// Shows the page as on another device. A width of 0 keeps the size.
+#[tauri::command]
+async fn browser_size(app: State<'_, App>, id: String, width: u32, height: u32, dark: Option<bool>) -> Res<()> {
+    app.engine.browser.resize(&id, width, height, dark).await.map(|_| ()).map_err(e)
+}
+
+#[tauri::command]
+async fn browser_console(app: State<'_, App>, id: String) -> Res<String> {
+    app.engine.browser.console(&id).await.map_err(e)
+}
+
+/// Development servers that answer on this computer.
+#[tauri::command]
+async fn local_pages() -> Res<Vec<ghost_core::local::Page>> {
+    Ok(ghost_core::local::pages().await)
 }
 
 /// Shows the agent's browser as a normal window, for sign-ins that need one.

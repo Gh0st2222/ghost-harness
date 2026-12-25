@@ -207,6 +207,65 @@ pub async fn push(project: &Path) -> anyhow::Result<Option<String>> {
     Ok(link)
 }
 
+/// The address of a remote, as it is written down and as Git uses it. Settings can turn one into the other.
+pub async fn remote_urls(project: &Path, remote: &str) -> Vec<String> {
+    let key = format!("remote.{remote}.url");
+    let (a, b) = (["config", key.as_str()], ["remote", "get-url", remote]);
+    let (a, b) = tokio::join!(git(project, &a), git(project, &b));
+    [a, b].into_iter().flatten().map(|u| u.trim().to_string()).collect()
+}
+
+/// Looks for new commits on the remote, without changing any file. Nobody is asked to sign in for that.
+pub async fn fetch(project: &Path) -> anyhow::Result<()> {
+    let Some(remote) = status(project).await?.and_then(|r| r.remote) else { return Ok(()) };
+    said(run(project, &["-c", "credential.interactive=false", "fetch", "-q", &remote], None, Duration::from_secs(60)).await?).map(|_| ())
+}
+
+/// Takes over the commits of the remote, when that needs no merge.
+pub async fn pull(project: &Path) -> anyhow::Result<u32> {
+    let r = status(project).await?.unwrap_or_default();
+    let Some(upstream) = r.upstream else { bail!("This branch isn’t on the remote yet, so there is nothing to pull.") };
+    if let Some(b) = r.busy {
+        bail!("A {b} is unfinished here. Finish it first, or ask Ghost to.");
+    }
+    if r.ahead > 0 && r.behind > 0 {
+        bail!("You and {upstream} both have new commits. Ask Ghost to bring them together.");
+    }
+    let done = run(project, &["merge", "--ff-only", "-q", &upstream], None, LONG).await?;
+    if !done.ok && done.err.contains("would be overwritten") {
+        bail!("The new commits change files you have uncommitted work in. Commit it first.");
+    }
+    said(done)?;
+    Ok(r.behind)
+}
+
+/// What a pull request for this branch should describe: its commits and what they change.
+pub async fn branch_for_message(project: &Path, base: &str) -> anyhow::Result<String> {
+    let remote = status(project).await?.and_then(|r| r.remote).unwrap_or_default();
+    let mut from = String::new();
+    for b in [format!("{remote}/{base}"), base.to_string()] {
+        if git(project, &["rev-parse", "--verify", "-q", &format!("{b}^{{commit}}")]).await.is_ok() {
+            from = b;
+            break;
+        }
+    }
+    ensure!(!from.is_empty(), "There is no branch called {base} here.");
+    let range = format!("{from}..HEAD");
+    let log = git(project, &["log", "--no-merges", "--reverse", "--format=- %s%n%b", "-60", &range]).await?;
+    ensure!(!log.trim().is_empty(), "This branch has no commits that {base} doesn’t have.");
+    let secret = |p: &&str| !crate::perm::is_secret(&project.join(p).to_string_lossy());
+    let names = git(project, &["diff", "--name-only", "--relative", &format!("{from}...HEAD")]).await?;
+    let names: Vec<&str> = names.lines().filter(secret).take(200).collect();
+    let mut diff = String::new();
+    if !names.is_empty() {
+        let range = format!("{from}...HEAD");
+        let mut args = vec!["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--relative", "--stat", "-p", "-U2", &range, "--"];
+        args.extend(names);
+        diff = git(project, &args).await?;
+    }
+    Ok(format!("Commits:\n{}\n\nChanges:\n{}", clip(&log, 6000), clip(&diff, 24_000)))
+}
+
 // ---- separate working copies
 
 /// A session's own copy of a project: a Git worktree on its own branch.
@@ -383,6 +442,46 @@ mod tests {
     }
     fn names(r: &Repo) -> Vec<&str> {
         r.files.iter().map(|f| f.path.as_str()).collect()
+    }
+
+    #[tokio::test]
+    async fn pulls_only_without_a_merge() {
+        let (t, p) = repo().await;
+        let far = t.path().join("far.git");
+        git(t.path(), &["init", "-q", "--bare", "-b", "main", "far.git"]).await.unwrap();
+        git(&p, &["remote", "add", "origin", &far.to_string_lossy()]).await.unwrap();
+        push(&p).await.unwrap();
+        git(t.path(), &["clone", "-q", "far.git", "other"]).await.unwrap();
+        let o = t.path().join("other");
+        for a in [["config", "user.name", "O"], ["config", "user.email", "o@example.invalid"]] {
+            git(&o, &a).await.unwrap();
+        }
+        put(&o, "a.txt", "theirs\n");
+        commit(&o, &["a.txt".into()], "Theirs").await.unwrap();
+        push(&o).await.unwrap();
+        fetch(&p).await.unwrap();
+        assert_eq!(status(&p).await.unwrap().unwrap().behind, 1);
+        // Uncommitted work is never lost.
+        put(&p, "a.txt", "mine\n");
+        assert!(pull(&p).await.unwrap_err().to_string().contains("Commit it first"));
+        assert_eq!(std::fs::read_to_string(p.join("a.txt")).unwrap(), "mine\n");
+        git(&p, &["checkout", "-q", "a.txt"]).await.unwrap();
+        assert_eq!(pull(&p).await.unwrap(), 1);
+        assert_eq!(std::fs::read_to_string(p.join("a.txt")).unwrap().trim(), "theirs");
+        // Two sides with new commits are left to the agent.
+        put(&o, "a.txt", "theirs 2\n");
+        commit(&o, &["a.txt".into()], "Theirs 2").await.unwrap();
+        push(&o).await.unwrap();
+        git(&p, &["switch", "-q", "-c", "tide"]).await.unwrap();
+        put(&p, "c.txt", "c\n");
+        put(&p, ".env", "KEY=hidden\n");
+        commit(&p, &["c.txt".into(), ".env".into()], "Add c").await.unwrap();
+        let text = branch_for_message(&p, "main").await.unwrap();
+        assert!(text.contains("Add c") && text.contains("c.txt") && !text.contains("hidden"), "{text}");
+        git(&p, &["switch", "-q", "main"]).await.unwrap();
+        git(&p, &["merge", "-q", "tide"]).await.unwrap();
+        fetch(&p).await.unwrap();
+        assert!(pull(&p).await.unwrap_err().to_string().contains("both have new commits"));
     }
 
     #[tokio::test]

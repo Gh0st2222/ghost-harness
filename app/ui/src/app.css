@@ -72,6 +72,9 @@ textarea.field { height: auto; padding: 9px 11px; resize: vertical; line-height:
 kbd { font: 400 0.8em var(--mono); color: var(--faint); border: 1px solid var(--line-strong); border-radius: 4px; padding: 1px 5px; }
 
 .float { position: fixed; z-index: 50; background: var(--float); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow); padding: 5px; }
+.sw { width: 36px; height: 20px; border: 1.5px solid var(--faint); border-radius: 11px; position: relative; flex: none; transition: border-color 0.15s; }
+.sw::after { content: ''; position: absolute; width: 11px; height: 11px; left: 3px; top: 3px; border-radius: 50%; background: var(--faint); transition: transform 0.15s, background 0.15s; }
+.sw.on { border-color: var(--text); } .sw.on::after { transform: translateX(16px); background: var(--text); }
 .row { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 32px; padding: 5px 9px; border-radius: 6px; }
 .row:hover, .row.on { background: var(--hover); }
 

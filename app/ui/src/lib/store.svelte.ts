@@ -1,13 +1,15 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { forget } from './pictures';
-import type { Ask, Changes, Command, CopyState, Entry, Job, Meta, Mode, Model, Note, Settings, Shot, Skill, Stage, Waiting } from './types';
+import type { Ask, Changes, Command, CopyState, Entry, Job, Meta, Mode, Model, Note, Service, Settings, Shot, Skill, Stage, Waiting } from './types';
 
 /** What a session is doing right now. Kept for every session, so switching back shows it. */
 export const ESC_HINT = 'Press Esc again to stop the agent.';
 
 export class Live {
   running = $state(false);
+  /** It was asked to stop at the next safe point. */
+  winding = $state(false);
   since = $state(0);
   reasoning = $state('');
   text = $state('');
@@ -42,6 +44,7 @@ class Store {
   version = $state('');
   sessions = $state<Meta[]>([]);
   models = $state<Model[]>([]);
+  services = $state<Service[]>([]);
   meta = $state<Meta | null>(null);
   /** The message whose go-back card is open. */
   back = $state('');
@@ -66,6 +69,8 @@ class Store {
   /** Unsent messages, for each session. The start page has the empty name. */
   drafts = new Map<string, { text: string; images: Shot[] }>(Object.entries(JSON.parse(localStorage.drafts ?? '{}')).map(([k, text]) => [k, { text: String(text), images: [] }]));
   /** The picture shown large. */
+  /** A command that waits in the terminal for the user's Enter. */
+  typed = '';
   zoom = $state<{ src: string; path?: string } | null>(null);
   /** The next session gets its own copy of the project. */
   apart = $state(false);
@@ -125,6 +130,7 @@ class Store {
     if (!this.stopKey) this.say('Another program uses Ctrl+Alt+Esc, so it won’t stop Ghost. Press Esc twice in this window instead.', true);
     this.loadExtras();
     this.loadModels();
+    this.loadServices();
   }
 
   look() {
@@ -135,6 +141,17 @@ class Store {
   async loadModels() {
     this.models = (await this.do<Model[]>('models')) ?? [];
   }
+  async loadServices() {
+    this.services = (await this.do<Service[]>('services')) ?? this.services;
+  }
+  /** After a service was connected or removed. */
+  async reload() {
+    const b = await this.do<any>('boot');
+    if (b) ((this.settings = b.settings), (this.hasKey = b.has_key));
+    await Promise.all([this.loadModels(), this.loadServices()]);
+  }
+  model = (id: string) => this.models.find((m) => m.id === id);
+  service = (id: string) => this.services.find((s) => s.id === id)?.name ?? id;
   async loadExtras() {
     const x = await this.do<{ skills: Skill[]; commands: Command[] }>('extras', { project: this.meta?.project ?? this.project });
     if (x) ((this.skills = x.skills), (this.commands = x.commands));
@@ -171,6 +188,7 @@ class Store {
     l.asks = s.asks;
     l.queue = s.queue;
     l.processes = timed(s.processes);
+    l.winding = s.winding;
     this.stageTurn = null;
     this.back = '';
     this.loadExtras();
@@ -231,7 +249,7 @@ class Store {
     this.save();
   }
 
-  async send(text: string, images: { data: string; path?: string }[], start: Partial<Meta> = {}, away: number | null = null) {
+  async send(text: string, images: { data: string; path?: string }[], start: Partial<Meta> = {}, away: { limit: number; goal: string } | null = null) {
     if (!this.meta) {
       const s = await this.do<any>('create_session', { project: this.project, mode: start.mode, copy: this.apart ? text : null });
       if (!s) return false;
@@ -241,7 +259,7 @@ class Store {
       this.settings.recent_projects = [home(s.meta), ...this.settings.recent_projects.filter((p) => p.toLowerCase() !== home(s.meta).toLowerCase())];
     }
     // Before the message, so it knows from its first step on.
-    if (away !== null) await this.sleep(away);
+    if (away) await this.sleep(away);
     this.#keepClosed = false;
     try {
       await invoke('send', { id: this.meta!.id, text, images });
@@ -253,9 +271,9 @@ class Store {
     return true;
   }
 
-  /** Ghost goes on by itself until everything is finished. A number is the limit in dollars, 0 is none, and null means the user is back. */
-  async sleep(limit: number | null) {
-    await this.do('set_away', { id: this.meta!.id, limit });
+  /** Ghost goes on by itself until the goal is reached. An empty goal is everything asked for, a limit of 0 dollars is none, and null means the user is back. */
+  async sleep(away: { limit: number; goal: string } | null) {
+    await this.do('set_away', { id: this.meta!.id, limit: away?.limit ?? null, goal: away?.goal ?? '' });
   }
 
   async change(change: Partial<Meta>, id = this.meta?.id) {
@@ -400,6 +418,9 @@ class Store {
       case 'processes':
         l.processes = timed(e.list);
         break;
+      case 'winding':
+        l.winding = e.on;
+        break;
       case 'screen':
         l.screen = { app: e.app, title: e.title, frame: '' };
         if (e.app) this.#follow(e.session, 'screen');
@@ -416,6 +437,7 @@ class Store {
       }
       case 'ended':
         l.running = false;
+        l.winding = false;
         forget();
         if (this.toast?.text === ESC_HINT) this.toast = null;
         l.clear();
@@ -445,6 +467,8 @@ export const app = new Store();
 export const home = (m: Meta) => m.copy?.of ?? m.project;
 export const many = (n: number, one: string, more = one + 's') => `${n} ${n === 1 ? one : more}`;
 
+/** A command that runs, or that has ended but left programs running. */
+export const busy = (j: Job) => j.running || j.left.length > 0;
 export const count = (p: string[]) => (p.length === 1 ? p[0] : `${p.length} files`);
 export const kept = (p: string[]) => (p.length ? ` ${count(p)} changed again in the meantime and stayed as ${p.length === 1 ? 'it is' : 'they are'}.` : '');
 export const base = (p: string) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
@@ -463,4 +487,10 @@ export const modes: { id: Mode; name: string; about: string }[] = [
   { id: 'auto', name: 'Auto', about: 'Works freely in the project, asks before risky steps' },
   { id: 'full', name: 'Full access', about: "Doesn't ask, except before something that could wipe a drive" },
 ];
-export const effortNames: Record<string, string> = { low: 'Quick', high: 'Thorough', max: 'Maximum' };
+/** How long a model thinks. Each has its own choice of these. */
+export const effortNames: Record<string, string> = { minimal: 'Instant', low: 'Quick', medium: 'Balanced', high: 'Thorough', xhigh: 'Deep', max: 'Maximum' };
+/** The level a model has that is closest to the wanted one, the stronger of two. The engine does the same. */
+export const nearest = (has: string[], want: string) => {
+  const all = Object.keys(effortNames), at = all.indexOf(want);
+  return [...has].sort((a, b) => Math.abs(all.indexOf(a) - at) - Math.abs(all.indexOf(b) - at) || all.indexOf(b) - all.indexOf(a))[0] ?? want;
+};

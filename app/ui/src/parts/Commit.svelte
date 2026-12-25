@@ -63,6 +63,10 @@
     card = null;
     if (r) ((page = r.v ?? ''), app.say(`Pushed to ${repo?.remote ?? 'the remote'}.`));
   }
+  async function pull() {
+    const r = await act<number>('pull');
+    if (r) app.say(`Took over ${many(r.v, 'commit')} from ${repo?.upstream ?? 'the remote'}.`);
+  }
   async function merge() {
     const r = await act<{ into: string; conflicts: string[] }>('merge_copy');
     card = null;
@@ -109,11 +113,12 @@
     <div class="line">
       <Icon name="branch" size={14} /><span class="mono cut">{repo.branch ?? 'no branch'}</span>
       <span class="grow cut state">{repo.busy ? `A ${repo.busy} is unfinished` : files.length ? `${files.length} uncommitted` : 'all committed'}{repo.behind ? `, ${repo.behind} behind` : ''}</span>
-      {#if page}<button class="btn small quiet" onclick={() => app.do('open_link', { url: page })}>Open a pull request</button>{/if}
+      {#if page}<button class="btn small quiet" onclick={() => (page.includes('//github.com/') ? app.showStage('github') : app.do('open_link', { url: page }))}>Open a pull request</button>{/if}
       {#if !card && !repo.busy}
         {@const why = running ? 'Wait until Ghost is done' : undefined}
         {#if files.length}<button class="btn small" disabled={running || !!busy} title={why} onclick={start}>Commit…</button>{/if}
         {#if copy?.ahead && copy.target}<button class="btn small" disabled={running || !!busy || !!files.length} title={why ?? (files.length ? 'Commit the changes first' : undefined)} onclick={() => (card = 'merge')}>Merge into {copy.target}</button>{/if}
+        {#if repo.behind && !repo.ahead}<button class="btn small quiet" disabled={running || !!busy} title={why ?? `Take over the new commits from ${repo.upstream}`} onclick={pull}>{busy === 'pull' ? 'Pulling' : `Pull ${repo.behind}`}</button>{/if}
         {#if repo.remote && repo.branch && repo.ahead}<button class="btn small quiet" disabled={running || !!busy} title={why} onclick={() => (card = 'push')}>Push {repo.ahead}</button>{/if}
       {/if}
     </div>

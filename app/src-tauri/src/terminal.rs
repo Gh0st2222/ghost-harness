@@ -71,6 +71,12 @@ impl Terminals {
         }
     }
 
+    /// The terminals of one session. The second is named `session#2`, and so on.
+    pub fn close_session(&self, session: &str) {
+        let ids: Vec<String> = self.0.lock().unwrap().keys().filter(|i| i.split('#').next() == Some(session)).cloned().collect();
+        ids.iter().for_each(|i| self.close(i));
+    }
+
     pub fn close_all(&self) {
         let ids: Vec<String> = self.0.lock().unwrap().keys().cloned().collect();
         ids.iter().for_each(|i| self.close(i));

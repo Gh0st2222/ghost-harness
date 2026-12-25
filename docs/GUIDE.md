@@ -5,9 +5,21 @@ Everything Ghost can do, in detail. The [README](../README.md) has the overview.
 ## Start
 
 1. Download the installer from the [releases](https://github.com/Gh0st2222/ghost-harness/releases/latest) and run it. It installs for your user only. Windows may warn that the publisher is unknown, because the installer isn't signed.
-2. Open Ghost and paste your OpenCode key. You create one in the OpenCode Console, under API keys. It is kept in Windows Credential Manager.
-3. If DeepSeek is refused, switch on the Global region in the Console, under Settings, Privacy.
+2. Open Ghost and choose where your models come from. For OpenCode, paste a key that you create in the OpenCode Console, under API keys. It is kept in Windows Credential Manager.
+3. If DeepSeek is refused on OpenCode, switch on the Global region in the Console, under Settings, Privacy.
 4. Choose a project folder and say what you want.
+
+## Models and services
+
+Settings, under Account, lists the services you connected. You can connect several at once and change the model in the middle of a session.
+
+- **With a key:** OpenCode, Anthropic, OpenAI, Google, OpenRouter, DeepSeek, xAI, Mistral, Z.ai, Moonshot AI, MiniMax, Alibaba, Groq, Cerebras, Together, Fireworks, DeepInfra, Hugging Face, NVIDIA, Vercel and Ollama Cloud. Ghost checks a key with one short request before it keeps it. A key only goes to its own service.
+- **On your computer:** Ollama and LM Studio, without a key. Choose a model that can use tools and give it at least 64,000 tokens of context, or it forgets what it is doing. Small models often can't do this work.
+- **Another server:** anything that speaks the format of OpenAI or Anthropic. Addresses have to begin with `https://`, except in your own network.
+
+The model menu under the message box has a search. It shows a few models of each service, and the search finds the rest. If a model is too new for the list, type its exact name and choose **Use**. Models differ a lot. Ghost was built and tuned with DeepSeek V4.1 Flash. Prices and the spending limit rely on the price lists of the services, and models without a known price count as $0.
+
+With Anthropic, another Claude model answers when a safety check stops the one you chose. That is a feature of Anthropic, and Ghost switches it on.
 
 ## How much it may do alone
 
@@ -39,6 +51,8 @@ Waiting messages are listed above the box. The pencil takes one back so you can 
 
 Servers, watchers and long builds run in the background while Ghost goes on, or while it waits for you. When one ends by itself, Ghost is told and picks the work up again without a message from you. The **Background** tab shows what each command prints, and stops it. If a normal command takes long, **Move to background** appears next to it.
 
+- When a command ends but leaves programs running, Ghost and you are told which ones, and **Stop** ends them.
+- You can filter the output, copy it or put it into your message.
 - Commands you stop yourself don't wake Ghost. Neither do any once you press Stop, until your next message.
 - After 25 wake-ups in a row without a message from you, Ghost waits for you, so nothing runs up costs unnoticed.
 - Closing the app ends its background commands. It asks first.
@@ -50,6 +64,17 @@ Paste a picture into the message box, drop it on the window, or attach it with t
 Ghost can show pictures in its answers, and changed pictures appear in the Changes tab. Click one to enlarge it.
 
 It also reads PDF, Word, Excel and PowerPoint files. For scans and drawings it looks at the PDF pages as pictures. The old formats `.doc` and `.ppt` have to be converted first.
+
+### The side pane
+
+Ctrl+J opens it. Each tab can hand what it shows to Ghost, as text or as a picture in your message.
+
+- **Changes** has the sum of all changes, a search, and folders when there are many files. Point at a file for its buttons.
+- **GitHub** appears when the project is a Git repository. See below.
+- **Browser** shows the page Ghost works on. You can click and type in it. The menu with the dots shows the page as on a phone, tablet or large screen, in light or dark colours, and opens its console. While no page is open, it lists the development servers that run on your computer.
+- **Window** shows the app that Ghost uses.
+- **Terminal** is yours. The plus opens another one.
+- **Background** has the commands that keep running.
 
 ### Sessions
 
@@ -63,7 +88,16 @@ It also reads PDF, Word, Excel and PowerPoint files. For scans and drawings it l
 
 **Comment on changes.** In the Changes tab, point at a line and press the plus, or use the speech bubble for a whole file. Comments wait until you press **Send to Ghost**, then go out as one message, also while it works.
 
-**Commit and push.** In a Git repository, the bottom of the Changes tab shows the branch and has the buttons. Files this session changed are ticked. Files that also hold other work aren't, and the rest of your changes stay uncommitted. "Write it for me" sends the ticked changes to the model for a message, without files that usually hold secrets. Nothing is pushed before you confirm it.
+**Commit and push.** In a Git repository, the bottom of the Changes tab shows the branch and has the buttons. Files this session changed are ticked. Files that also hold other work aren't, and the rest of your changes stay uncommitted. "Write it for me" sends the ticked changes to the model for a message, without files that usually hold secrets. Nothing is pushed before you confirm it. **Pull** appears when others pushed. It only takes over their commits if that needs no merge.
+
+**GitHub.** Ghost uses `gh`, the program from GitHub, which also keeps your sign-in. If it is missing or not signed in, the tab puts the right command into the terminal and you press Enter. Then the tab shows:
+
+- the pull request of your branch with its checks, reviews and conflicts. **Let Ghost fix it** starts with the logs of the failed checks. The fix is committed but not pushed.
+- **Open one…**, which pushes your branch and opens a pull request. "Write it for me" sends its commits and changes to the model for a title and a description.
+- the other pull requests and the issues. **Review** and **Work on it** put a request into the message box, so you can add to it first.
+- **Publish**, for a project that has no remote yet. It is private unless you choose otherwise.
+
+Ghost doesn't comment, merge or close anything on GitHub unless you ask for it.
 
 **Several sessions at once.** Under the message box on the start page, choose **In its own copy**. The session then works on a new branch in a separate folder, so sessions and you don't get in each other's way. When it's good, commit it and press **Merge into** your branch. If both sides changed the same place, nothing is merged and Ghost can sort it out first.
 
@@ -93,11 +127,13 @@ For websites it uses its own hidden browser with a separate profile. None of you
 
 ## While you sleep
 
-Click **I'm sleeping** below the message box and choose what it may spend: one of the amounts, your own, or no limit. From then on Ghost doesn't stop when it would normally end its turn. It is sent on until it says itself that everything you asked for is finished and checked. Then it writes a report and the mode switches itself off.
+Click **I'm sleeping** below the message box. If you like, say what should be reached by the time you're back, for example "until all tests pass". Then choose what it may spend: one of the amounts, your own, or no limit. From then on Ghost doesn't stop when it would normally end its turn. It is sent on until it says itself that everything you asked for is finished and checked. Then it writes a report and the mode switches itself off.
 
 - Switch it on or off whenever you like, also while Ghost works. Nothing is interrupted: Ghost hears of it with its next step. After **I'm back** it finishes what it's doing and stops as usual. You can also write to it as always.
 - **Your permissions stay as they are.** What needs your OK waits a minute and a half in case you're still there. After that Ghost leaves it undone, goes on with the rest and names it in the report. Questions it answers itself where the choice can be changed later.
-- It can't say it is finished while its task list has open steps.
+- It can't say it is finished while its task list has open steps, and it has to name what is missing.
+- Every few hours it steps back and looks at the whole: whether it still works on what you asked for, and whether it got lost in details.
+- **Stop when safe** lets it finish the step it is in, so nothing is left half done, and then stops it with a report. It also works without the mode, from its button below the message box.
 - It stops by itself at your spending limit, or when it stopped three times in a row without doing anything new. The limit goes by Ghost's own estimate of the cost. With a monthly plan it is only a measure of how much was used.
 - When the connection fails or your plan's limit is reached, it waits and tries again, for about six hours in all.
 - Each stretch of work has its own time, cost and undo.

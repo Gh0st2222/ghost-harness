@@ -1,6 +1,11 @@
 import DOMPurify from 'dompurify';
 import hljs from 'highlight.js/lib/common';
+import dockerfile from 'highlight.js/lib/languages/dockerfile';
+import powershell from 'highlight.js/lib/languages/powershell';
 import { Marked } from 'marked';
+
+hljs.registerLanguage('powershell', powershell);
+hljs.registerLanguage('dockerfile', dockerfile);
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
@@ -9,6 +14,24 @@ export function highlight(code: string, lang?: string): string {
     if (lang && hljs.getLanguage(lang)) return hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
   } catch {}
   return esc(code);
+}
+
+const kinds: Record<string, string> = { svelte: 'xml', vue: 'xml', astro: 'xml', dockerfile: 'dockerfile', psm1: 'powershell', psd1: 'powershell', mts: 'typescript', cts: 'typescript', jsonc: 'json', lock: 'ini' };
+/** The language of a file, when it is one that can be coloured. */
+export function language(path: string): string | undefined {
+  const end = path.toLowerCase().split(/[\\/.]/).pop()!;
+  const l = kinds[end] ?? end;
+  return hljs.getLanguage(l) ? l : undefined;
+}
+/** Each line as HTML of its own, also where a comment or a string goes over several lines. */
+export function highlightLines(code: string, lang: string): string[] {
+  let open: string[] = [];
+  return highlight(code, lang).split('\n').map((line) => {
+    const before = open.join('');
+    open = [...open];
+    for (const [tag] of line.matchAll(/<span[^>]*>|<\/span>/g)) tag === '</span>' ? open.pop() : open.push(tag);
+    return before + line + '</span>'.repeat(open.length);
+  });
 }
 
 const marked = new Marked({

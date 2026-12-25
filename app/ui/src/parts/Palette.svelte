@@ -11,6 +11,7 @@
     { icon: 'side', name: 'Show or hide sessions', about: 'Ctrl B', run: toggleSide },
     ...(app.meta ? [
       { icon: 'diff', name: 'Show changes', about: '', run: () => app.showStage('changes') },
+      { icon: 'branch', name: 'Show GitHub', about: '', run: () => app.showStage('github') },
       { icon: 'globe', name: 'Show the browser', about: '', run: () => app.showStage('browser') },
       { icon: 'cursor', name: 'Show the window it uses', about: '', run: () => app.showStage('screen') },
       { icon: 'terminal', name: 'Open a terminal here', about: '', run: () => app.showStage('terminal') },

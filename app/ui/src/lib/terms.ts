@@ -5,6 +5,9 @@ type Out = { data?: Uint8Array; ended?: boolean };
 const history = new Map<string, Uint8Array[]>();
 const open = new Map<string, (o: Out) => void>();
 
+/** The terminals of each session, and the one in view. */
+export const shells = new Map<string, { ids: string[]; at: string }>();
+
 /** A shell may only start after this. It waits for an answer to its first message, so losing that one would hang it. */
 export const listening = listen<any>('terminal', ({ payload: p }) => {
   if (p.ended) {

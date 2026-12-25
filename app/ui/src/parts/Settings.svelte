@@ -1,12 +1,14 @@
 <script lang="ts">
-  import { app, base, effortNames, modes, money, tokens, home } from '../lib/store.svelte';
+  import { app, base, effortNames, modes, money, nearest, tokens, home } from '../lib/store.svelte';
   import Connect from './Connect.svelte';
   import Icon from './Icon.svelte';
+  import ModelPick from './ModelPick.svelte';
   const s = $derived(app.settings);
   const parts = [
     ['account', 'Account'], ['agent', 'Agent'], ['look', 'Appearance'], ['rights', 'Permissions'], ['guides', 'Guides'], ['memory', 'Memory'], ['servers', 'MCP servers'], ['keys', 'Shortcuts'],
   ];
   const save = () => app.save();
+  const model = $derived(app.model(s.model));
   let find = $state('');
   let user = $state<string | null>(null);
   let proj = $state<string | null>(null);
@@ -75,29 +77,23 @@
     <button class="icon close" use:grab aria-label="Close settings" onclick={() => (app.dialog = null)}><Icon name="close" /></button>
     <main>
       {#if app.section === 'account'}
-        <h2>Connection</h2>
+        <h2>Services</h2>
         <Connect />
         {#if spent}<h2>Spent, by Ghost's own count</h2>
         <div class="spent">{#each ['Today', 'Last 7 days', 'This month'] as name, i}<div><b>{money(spent[i])}</b><small>{name}</small></div>{/each}</div>
-        <p class="tiny">Without deleted sessions and other apps. The OpenCode Console has the exact figures.</p>{/if}
-        <h2>Model for new sessions</h2>
-        <div class="list">
-          {#each app.models.filter((m) => m.featured || m.id === s.model).slice(0, 12) as m}
-            <button class="opt" role="radio" aria-checked={s.model === m.id} onclick={() => ((s.model = m.id), save(), app.meta && app.change({ model: m.id }))}>
-              <span class="grow"><b>{m.name}</b><small>{tokens(m.context)} context{m.vision ? ', sees pictures' : ', no pictures, so no computer control'}, ${m.price_in} in and ${m.price_out} out per million{m.factor > 1 ? `, ${m.factor} times that right now` : ''}</small></span>
-              {#if s.model === m.id}<Icon name="check" />{/if}
-            </button>
-          {:else}<p>The model list couldn't be loaded. DeepSeek V4.1 Flash is used.</p>{/each}
-        </div>
+        <p class="tiny">Without deleted sessions and other apps. The site of each service has the exact figures.</p>{/if}
+        <h2>New sessions</h2>
+        <div class="opt"><span class="grow"><b>Model</b><small>{#if model}{tokens(model.context)} context{model.vision ? ', sees pictures' : ', no pictures, so no computer control'}{model.priced ? `, $${model.price_in} in and $${model.price_out} out per million${model.factor > 1 ? `, ${model.factor} times that right now` : ''}` : ''}{:else}Not in the list of its service{/if}</small></span>
+          <ModelPick end cls="btn" value={s.model} pick={(id) => ((s.model = id), save(), app.meta && app.change({ model: id }))} /></div>
       {:else if app.section === 'agent'}
         <h2>New sessions start with</h2>
         <div class="opt"><span class="grow"><b>Freedom</b><small>{modes.find((m) => m.id === s.mode)!.about}</small></span>{@render seg(modes.map((m) => [m.id, m.name === 'Full access' ? 'Full' : m.name]), s.mode, (v) => (s.mode = v as any))}</div>
-        <div class="opt"><span class="grow"><b>Thinking</b><small>How long it thinks before acting</small></span>{@render seg(Object.entries(effortNames), s.effort, (v) => (s.effort = v))}</div>
+        <div class="opt"><span class="grow"><b>Thinking</b><small>How long it thinks before acting</small></span>{@render seg(['low', 'high', 'max'].map((x) => [x, effortNames[x]] as [string, string]), nearest(['low', 'high', 'max'], s.effort), (v) => (s.effort = v))}</div>
         <h2>While it works</h2>
         {@render toggle('Last check', 'Before it finishes work it hasn’t tested, Ghost shows the model your request again and asks it to check', s.final_check, (v) => (s.final_check = v))}
         {@render toggle('Look for errors after edits', 'Tells the model right away when an edit breaks the code. TypeScript is also checked for type errors, with the compiler of the project', s.code_check, (v) => (s.code_check = v))}
         {@render toggle('Web search', 'Free. Ghost asks several sources, such as DuckDuckGo, Stack Overflow and Microsoft Learn, and reads the best pages', s.web_search, (v) => (s.web_search = v))}
-        {#if s.web_search && (s.provider === 'go' || s.provider === 'zen')}{@render toggle('Paid search as a reserve', 'When DuckDuckGo pauses Ghost or finds nothing, it also asks OpenCode’s search, at $0.01 each. Has to be switched on in the OpenCode Console too', s.paid_search, (v) => (s.paid_search = v))}{/if}
+        {#if s.web_search && s.connected.some((c) => c === 'go' || c === 'zen')}{@render toggle('Paid search as a reserve', 'When DuckDuckGo pauses Ghost or finds nothing, it also asks OpenCode’s search, at $0.01 each. Has to be switched on in the OpenCode Console too', s.paid_search, (v) => (s.paid_search = v))}{/if}
         {@render toggle('Keep the computer awake', 'Windows doesn’t go to sleep while Ghost works. The screen may still turn off', s.keep_awake, (v) => (s.keep_awake = v))}
         {@render toggle('Notifications', 'When it finishes or needs you and the window is in the background', s.notify, (v) => (s.notify = v))}
         <label class="opt"><span class="grow"><b>Condense at</b><small>Conversation length at which old messages become notes, in tokens. Smaller costs less, larger remembers more detail</small></span><input class="field num" type="number" min="40000" max="800000" step="10000" bind:value={s.compact_at} onchange={save} /></label>
@@ -168,9 +164,6 @@
   small { display: block; color: var(--faint); font-size: 0.93em; line-height: 1.42; overflow-wrap: anywhere; }
   p { color: var(--soft); margin: 0 0 14px; }
   .bad { color: var(--danger); }
-  .sw { width: 36px; height: 20px; border: 1.5px solid var(--faint); border-radius: 11px; position: relative; flex: none; transition: border-color 0.15s; }
-  .sw::after { content: ''; position: absolute; width: 11px; height: 11px; left: 3px; top: 3px; border-radius: 50%; background: var(--faint); transition: transform 0.15s, background 0.15s; }
-  .sw.on { border-color: var(--text); } .sw.on::after { transform: translateX(16px); background: var(--text); }
   .seg { display: flex; border: 1px solid var(--line-strong); border-radius: 7px; overflow: hidden; flex: none; }
   .seg button { height: 30px; padding: 0 11px; color: var(--soft); } .seg button + button { border-left: 1px solid var(--line); }
   .seg .on { background: var(--press); color: var(--text); font-weight: 550; }

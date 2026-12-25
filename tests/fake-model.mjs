@@ -6,6 +6,7 @@ const port = +(process.argv[2] ?? 8199);
 const problems = [];
 const seen = new Map(); // session -> last request
 const tries = new Map();
+const mine = new Set(); // what each service has said with thoughts
 const complain = (m) => { problems.push(m); };
 
 const text = (c) => typeof c === 'string' ? c : (c ?? []).filter((p) => p.type === 'text').map((p) => p.text).join('\n');
@@ -103,6 +104,17 @@ const scenarios = {
     { expect: (r) => r.last.includes('My comments on your changes:') && r.last.includes('1. tide.js, line 2\n   > export const low = "20:35";\n   Use a function here') && r.last.includes('2. notes.txt\n   Say goodbye too'), calls: [call('edit', { path: 'tide.js', edits: [{ old: 'low = "20:35"', new: 'low = () => "20:35"' }] })] },
     { say: 'I followed both comments.' },
   ],
+  hub: [
+    { calls: [call('edit', { path: 'notes.txt', edits: [{ old: 'hello from notes', new: 'hello from ghost' }] }), call('write', { path: 'tide.js', content: 'export const high = "14:20";\nexport const low = "20:35";\n' }), call('write', { path: 'mixed.txt', content: 'by ghost\n' })] },
+    { say: 'The times are in **tide.js**.' },
+    { say: 'I checked them.' },
+    { expect: (r) => r.last.includes('These checks fail on the pull request #12') && r.last.includes("Don't push yet"), say: 'The test passes again.' },
+  ],
+  pane: [
+    { calls: [call('write', { path: 'src/tide.ts', content: '/* A comment\n   and the second line of it */\nexport const tide = "<img src=x>"; // ' + 'a long line '.repeat(20) + '\nexport function next(n: number) {\n  return n + 12.4;\n}\n' }), ...['moon', 'sun', 'wind', 'wave'].map((n) => call('write', { path: `src/${n}.ts`, content: `export const ${n} = 1;\n` })),
+      ...['clock', 'dial', 'hand'].map((n) => call('write', { path: `src/parts/of/the/${n}.svelte`, content: `<p class="${n}">${n}</p>\n` })), ...['readme.md', 'run.ps1', 'style.css'].map((n) => call('write', { path: n, content: n === 'run.ps1' ? 'Get-ChildItem -Path . | ForEach-Object { $_.Name }\n' : 'body { color: red }\n' }))] },
+    { say: 'All files are there.' },
+  ],
   copy: [
     { expect: (r) => r.system.includes('You work in a separate copy') && r.system.includes('`ghost/'), calls: [call('edit', { path: 'notes.txt', edits: [{ old: 'hello from notes', new: 'hello from the copy' }] }), call('write', { path: 'tide.txt', content: '14:20\n' })] },
     { expect: (r) => r.results[0].startsWith('Changed') && r.results[1].startsWith('Created'), say: 'Both files are ready in the copy.' },
@@ -164,18 +176,21 @@ const scenarios = {
   ],
   night: [
     { calls: [call('plan', { steps: [{ text: 'Build the clock', status: 'doing' }, { text: 'Test the clock', status: 'todo' }] }), call('ask', { question: 'Which wood should it have?', options: [{ label: 'Oak' }, { label: 'Pine' }] })] },
-    { expect: (r) => r.results[1].includes("asleep and can't answer"), calls: [call('write', { path: 'clock.txt', content: 'oak' }), call('finish', { state: 'done' })] },
-    { expect: (r) => r.results[1].includes('still has open steps: Build the clock; Test the clock'), say: 'I stop early.' },
+    { expect: (r) => r.results[1].includes("asleep and can't answer"), calls: [call('write', { path: 'clock.txt', content: 'oak' }), call('finish', { state: 'done', missing: [] })] },
+    { expect: (r) => r.results[1].includes('still has open steps: Build the clock; Test the clock'), calls: [call('finish', { state: 'done', missing: ['a test in the rain'] })] },
+    { expect: (r) => r.results[0].includes('You say yourself that this is missing: a test in the rain'), say: 'I stop early.' },
     { expect: (r) => r.last.includes('Automatic check'), say: 'And again.' },
-    { expect: (r) => r.last.includes('The user is asleep') && r.last.includes('[todo] Test the clock'), calls: [call('shell', { command: "Start-Sleep 5; 'slept well'", about: 'Test the first half' })] },
+    { expect: (r) => r.last.includes('The user is asleep') && r.last.includes('Their goal: the clock runs') && r.last.includes('[todo] Test the clock'), calls: [call('shell', { command: "Start-Sleep 5; 'slept well'", about: 'Test the first half' })] },
     { expect: (r) => r.results[0].includes('slept well') && r.results[0].includes('the user is back') && !r.results[0].includes('background'), calls: [call('shell', { command: "Start-Sleep 5; 'slept again'", about: 'Test the second half' })] },
-    { expect: (r) => r.results[0].includes('slept again') && r.results[0].includes('just went to sleep') && !r.results[0].includes('background'), calls: [call('plan', { steps: [{ text: 'Build the clock', status: 'done' }, { text: 'Test the clock', status: 'done' }] }), call('finish', { state: 'done' })] },
+    { expect: (r) => r.results[0].includes('slept again') && r.results[0].includes('just went to sleep') && !r.results[0].includes('background'), calls: [call('plan', { steps: [{ text: 'Build the clock', status: 'done' }, { text: 'Test the clock', status: 'done' }] }), call('finish', { state: 'done', missing: [] })] },
+    { expect: (r) => r.results[1].startsWith('Not finished yet') && r.results[1].includes('Their goal: the clock is tested') && r.results[1].includes('Build a clock'), calls: [call('plan', { steps: [{ text: 'Build the clock', status: 'done' }, { text: 'Test the clock', status: 'done' }] }), call('finish', { state: 'done', missing: [] })] },
     { expect: (r) => r.results[1].startsWith('Good. Now write the report') && r.results[1].includes('Question: Which wood should it have?'), say: 'The clock is finished and tested. I chose oak.' },
   ],
   idle: [{ say: 'There is nothing to do.' }],
   outage: [
     { expect: (r) => r.last.includes('The user is asleep') && r.last.includes('connection to the model failed'), calls: [call('shell', { command: 'git push', about: 'Publish the commits' })] },
-    { expect: (r) => r.results[0].includes("needs the user's OK, and they're asleep"), calls: [call('finish', { state: 'blocked' })] },
+    { expect: (r) => r.results[0].includes("needs the user's OK, and they're asleep"), calls: [call('finish', { state: 'blocked', missing: ['the push'] })] },
+    { expect: (r) => r.results[0].startsWith('Not finished yet') && r.results[0].includes('nothing you can do without them'), calls: [call('finish', { state: 'blocked', missing: ['the push'] })] },
     { expect: (r) => r.results[0].includes('git push'), say: 'Everything but the push is done.' },
   ],
   poor: [
@@ -185,6 +200,24 @@ const scenarios = {
     { say: 'This must not be asked for.', expect: () => false },
   ],
   busy: [{ calls: [call('shell', { command: 'Start-Sleep -Seconds 22', about: 'Wait for the tide' })] }, { say: 'The tide is in.' }],
+  gentle: [
+    { calls: [call('plan', { steps: [{ text: 'Cut the wheels', status: 'doing' }, { text: 'Paint them', status: 'todo' }] }), call('shell', { command: 'Start-Sleep -Seconds 4; "cut"', about: 'Cut the wheels' })] },
+    { expect: (r) => r.results[1].includes('cut') && r.results[1].includes('wants you to stop soon') && !r.results[1].includes('goes on in the background'), calls: [call('shell', { command: 'Start-Sleep -Seconds 3; "clean"', about: 'Clean the saw' })] },
+    { expect: (r) => r.results[0].includes('changed their mind'), calls: [call('shell', { command: 'Start-Sleep -Seconds 3; "more"', about: 'Cut more' })] },
+    { expect: (r) => r.results[0].includes('wants you to stop soon'), say: 'The wheels are cut and the saw is clean. Painting comes next.' },
+  ],
+  leftover: [
+    { calls: [call('shell', { command: 'Start-Process ping.exe "-n 60 127.0.0.1" -WindowStyle Hidden; "started"', about: 'Start the pump' })] },
+    { expect: (r) => /ping/i.test(r.results[0]) && r.results[0].includes('running'), say: 'The pump runs.' },
+  ],
+  travel: [
+    { think: 'I look first.', say: 'Looking around.', calls: [call('glob', { pattern: '*.txt' }), call('read', { path: 'notes.txt' })] },
+    { expect: (r) => r.results.length === 2 && r.results[1].includes('hello from notes'), think: 'All clear.', say: 'The notes say hello.' },
+    { expect: (r) => r.last.startsWith('And now') && r.said === 'The notes say hello.', think: 'A new place.', calls: [call('write', { path: 'trip.txt', content: 'arrived' }), call('read', { path: 'missing.txt' })] },
+    { expect: (r) => r.results[0].startsWith('Created') && r.results[1].includes('missing.txt'), say: 'Written elsewhere.' },
+    { expect: (r) => r.last.startsWith('And back') && r.said === 'Written elsewhere.', calls: [call('read', { path: 'trip.txt' })] },
+    { expect: (r) => r.results[0].includes('arrived'), say: 'The trip is over.' },
+  ],
   nowhere: [{ calls: [call('shell', { command: '$x = 1; "ok $x"', about: 'Count' })] }, { say: 'Counted.' }],
   flaky: [{ say: 'Survived the outage.' }],
   slow: [{ think: 'Thinking for a while about this. '.repeat(30), say: 'A long answer. '.repeat(120) }],
@@ -213,7 +246,71 @@ const site = (u) => {
   return [404, 'application/json', '{}'];
 };
 
+/** What the other services offer, in the form of models.dev. */
+const catalog = {
+  anthropic: { models: Object.fromEntries([['claude-opus-5-6', 'Claude Opus 5.6', '2026-12-21'], ['claude-haiku-5-5', 'Claude Haiku 5.5', '2026-10-07']].map(([id, name, release_date]) => [id, { id, name, release_date, tool_call: true, reasoning_options: [{ type: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'] }], modalities: { input: ['text', 'image'] }, limit: { context: 1000000, output: 128000 }, cost: { input: 4, output: 20, cache_read: 0.2, cache_write: 5 } }])) },
+  openai: { models: { 'gpt-6.3-astra': { id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', release_date: '2026-12-11', tool_call: true, reasoning_options: [{ type: 'effort', values: ['low', 'medium', 'high'] }], modalities: { input: ['text', 'image'] }, limit: { context: 1050000, input: 922000, output: 128000 }, cost: { input: 8, output: 40, cache_read: 0.4 } } } },
+  mistral: { models: Object.fromEntries(Array.from({ length: 15 }, (_, i) => [`mistral-${i}`, { id: `mistral-${i}`, name: `Mistral ${i}`, release_date: `2026-01-${10 + i}`, tool_call: true, modalities: { input: ['text'] }, limit: { context: 128000, output: 8000 }, cost: { input: 0.2, output: 0.6 } }])) },
+};
+/** The other formats, turned into the one that is checked below. */
+const translate = {
+  messages: (q) => ({ tools: q.tools, messages: [{ role: 'system', content: q.system[0].text }, ...q.messages.flatMap((m) => {
+    if (m.role === 'assistant') return [{ role: 'assistant', content: text(m.content), signed: m.content.some((b) => b.type === 'thinking' && b.signature === 'signed:' + b.thinking), ...(m.content.some((b) => b.type === 'tool_use') && { tool_calls: m.content.filter((b) => b.type === 'tool_use').map((b) => ({ id: b.id, function: { name: b.name, arguments: JSON.stringify(b.input) } })) }) }];
+    const results = m.content.filter((b) => b.type === 'tool_result').map((b) => ({ role: 'tool', tool_call_id: b.tool_use_id, content: text(b.content), failed: !!b.is_error }));
+    const rest = m.content.filter((b) => b.type !== 'tool_result');
+    return [...results, ...(rest.length ? [{ role: 'user', content: text(rest) }] : [])];
+  })] }),
+  responses: (q) => {
+    const out = [{ role: 'system', content: q.instructions }];
+    const said = () => { if (out.at(-1).role !== 'assistant' || out.at(-1).tool_calls) out.push({ role: 'assistant', content: '' }); return out.at(-1); };
+    let signed = false;
+    for (const i of q.input) {
+      const t = (c) => typeof c === 'string' ? c : c.map((p) => p.text ?? '').join('\n');
+      if (i.type === 'reasoning') { signed = i.encrypted_content === 'sealed'; out.push({ role: 'assistant', content: '', signed }); }
+      else if (i.type === 'function_call') { let a = out.at(-1); if (a.role !== 'assistant') a = said(); (a.tool_calls ??= []).push({ id: i.call_id, function: { name: i.name, arguments: i.arguments } }); }
+      else if (i.type === 'function_call_output') out.push({ role: 'tool', tool_call_id: i.call_id, content: t(i.output) });
+      else if (i.role === 'assistant') said().content = t(i.content);
+      else out.push({ role: 'user', content: t(i.content) });
+    }
+    return { tools: q.tools, messages: out };
+  },
+};
+
+/** Answers in the other formats. */
+function other(format, service, res, reply, n, size, old) {
+  const calls = (reply.calls ?? []).map((c, i) => ({ ...c, id: `${format === 'messages' ? 'toolu' : 'call'}_${service}_${n}_${i}` }));
+  if (reply.think) mine.add(service + (reply.say ?? '') + (calls[0]?.id ?? ''));
+  const out = (v) => res.write(`event: ${v.type}\ndata: ${JSON.stringify(v)}\n\n`);
+  const words = (s) => (s ?? '').match(/\s*\S+/g) ?? [];
+  if (format === 'messages') {
+    out({ type: 'message_start', message: { usage: { input_tokens: 10, cache_read_input_tokens: old, cache_creation_input_tokens: Math.max(0, size - old), output_tokens: 1 } } });
+    let index = 0;
+    const block = (content_block, deltas) => { out({ type: 'content_block_start', index, content_block }); for (const delta of deltas) out({ type: 'content_block_delta', index, delta }); out({ type: 'content_block_stop', index }); index++; };
+    if (reply.think) block({ type: 'thinking', thinking: '', signature: '' }, [...words(reply.think).map((thinking) => ({ type: 'thinking_delta', thinking })), { type: 'signature_delta', signature: 'signed:' + reply.think }]);
+    out({ type: 'ping' });
+    if (reply.say) block({ type: 'text', text: '' }, words(reply.say).map((text) => ({ type: 'text_delta', text })));
+    for (const c of calls) block({ type: 'tool_use', id: c.id, name: c.name, input: {} }, [{ type: 'input_json_delta', partial_json: c.args.slice(0, 9) }, { type: 'input_json_delta', partial_json: c.args.slice(9) }]);
+    out({ type: 'message_delta', delta: { stop_reason: calls.length ? 'tool_use' : 'end_turn' }, usage: { output_tokens: 120 } });
+    out({ type: 'message_stop' });
+  } else {
+    let output_index = 0;
+    const item = (i, deltas) => { out({ type: 'response.output_item.added', output_index, item: i }); for (const d of deltas) out({ output_index, ...d }); out({ type: 'response.output_item.done', output_index, item: i }); output_index++; };
+    if (reply.think) item({ type: 'reasoning', id: 'rs_' + n, summary: [{ type: 'summary_text', text: reply.think }], encrypted_content: 'sealed' }, words(reply.think).map((delta) => ({ type: 'response.reasoning_summary_text.delta', delta })));
+    if (reply.say) item({ type: 'message', id: 'msg_' + n, role: 'assistant', content: [{ type: 'output_text', text: reply.say }] }, words(reply.say).map((delta) => ({ type: 'response.output_text.delta', delta })));
+    for (const c of calls) item({ type: 'function_call', id: 'fc_' + c.id, call_id: c.id, name: c.name, arguments: c.args }, [{ type: 'response.function_call_arguments.delta', delta: c.args }]);
+    out({ type: 'response.completed', response: { usage: { input_tokens: size, input_tokens_details: { cached_tokens: old }, output_tokens: 120 } } });
+  }
+  res.end();
+}
+
 http.createServer((req, res) => {
+  if (req.url === '/catalog.json') { res.end(JSON.stringify(catalog)); return; }
+  // Every service but the first has its own address here.
+  const [, service = 'go', path] = req.url.match(/^\/at\/([\w-]+)(\/.*)$/) ?? [, 'go', req.url];
+  const deny = (status, message) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message } }));
+  if (service === 'anthropic' ? req.headers['x-api-key'] !== 'test-key' || req.headers.authorization || !req.headers['anthropic-version'] : service !== 'go' && req.headers.authorization !== 'Bearer test-key') complain(`${service}: wrong key headers`);
+  if (service !== 'go' && req.headers['x-opencode-session']) complain(`${service}: gets a header meant for OpenCode`);
+  if (service !== 'go' && path.startsWith('/models')) { if (service === 'groq') return deny(401, 'No such key'); res.end(JSON.stringify({ data: Object.keys(catalog[service]?.models ?? { 'house-model': 1 }).map((id) => ({ id })) })); return; }
   if (req.url.startsWith('/web/')) {
     if (!/^ghost-harness\//.test(req.headers['user-agent'] ?? '')) complain('the search hides who it is');
     if (req.headers.authorization) complain('the key went to a website');
@@ -226,24 +323,36 @@ http.createServer((req, res) => {
   req.setEncoding('utf8');
   req.on('data', (d) => (body += d)).on('end', async () => {
     let q; try { q = JSON.parse(body); } catch { res.writeHead(400).end('{"error":{"message":"bad json"}}'); return; }
-    const session = req.headers['x-opencode-session'];
-    if (!session) complain('no session header');
+    const format = path === '/messages' ? 'messages' : path === '/responses' ? 'responses' : 'chat';
+    if (service === 'mistral' && q.stream_options) return deny(422, 'Extra inputs are not permitted: stream_options');
+    if (format === 'messages') {
+      if (service === 'anthropic' && (q.fallbacks !== 'default' || !/server-side-fallback/.test(req.headers['anthropic-beta'] ?? ''))) complain('no other model may take over');
+      if (!q.system[0].cache_control || !q.cache_control) complain(`${service}: nothing is marked for the cache`);
+      if (q.thinking?.type !== 'adaptive' || !q.output_config?.effort || !q.max_tokens) complain(`${service}: odd thinking ${JSON.stringify([q.thinking, q.output_config])}`);
+    }
+    if (format === 'responses' && (q.store !== false || !q.prompt_cache_key || !q.reasoning?.effort || q.messages)) complain(`${service}: odd request`);
+    if (format !== 'chat') q = { ...translate[format](q), model: q.model };
+    const system = text(q.messages[0].content);
+    const session = req.headers['x-opencode-session'] ?? `${service} ${text(q.messages.find((x) => x.role === 'user')?.content)}${/^Name this/.test(system) ? '-name' : /^Write the commit/.test(system) ? '-commit' : /^Write the pull/.test(system) ? '-pull' : ''}`;
+    if (service === 'go' && !req.headers['x-opencode-session']) complain('no session header');
     if (!/ghost/.test(req.headers['user-agent'] ?? '')) complain('no own user agent');
-    if (req.headers.authorization !== 'Bearer test-key') complain('wrong key header');
+    if (service === 'go' && req.headers.authorization !== 'Bearer test-key') complain('wrong key header');
     const m = q.messages;
     if (m[0].role !== 'system') complain('first message is not the system prompt');
-    const naming = session?.endsWith('-name'), committing = session?.endsWith('-commit');
+    const naming = session?.endsWith('-name'), committing = session?.endsWith('-commit'), pulling = session?.endsWith('-pull');
     const first = text(m.find((x) => x.role === 'user')?.content);
-    const name = naming ? 'naming' : committing ? 'committing' : first.includes('HELPER JOB') ? 'helperjob' : Object.keys(scenarios).find((k) => first.toLowerCase().includes(`[${k}]`)) ?? Object.keys(scenes).find((k) => first.toLowerCase().includes(k)) ?? 'slow';
+    const name = naming ? 'naming' : committing ? 'committing' : pulling ? 'pulling' : first.includes('HELPER JOB') ? 'helperjob' : Object.keys(scenarios).find((k) => first.toLowerCase().includes(`[${k}]`)) ?? Object.keys(scenes).find((k) => first.toLowerCase().includes(k)) ?? 'slow';
 
     if (q.tools) for (const [i, x] of m.entries()) {
-      if (x.role === 'assistant' && x.reasoning_content === undefined) complain(`${name}: message ${i} came back without its reasoning`);
+      if (service === 'go' && x.role === 'assistant' && x.reasoning_content === undefined) complain(`${name}: message ${i} came back without its reasoning`);
       if (x.role === 'assistant' && x.tool_calls) {
         const ids = x.tool_calls.map((c) => c.id), answers = m.slice(i + 1, i + 1 + ids.length);
         if (!ids.every((id, k) => answers[k]?.role === 'tool' && answers[k].tool_call_id === id)) complain(`${name}: calls of message ${i} aren't answered in order`);
         for (const c of x.tool_calls) try { JSON.parse(c.function.arguments); } catch { complain(`${name}: invalid arguments were sent back`); }
       }
     }
+    // What this service thought itself has to come back with its signature.
+    if (service === 'anthropic' || service === 'openai') for (const [i, x] of m.entries()) if (x.role === 'assistant' && mine.has(service + x.content + (x.tool_calls?.[0]?.id ?? '')) && !x.signed && !(m[i - 1]?.signed)) complain(`${name}: ${service} didn't get its thoughts back in message ${i}`);
     const before = seen.get(session);
     if (before) {
       if (JSON.stringify(before.tools) !== JSON.stringify(q.tools)) complain(`${name}: the tool list changed`);
@@ -261,7 +370,10 @@ http.createServer((req, res) => {
     if (name === 'flaky' && n === 2) { send({ content: 'half an ans' }); await pause(50); res.destroy(); return; }
 
     let reply;
-    if (naming) reply = { say: scenes[Object.keys(scenes).find((k) => first.toLowerCase().includes(k))]?.title ?? first.replace(/\[\w+\]/, '').trim().split(/\s+/).slice(0, 4).join(' ') };
+    if (pulling) {
+      if (!text(m.at(-1).content).includes('Add the tide times')) complain('the pull request is written without the commits');
+      reply = { say: 'Add the tide times\n\nThe clock needs them.\n\n- `tide.js` has both times' };
+    } else if (naming) reply = { say: scenes[Object.keys(scenes).find((k) => first.toLowerCase().includes(k))]?.title ?? first.replace(/\[\w+\]/, '').trim().split(/\s+/).slice(0, 4).join(' ') };
     else if (committing) {
       if (!first.includes('Earlier messages in this repository:\nStart') || !first.includes('+hello from ghost')) complain('the commit message request lacks something: ' + first.slice(0, 600));
       reply = { say: 'Add the tide times\n\nThey are needed by the clock.' };
@@ -276,6 +388,7 @@ http.createServer((req, res) => {
       if (typeof reply.calls === 'function') reply = { ...reply, calls: reply.calls(now) };
       if (reply.expect && !reply.expect(now)) complain(`${name}: step ${step} got something unexpected: ${JSON.stringify(results).slice(0, 700)} / ${text(m.at(-1).content).slice(0, 300)}`);
     }
+    if (format !== 'chat') return other(format, service, res, reply, n, Math.round(body.length / 4), before ? Math.round(JSON.stringify(before.messages).length / 4) : 0);
     const speed = +(process.env.FAKE_DELAY ?? 0);
     for (const w of (reply.think ?? '').match(/\s*\S+/g) ?? []) { send({ reasoning_content: w }); if (speed) await pause(speed); }
     for (const w of (reply.say ?? '').match(/\s*\S+/g) ?? []) { send({ content: w }); if (speed) await pause(speed); }

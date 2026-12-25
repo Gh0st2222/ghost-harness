@@ -1,67 +1,128 @@
 <script lang="ts">
+  import { invoke } from '@tauri-apps/api/core';
   import { app } from '../lib/store.svelte';
+  import type { Service } from '../lib/types';
+  import Icon from './Icon.svelte';
   let { first = false }: { first?: boolean } = $props();
-  const kinds = [
-    { id: 'go', name: 'OpenCode Go', about: 'The monthly plan' },
-    { id: 'zen', name: 'OpenCode pay as you go', about: 'Charged to your balance' },
-    { id: 'deepseek', name: 'DeepSeek', about: 'A key from DeepSeek itself' },
-    { id: 'custom', name: 'Other', about: 'Any server that speaks the OpenAI chat format' },
-  ];
+  /** The most asked for. The others appear on request. */
+  const top = ['go', 'anthropic', 'openai', 'google', 'openrouter', 'deepseek', 'ollama', 'lmstudio'];
+  const own: Service = { id: '', name: '', about: 'Any server that speaks the format of OpenAI or Anthropic', url: '', api: 'chat', keys: '', keyless: false, connected: false, own: true };
+  const apis: [Service['api'], string][] = [['chat', 'OpenAI chat'], ['responses', 'OpenAI Responses'], ['messages', 'Anthropic']];
+  let all = $state(false);
+  let find = $state('');
+  let open = $state<Service | null>(null);
   let key = $state('');
-  let state_ = $state<'' | 'busy' | 'ok' | 'bad'>('');
-  let said = $state('');
-  const opencode = $derived(['go', 'zen'].includes(app.settings.provider));
-  async function connect() {
-    state_ = 'busy';
-    await app.save();
-    if (key.trim()) await app.do('set_key', { key });
+  let elsewhere = $state(false);
+  let busy = $state(false);
+  let said = $state<{ ok: boolean; text: string } | null>(null);
+  $effect(() => void app.loadServices());
+  const connected = $derived(app.services.filter((s) => s.connected).sort((a, b) => +a.own - +b.own));
+  const offered = $derived.by(() => {
+    const rest = app.services.filter((s) => !s.connected);
+    const q = find.trim().toLowerCase();
+    if (q) return rest.filter((s) => (s.name + s.about + s.id).toLowerCase().includes(q));
+    return all ? rest : top.flatMap((id) => rest.find((s) => s.id === id) ?? []);
+  });
+  const opencode = $derived(!!open && ['go', 'zen'].includes(open.id));
+
+  function show(s: Service | null) {
+    open = s && { ...s };
     key = '';
-    await app.loadModels();
-    try {
-      const { invoke } = await import('@tauri-apps/api/core');
-      said = `${await invoke('test_connection')} answered. You're connected.`;
-      state_ = 'ok';
-      app.hasKey = true;
-    } catch (e) {
-      said = String(e);
-      state_ = 'bad';
-      if (!first) app.hasKey = (await app.do<any>('boot'))?.has_key ?? false;
-    }
+    said = null;
+    elsewhere = false;
   }
+  async function connect(e: Event) {
+    e.preventDefault();
+    if (!open || busy) return;
+    busy = true;
+    said = null;
+    try {
+      const { connected: _, own: __, ...service } = $state.snapshot(open);
+      if (!service.name.trim()) service.name = 'My server';
+      const name = await invoke<string>('connect', { service, key });
+      const mine = open.name || service.name;
+      await app.reload();
+      show(null);
+      find = '';
+      said = { ok: true, text: `${name} answered. ${mine} is connected.` };
+    } catch (x) {
+      said = { ok: false, text: String(x) };
+    }
+    busy = false;
+  }
+  async function disconnect() {
+    await app.do('disconnect', { id: open!.id });
+    await app.reload();
+    show(null);
+  }
+  const grab = (n: HTMLElement, later = false) => void (later || n.focus());
 </script>
 
-<div class="kinds" role="radiogroup" aria-label="Account">
-  {#each kinds as k}
-    <button role="radio" aria-checked={app.settings.provider === k.id} class:on={app.settings.provider === k.id} onclick={() => ((app.settings.provider = k.id), (state_ = ''), app.save())}><i></i><span><b>{k.name}</b><small>{k.about}</small></span></button>
-  {/each}
-</div>
-{#if app.settings.provider === 'custom'}
-  <label>Server address<input class="field" bind:value={app.settings.custom_url} placeholder="http://localhost:1234/v1" spellcheck="false" /></label>
+{#if open}
+  <form onsubmit={connect}>
+    <button type="button" class="back" onclick={() => show(null)}><Icon name="left" size={14} />{open.name && open.id ? open.name : 'Another server'}</button>
+    {#if !open.id || open.own}
+      <label>Name<input class="field" bind:value={open.name} maxlength="40" placeholder="My server" spellcheck="false" use:grab /></label>
+    {/if}
+    {#if !open.id || open.own || open.keyless || elsewhere}
+      <label>Address<input class="field mono" bind:value={open.url} placeholder="http://localhost:1234/v1" spellcheck="false" autocomplete="off" /></label>
+    {/if}
+    {#if !open.id || open.own}
+      <div class="lab">It speaks the format of</div>
+      <div class="seg">{#each apis as [id, name]}<button type="button" class:on={open.api === id} aria-pressed={open.api === id} onclick={() => (open!.api = id)}>{name}</button>{/each}</div>
+      <button type="button" class="check" role="switch" aria-checked={!open.keyless} onclick={() => (open!.keyless = !open!.keyless)}><i class="sw" class:on={!open.keyless}></i>It asks for a key</button>
+    {/if}
+    {#if !open.keyless}
+      <label>API key<input class="field" type="password" bind:value={key} placeholder={open.connected ? 'Saved. Paste a new one to replace it' : 'Paste your key'} autocomplete="off" spellcheck="false" use:grab={!open.id || open.own} /></label>
+    {/if}
+    {#if said && !said.ok}<p class="bad" role="status">{said.text}</p>{/if}
+    <div class="line">
+      <button class="btn main" disabled={busy || (!open.keyless && !key.trim() && !open.connected) || !open.url.trim()}>{busy ? 'Checking' : open.connected && !key.trim() ? 'Test' : 'Connect'}</button>
+      {#if open.keys}<button type="button" class="btn" onclick={() => app.do('open_link', { url: open!.keys })}>Get a key</button>{/if}
+      <span class="grow"></span>
+      {#if open.connected}<button type="button" class="btn quiet danger" onclick={disconnect}>Disconnect</button>{/if}
+    </div>
+    <p class="hint">
+      {#if opencode}DeepSeek also needs the Global region, in Settings, Privacy of the OpenCode Console. {/if}
+      {#if open.id === 'ollama' || open.id === 'lmstudio'}Load a model that can use tools, and give it a context length of 64,000 tokens or more{open.id === 'ollama' ? ' (Settings, Context length, in Ollama)' : ''}. With less it forgets what it is doing. Nothing you send leaves your computer.
+      {:else if open.keyless}Ghost checks it with one short request.
+      {:else}Ghost checks it with one short request. The key is stored in Windows Credential Manager on this computer and only goes to this service.{/if}
+      {#if open.id && !open.own && !open.keyless && !elsewhere}<button type="button" class="link" onclick={() => (elsewhere = true)}>Use another address</button>{/if}
+    </p>
+  </form>
+{:else}
+  {#if said}<p class="ok" role="status">{said.text}</p>{/if}
+  {#if connected.length}
+    <div class="mine">
+      {#each connected as s (s.id)}
+        <button class="row" onclick={() => show(s)}><i class="dot"></i><b>{s.name}</b><small class="grow cut">{s.keyless ? s.url : s.about}</small><Icon name="right" size={13} /></button>
+      {/each}
+    </div>
+  {/if}
+  <div class="head"><b>{first ? '' : connected.length ? 'Add another' : 'Choose where your models come from'}</b>
+    {#if all}<input class="field" bind:value={find} placeholder="Find a service" spellcheck="false" use:grab />{/if}</div>
+  <div class="kinds">
+    {#each offered as s (s.id)}<button onclick={() => show(s)}><b>{s.name}</b><small>{s.about}</small></button>{/each}
+    {#if all && (!find || !offered.length)}<button onclick={() => show(own)}><b>Another server</b><small>{own.about}</small></button>{/if}
+  </div>
+  {#if !all}<button class="btn quiet small" onclick={() => (all = true)}>Show all services</button>{/if}
 {/if}
-<form onsubmit={(e) => (e.preventDefault(), connect())}>
-  <label>API key
-    <span class="line"><input class="field" type="password" bind:value={key} placeholder={app.hasKey ? 'Saved. Paste a new one to replace it' : 'Paste your key'} autocomplete="off" spellcheck="false" />
-    <button class="btn main" disabled={state_ === 'busy' || (!key.trim() && !app.hasKey)}>{state_ === 'busy' ? 'Checking' : app.hasKey && !key.trim() ? 'Test' : 'Connect'}</button></span>
-  </label>
-</form>
-{#if state_ === 'ok' || state_ === 'bad'}<p class={state_} role="status">{said}</p>{/if}
-<p class="hint">
-  {#if opencode}<button onclick={() => app.do('open_link', { url: 'https://opencode.ai/console' })}>Create a key in the OpenCode Console</button>, under API keys. DeepSeek also needs the Global region there, in Settings, Privacy.
-  {:else if app.settings.provider === 'deepseek'}<button onclick={() => app.do('open_link', { url: 'https://platform.deepseek.com/api_keys' })}>Create a key at DeepSeek</button>.{/if}
-  The key is stored in Windows Credential Manager on this computer.
-</p>
 
 <style>
-  .kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px; }
-  .kinds button { display: flex; gap: 11px; padding: 10px 13px; border: 1px solid var(--line-strong); border-radius: var(--radius); align-items: baseline; }
+  .mine { border: 1px solid var(--line-strong); border-radius: var(--radius); overflow: hidden; margin-bottom: 18px; }
+  .mine .row { width: 100%; border-radius: 0; padding: 0 12px; min-height: 42px; gap: 10px; } .mine .row + .row { border-top: 1px solid var(--line); } .mine :global(svg) { color: var(--faint); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--add); flex: none; }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 20px; margin-bottom: 9px; } .head .field { width: 210px; }
+  .kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+  .kinds button { padding: 9px 13px; border: 1px solid var(--line-strong); border-radius: var(--radius); text-align: left; }
   .kinds button:hover { background: var(--hover); }
-  .kinds .on { border-color: var(--text); }
-  i { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--faint); flex: none; position: relative; top: 1px; }
-  .on i { border: 4px solid var(--text); }
-  b { font-weight: 600; display: block; } small { color: var(--faint); font-size: 0.93em; }
-  label { display: block; font-weight: 550; margin-bottom: 12px; } label .field { font-weight: 400; margin-top: 6px; }
-  .line { display: flex; gap: 8px; align-items: flex-end; } .line .btn { height: 34px; }
-  p { margin: 0 0 10px; overflow-wrap: anywhere; } .bad { color: var(--danger); } .ok { color: var(--add); }
-  .hint { color: var(--faint); } .hint button { text-decoration: underline; text-underline-offset: 3px; color: var(--soft); } .hint button:hover { color: var(--text); }
+  b { font-weight: 600; } .kinds b { display: block; } small { color: var(--faint); font-size: 0.93em; }
+  .back { display: flex; align-items: center; gap: 7px; margin: 0 0 15px -5px; padding: 3px 8px 3px 4px; border-radius: 7px; font-weight: 600; } .back:hover { background: var(--hover); }
+  label, .lab { display: block; font-weight: 550; margin-bottom: 13px; } .lab { margin-bottom: 6px; } label .field { font-weight: 400; margin-top: 6px; }
+  .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 7px; overflow: hidden; margin-bottom: 13px; } .seg button { height: 30px; padding: 0 12px; color: var(--soft); } .seg button + button { border-left: 1px solid var(--line); } .seg .on { background: var(--press); color: var(--text); font-weight: 550; }
+  .check { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+  .line { display: flex; gap: 8px; align-items: center; margin-bottom: 13px; }
+  p { margin: 0 0 12px; overflow-wrap: anywhere; } .bad { color: var(--danger); } .ok { color: var(--add); } .danger { color: var(--danger); }
+  .hint { color: var(--faint); } .link { text-decoration: underline; text-underline-offset: 3px; color: var(--soft); } .link:hover { color: var(--text); }
   @media (max-width: 620px) { .kinds { grid-template-columns: 1fr; } }
 </style>

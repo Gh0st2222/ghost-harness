@@ -1,10 +1,11 @@
 <script lang="ts">
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
-  import { app, dollars, effortNames, many, modes, money, tokens, ESC_HINT } from '../lib/store.svelte';
+  import { app, dollars, effortNames, many, modes, money, nearest, tokens, ESC_HINT } from '../lib/store.svelte';
   import type { Mode, Shot } from '../lib/types';
   import Icon from './Icon.svelte';
   import Menu from './Menu.svelte';
+  import ModelPick from './ModelPick.svelte';
   let { home = false }: { home?: boolean } = $props();
   let area: HTMLTextAreaElement;
   let where = app.meta?.id ?? '';
@@ -32,12 +33,21 @@
   let menu = $state<{ kind: 'file' | 'slash'; from: number; items: { name: string; about: string; put?: string; run?: () => void }[]; at: number } | null>(null);
   let newMode = $state<Mode>(app.settings.mode);
   let newEffort = $state(app.settings.effort);
-  let newModel = $state(app.settings.model);
+  let picked = $state('');
+  const newModel = $derived(picked || app.settings.model);
   /** Chosen on the start page, before there is a session. */
-  let newAway = $state<number | null>(null);
+  let newAway = $state<{ limit: number; goal: string } | null>(null);
   let width = $state(0);
-  const away = $derived(app.meta ? app.meta.away : newAway === null ? null : { since: 0, limit: newAway, start: 0, rounds: 0, rest: 0 });
-  const sleep = (limit: number | null) => (app.meta ? app.sleep(limit) : (newAway = limit));
+  const away = $derived(app.meta ? app.meta.away : newAway && { since: 0, ...newAway, start: 0, rounds: 0, rest: 0 });
+  /** What has to be reached before it may stop. */
+  let goal = $state('');
+  function sleep(limit: number | null) {
+    const next = limit === null ? null : { limit, goal: goal.trim().replace(/^until\s+/i, '') };
+    if (app.meta) app.sleep(next);
+    else newAway = next;
+    goal = '';
+    tick().then(() => area?.focus());
+  }
   /** The amount typed into the menu. The last one is offered again. */
   let amount = $state(localStorage.amount ?? '');
   const typed = $derived(/^\s*\$?\s*\d+([.,]\d{1,2})?\s*$/.test(amount) ? +amount.replace(/[$\s]/g, '').replace(',', '.') : 0);
@@ -53,9 +63,8 @@
   });
   const live = $derived(app.now);
   const mode = $derived(app.meta?.mode ?? newMode);
-  const effort = $derived(app.meta?.effort ?? newEffort);
-  const model = $derived(app.models.find((m) => m.id === (app.meta?.model ?? newModel)));
-  const offered = $derived(app.models.filter((m) => m.featured || m.id === (app.meta?.model ?? newModel)).slice(0, 12));
+  const model = $derived(app.model(app.meta?.model ?? newModel));
+  const effort = $derived(nearest(model?.efforts ?? [], app.meta?.effort ?? newEffort));
   const limit = $derived(Math.min(app.settings.compact_at, (model?.context ?? 1e6) * 0.8));
   const full = $derived(Math.min(1, (app.meta?.context ?? 0) / limit));
 
@@ -227,8 +236,15 @@
 {#if away}
   <div class="night" role="status">
     <Icon name="moon" size={14} />
-    <span class="grow cut">Ghost keeps working until everything is finished</span>{#if night}<small>{night}</small>{/if}
+    <span class="grow cut" title={away.goal || undefined}>Ghost keeps working until {away.goal || 'everything is finished'}</span>{#if night}<small>{night}</small>{/if}
     <button class="btn small" title="Ghost finishes what it is doing and then stops as usual" onclick={() => sleep(null)}>{app.meta ? 'I’m back' : 'Turn off'}</button>
+  </div>
+{/if}
+{#if live.winding}
+  <div class="night" role="status">
+    <Icon name="flag" size={14} />
+    <span class="grow cut">Ghost brings this to a safe point and then stops</span>
+    <button class="btn small" onclick={() => app.do('wind_down', { id: app.meta!.id, on: false })}>Keep going</button>
   </div>
 {/if}
 <div class="box" class:over class:home bind:clientWidth={width}>
@@ -249,12 +265,18 @@
   <div class="bar">
     <button class="icon" aria-label="Add pictures or files" title="Add pictures or files" onclick={attach}><Icon name="plus" /></button>
     <Menu up cls="pick {mode === 'full' ? 'full' : ''}" label="What Ghost may do alone (Shift+Tab)" items={modes.map((m) => ({ name: m.name, about: m.about, on: m.id === mode, pick: () => (app.meta ? app.change({ mode: m.id }) : (newMode = m.id)) }))}>{modes.find((m) => m.id === mode)!.name}<Icon name="down" size={12} /></Menu>
-    <Menu up cls="pick" label="How long it thinks" items={(model?.efforts ?? ['low', 'high', 'max']).map((x) => ({ name: effortNames[x] ?? x, about: { low: 'Fast, for simple requests', high: 'The normal choice', max: 'Slower and costs more, for hard problems' }[x], on: x === effort, pick: () => (app.meta ? app.change({ effort: x }) : (newEffort = x)) }))}>{effortNames[effort] ?? effort}<Icon name="down" size={12} /></Menu>
-    {#if offered.length > 1}
-      <Menu up cls="pick model" label="Model" items={offered.map((m) => ({ name: m.name, about: `${m.vision ? 'Sees pictures' : 'No pictures'}, $${m.price_in} in, $${m.price_out} out`, on: m.id === model?.id, pick: () => (app.meta ? app.change({ model: m.id }) : (newModel = m.id)) }))}><span class="cut">{model?.name ?? 'Model'}</span><Icon name="down" size={12} /></Menu>
+    {#if !model || model.efforts.length > 1}
+      <Menu up cls="pick" label="How long it thinks" items={(model?.efforts ?? ['low', 'high', 'max']).map((x) => ({ name: effortNames[x] ?? x, about: { minimal: 'Hardly thinks at all', low: 'Fast, for simple requests', medium: 'For everyday requests', high: 'The normal choice', xhigh: 'For long and difficult work', max: 'Slower and costs more, for hard problems' }[x], on: x === effort, pick: () => (app.meta ? app.change({ effort: x }) : (newEffort = x)) }))}>{effortNames[effort] ?? effort}<Icon name="down" size={12} /></Menu>
     {/if}
+    {#if app.models.length > 1}<ModelPick up value={app.meta?.model ?? newModel} pick={(m) => (app.meta ? app.change({ model: m }) : (picked = m))} />{/if}
     {#if !away}
-      <Menu up cls="pick" label="I’m sleeping: Ghost keeps working until everything is finished" items={[1, 3, 10, 0].map((n) => ({ name: n ? `Spend up to $${n}` : 'No spending limit', about: n === 1 ? 'Ghost works on until everything you asked for is finished' : n ? undefined : 'It still stops when it gets nowhere', pick: () => void sleep(n) }))}><Icon name="moon" size={14} />{#if width > 560}<span class="sleep">I’m sleeping</span>{/if}
+      <Menu up cls="pick" label="I’m sleeping: Ghost keeps working until everything is finished" items={[1, 3, 10, 0].map((n) => ({ name: n ? `Spend up to $${n}` : 'No spending limit', about: n ? undefined : 'It still stops when it gets nowhere', pick: () => void sleep(n) }))}><Icon name="moon" size={14} />{#if width > 560}<span class="sleep">I’m sleeping</span>{/if}
+        {#snippet top()}
+          <div class="goal"><label for="goal">Keep going until</label>
+            <input id="goal" class="field" data-first bind:value={goal} maxlength="1000" placeholder="everything is finished" autocomplete="off" spellcheck="false"
+              onkeydown={(e) => { if (e.key === 'Enter') (e.preventDefault(), e.currentTarget.closest('.menu')?.querySelector<HTMLElement>('.row')?.focus()); }} /></div>
+          {#if model && !model.priced}<p class="free">Ghost doesn’t know what this model costs, so a limit has no effect.</p>{/if}
+        {/snippet}
         {#snippet own(close: () => void)}
           <form class="own" onsubmit={(e) => { e.preventDefault(); if (typed) ((localStorage.amount = amount.trim()), close(), sleep(typed)); }}>
             <label for="amount">Your own limit</label>
@@ -270,6 +292,9 @@
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" /><circle class="f" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="{Math.max(2, full * 100)} 100" /></svg>
         {money(app.meta.total.cost)}
       </span>
+    {/if}
+    {#if live.running && !live.winding}
+      <button class="pick" aria-label="Stop when safe" title="Ghost finishes the piece it is on, leaves it working and then stops" onclick={() => app.do('wind_down', { id: app.meta!.id, on: true })}><Icon name="flag" size={14} />{#if width > 640}<span class="sleep">Stop when safe</span>{/if}</button>
     {/if}
     {#if live.running && !text.trim()}
       <button class="go" aria-label="Stop" title="Stop (Esc twice, or Ctrl+Alt+Esc from anywhere)" onclick={() => app.do('stop', { id: app.meta!.id })}><Icon name="stop" /></button>
@@ -291,6 +316,7 @@
   .bar :global(.pick.full) { color: var(--warn); }
   .bar :global(.model) { min-width: 0; max-width: 190px; } @media (max-width: 640px) { .bar :global(.model) { display: none; } }
   .bar .sleep { white-space: nowrap; }
+  .goal { padding: 6px 7px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line); } .goal label { display: block; margin: 0 2px 5px; } .goal input { width: 100%; }
   .own { display: flex; align-items: center; gap: 9px; margin-top: 5px; padding: 8px 4px 4px 9px; border-top: 1px solid var(--line); } .own label { white-space: nowrap; }
   .sum { display: flex; align-items: center; gap: 4px; flex: 1; height: 27px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 7px; color: var(--faint); } .sum:focus-within { border-color: var(--faint); }
   .sum input { width: 100%; min-width: 48px; padding: 0; border: 0; background: none; color: var(--text); font-variant-numeric: tabular-nums; }
@@ -303,6 +329,7 @@
   .pics { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
   .pics div { position: relative; }
   .pics img { height: 62px; max-width: 130px; object-fit: cover; border-radius: 7px; border: 1px solid var(--line-strong); display: block; }
+  .free { margin: 0; padding: 0 9px 8px; color: var(--warn); font-size: 0.93em; }
   .see { display: block; cursor: zoom-in; } .blind { margin: 0 0 9px; color: var(--warn); }
   .pics .off { position: absolute; top: -6px; right: -6px; width: 19px; height: 19px; display: grid; place-items: center; border-radius: 50%; background: var(--button); color: var(--button-text); }
   .pop { position: absolute; left: 0; right: 0; bottom: calc(100% + 7px); max-height: 290px; overflow-y: auto; }

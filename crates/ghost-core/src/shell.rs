@@ -16,11 +16,18 @@ const SHOWN: usize = 24_000;
 const KEPT: usize = 8_000_000;
 /// Ended background commands that stay in the list.
 const LISTED: usize = 20;
+/// What the wrapper returns when only the last statement failed, without an exit code of its own.
+const UNSURE: i32 = 71077;
+/// Programs that build tools leave behind to be faster next time. Nobody needs to hear of them.
+const HELPERS: [&str; 7] = ["conhost.exe", "openconsole.exe", "mspdbsrv.exe", "vctip.exe", "vbcscompiler.exe", "msbuild.exe", "git.exe"];
 
 #[cfg(windows)]
 pub(crate) mod job {
-    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use std::collections::{HashMap, HashSet};
+    use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
     use windows::Win32::System::JobObjects::*;
+    use windows::Win32::System::Threading::*;
 
     /// Closing the last handle ends every process in the job, including grandchildren.
     pub struct Job(HANDLE);
@@ -38,8 +45,11 @@ pub(crate) mod job {
             }
         }
         pub fn add(&self, process: std::os::windows::io::RawHandle) {
+            self.take(HANDLE(process));
+        }
+        fn take(&self, process: HANDLE) {
             unsafe {
-                let _ = AssignProcessToJobObject(self.0, HANDLE(process));
+                let _ = AssignProcessToJobObject(self.0, process);
             }
         }
         pub fn kill(&self) {
@@ -47,6 +57,112 @@ pub(crate) mod job {
                 let _ = TerminateJobObject(self.0, 1);
             }
         }
+        /// Number and file name of every program that still runs in the job.
+        pub fn alive(&self) -> Vec<(u32, String)> {
+            // Two counts, which fill the first field together, and then the numbers.
+            let mut found = [0usize; 129];
+            unsafe {
+                if QueryInformationJobObject(Some(self.0), JobObjectBasicProcessIdList, found.as_mut_ptr() as _, std::mem::size_of_val(&found) as u32, None).is_err() {
+                    return vec![];
+                }
+                let listed = (found[0] >> 32).min(128);
+                found[1..=listed].iter().filter_map(|&pid| Some((pid as u32, name(pid as u32)?))).collect()
+            }
+        }
+    }
+
+    /// A process that is open, so its number can't go to another one.
+    struct Held(HANDLE);
+    unsafe impl Send for Held {}
+    unsafe impl Sync for Held {}
+    impl Held {
+        fn open(pid: u32) -> Option<Self> {
+            unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA | PROCESS_TERMINATE, false, pid).ok().map(Self) }
+        }
+        fn born(&self) -> Option<u64> {
+            let (mut born, mut a, mut b, mut c) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+            unsafe { GetProcessTimes(self.0, &mut born, &mut a, &mut b, &mut c).ok()? };
+            Some((born.dwHighDateTime as u64) << 32 | born.dwLowDateTime as u64)
+        }
+    }
+    impl Drop for Held {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+
+    /// A shell with everything it starts.
+    ///
+    /// Windows takes the programs that an app from the Microsoft Store starts out of the job, and PowerShell 7 often is one.
+    /// Those are found by their parents and put into a job of their own.
+    pub struct Tree {
+        job: Job,
+        strays: Option<(Job, Held, u32, u64)>,
+    }
+
+    impl Tree {
+        pub fn new(shell: std::os::windows::io::RawHandle, pid: u32, from_store: bool) -> Option<Self> {
+            let job = Job::new()?;
+            job.add(shell);
+            let strays = from_store.then(|| Held::open(pid).and_then(|h| Some((Job::new()?, h.born()?, h))).map(|(j, born, h)| (j, h, pid, born))).flatten();
+            Some(Self { job, strays })
+        }
+        pub fn loses_some(&self) -> bool {
+            self.strays.is_some()
+        }
+        /// Looks for programs that left the job.
+        pub fn catch(&self) {
+            let Some((job, _, shell, born)) = &self.strays else { return };
+            let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+            unsafe {
+                let Ok(all) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return };
+                let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+                let mut more = Process32FirstW(all, &mut e).is_ok();
+                while more {
+                    children.entry(e.th32ParentProcessID).or_default().push(e.th32ProcessID);
+                    more = Process32NextW(all, &mut e).is_ok();
+                }
+                let _ = CloseHandle(all);
+            }
+            let known: HashSet<u32> = job.alive().into_iter().map(|(pid, _)| pid).collect();
+            let mut look = vec![(*shell, *born)];
+            while let Some((parent, since)) = look.pop() {
+                for pid in children.remove(&parent).unwrap_or_default() {
+                    let Some(h) = Held::open(pid) else { continue };
+                    // An older one only has a parent whose number was given out again.
+                    let Some(born) = h.born().filter(|b| *b >= since) else { continue };
+                    if !known.contains(&pid) {
+                        job.take(h.0);
+                    }
+                    look.push((pid, born));
+                }
+            }
+        }
+        pub fn alive(&self) -> Vec<(u32, String)> {
+            let mut all = self.job.alive();
+            all.extend(self.strays.iter().flat_map(|s| s.0.alive()));
+            all
+        }
+        pub fn kill(&self) {
+            // The shell first, so it can't start anything new.
+            self.job.kill();
+            self.catch();
+            if let Some(s) = &self.strays {
+                s.0.kill();
+            }
+        }
+    }
+
+    /// None when the program just ended.
+    unsafe fn name(pid: u32) -> Option<String> {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let (mut path, mut len) = ([0u16; 1024], 1024u32);
+        let got = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, windows::core::PWSTR(path.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(process);
+        got.ok()?;
+        Some(String::from_utf16_lossy(&path[..len as usize]).rsplit('\\').next()?.to_string())
     }
     impl Drop for Job {
         fn drop(&mut self) {
@@ -93,18 +209,46 @@ pub struct Proc {
     killed: AtomicBool,
     /// The model knows that it ended.
     told: AtomicBool,
+    /// It wrote something to the error output.
+    complained: AtomicBool,
     #[cfg(windows)]
-    job: Option<job::Job>,
+    tree: Option<job::Tree>,
 }
 
 impl Proc {
     pub fn kill(&self) {
         self.killed.store(true, SeqCst);
+        self.sweep();
+        self.ended.cancel();
+    }
+    /// Ends every program the command started.
+    fn sweep(&self) {
         #[cfg(windows)]
-        if let Some(j) = &self.job {
+        if let Some(j) = &self.tree {
             j.kill();
         }
-        self.ended.cancel();
+    }
+    fn catch(&self) {
+        #[cfg(windows)]
+        if let Some(t) = &self.tree {
+            t.catch();
+        }
+    }
+    /// Programs that go on although the command itself has ended, such as one started with Start-Process.
+    pub fn left(&self) -> Vec<(u32, String)> {
+        #[cfg(windows)]
+        if let (false, Some(j)) = (self.running(), &self.tree) {
+            return j.alive().into_iter().filter(|(_, n)| !HELPERS.contains(&n.to_lowercase().as_str())).collect();
+        }
+        vec![]
+    }
+    /// The same in words: "qemu.exe (7528)".
+    pub fn left_names(&self) -> String {
+        self.left().iter().take(6).map(|(pid, n)| format!("{n} ({pid})")).collect::<Vec<_>>().join(", ")
+    }
+    /// Whether it still uses the computer, itself or through what it left running.
+    pub fn busy(&self) -> bool {
+        self.running() || !self.left().is_empty()
     }
     pub fn killed(&self) -> bool {
         self.killed.load(SeqCst)
@@ -142,14 +286,18 @@ impl Proc {
         self.exit.lock().unwrap().is_none() && !self.ended.is_cancelled()
     }
     pub fn lasted(&self) -> Duration {
-        self.ended_at.lock().unwrap().unwrap_or_else(Instant::now) - self.started
+        let end = *self.ended_at.lock().unwrap();
+        end.filter(|_| self.left().is_empty()).unwrap_or_else(Instant::now) - self.started
     }
     /// "ended with exit code 1", for the model.
     pub fn state(&self) -> String {
+        let left = self.left_names();
         if self.running() {
             "still running".into()
         } else if self.killed() {
             "stopped".into()
+        } else if !left.is_empty() {
+            format!("ended, but left programs running: {left}")
         } else {
             format!("ended with exit code {}", self.exit.lock().unwrap().unwrap_or(-1))
         }
@@ -168,14 +316,27 @@ pub struct Ran {
     pub stopped: bool,
     /// Set when the command goes on in the background, under this id.
     pub moved: Option<String>,
+    /// The id and the names of programs that go on after the command ended.
+    pub left: Option<(String, String)>,
 }
 
 pub fn powershell() -> &'static str {
     static FOUND: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
     FOUND.get_or_init(|| {
-        let modern = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("pwsh.exe").is_file()));
-        if modern { "pwsh" } else { "powershell" }
+        if modern().is_some() { "pwsh" } else { "powershell" }
     })
+}
+
+/// The folder of PowerShell 7.
+fn modern() -> Option<std::path::PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?).find(|d| d.join("pwsh.exe").is_file())
+}
+
+/// Whether the shell is an app from the Microsoft Store.
+#[cfg(windows)]
+fn from_store() -> bool {
+    static STORE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *STORE.get_or_init(|| modern().is_some_and(|d| d.to_string_lossy().to_lowercase().contains("windowsapps")))
 }
 
 impl Shells {
@@ -187,7 +348,7 @@ impl Shells {
         std::fs::create_dir_all(&dir)?;
         let file = dir.join(format!("{pid}.ps1"));
         let script = format!(
-            "\u{feff}[Console]::OutputEncoding = $OutputEncoding = [Text.UTF8Encoding]::new($false)\r\n$ProgressPreference = 'SilentlyContinue'\r\nif ($PSStyle) {{ $PSStyle.OutputRendering = 'PlainText' }}\r\n$global:LASTEXITCODE = 0\r\n$global:GhostOk = $true\r\n& {{\r\n{command}\r\n$global:GhostOk = $?\r\n}}\r\nif ($LASTEXITCODE) {{ exit $LASTEXITCODE }}\r\nif (-not $GhostOk) {{ exit 1 }}\r\n"
+            "\u{feff}[Console]::OutputEncoding = $OutputEncoding = [Text.UTF8Encoding]::new($false)\r\n$ProgressPreference = 'SilentlyContinue'\r\nif ($PSStyle) {{ $PSStyle.OutputRendering = 'PlainText' }}\r\n$global:LASTEXITCODE = 0\r\n$global:GhostOk = $true\r\n& {{\r\n{command}\r\n$global:GhostOk = $?\r\n}}\r\nif ($LASTEXITCODE) {{ exit $LASTEXITCODE }}\r\nif (-not $GhostOk) {{ exit {UNSURE} }}\r\n"
         );
         std::fs::write(&file, script)?;
 
@@ -204,6 +365,10 @@ impl Shells {
             .env("NO_COLOR", "1")
             .env("PYTHONIOENCODING", "utf-8")
             .env("PYTHONUNBUFFERED", "1")
+            // Build servers would outlive the command.
+            .env("MSBUILDDISABLENODEREUSE", "1")
+            .env("DOTNET_CLI_USE_MSBUILD_SERVER", "0")
+            .env("UseSharedCompilation", "false")
             .env_remove("GHOST_API_KEY")
             .kill_on_drop(true);
         #[cfg(windows)]
@@ -211,11 +376,7 @@ impl Shells {
         let mut child = cmd.spawn()?;
 
         #[cfg(windows)]
-        let job = job::Job::new().inspect(|j| {
-            if let Some(h) = child.raw_handle() {
-                j.add(h);
-            }
-        });
+        let tree = child.raw_handle().zip(child.id()).and_then(|(h, pid)| job::Tree::new(h, pid, from_store()));
         let proc = Arc::new(Proc {
             id: pid.clone(),
             command: command.into(),
@@ -228,20 +389,36 @@ impl Shells {
             front: AtomicBool::new(false),
             killed: AtomicBool::new(false),
             told: AtomicBool::new(false),
+            complained: AtomicBool::new(false),
             #[cfg(windows)]
-            job,
+            tree,
         });
+        #[cfg(windows)]
+        if proc.tree.as_ref().is_some_and(|t| t.loses_some()) {
+            let p = proc.clone();
+            tokio::spawn(async move {
+                let mut pause = 50;
+                while p.running() {
+                    tokio::time::sleep(Duration::from_millis(pause)).await;
+                    pause = (pause * 2).min(1000);
+                    let q = p.clone();
+                    let _ = tokio::task::spawn_blocking(move || q.catch()).await;
+                }
+            });
+        }
         {
             let mut all = self.procs.lock().unwrap();
-            let mut old: Vec<(Instant, String)> = all.values().filter(|p| !p.running()).map(|p| (p.started, p.id.clone())).collect();
+            let mut old: Vec<(Instant, String)> = all.values().filter(|p| !p.busy()).map(|p| (p.started, p.id.clone())).collect();
             old.sort();
             for (_, id) in old.iter().rev().skip(LISTED) {
-                all.remove(id);
+                if let Some(p) = all.remove(id) {
+                    p.sweep();
+                }
             }
             all.insert(pid, proc.clone());
         }
 
-        let pump = |mut from: Box<dyn tokio::io::AsyncRead + Send + Unpin>, p: Arc<Proc>, on: Arc<dyn Fn(&str) + Send + Sync>| {
+        let pump = |mut from: Box<dyn tokio::io::AsyncRead + Send + Unpin>, p: Arc<Proc>, on: Arc<dyn Fn(&str) + Send + Sync>, errors: bool| {
             tokio::spawn(async move {
                 let (mut buf, mut held) = ([0u8; 8192], Vec::new());
                 while let Ok(n) = from.read(&mut buf).await {
@@ -258,12 +435,15 @@ impl Shells {
                     let text = String::from_utf8_lossy(&held[..good]).replace("\r\n", "\n");
                     held.drain(..good);
                     p.out.lock().unwrap().push(&text);
+                    if errors && !text.trim().is_empty() {
+                        p.complained.store(true, SeqCst);
+                    }
                     on(&text);
                 }
             })
         };
-        let a = pump(Box::new(child.stdout.take().unwrap()), proc.clone(), on.clone());
-        let b = pump(Box::new(child.stderr.take().unwrap()), proc.clone(), on);
+        let a = pump(Box::new(child.stdout.take().unwrap()), proc.clone(), on.clone(), false);
+        let b = pump(Box::new(child.stderr.take().unwrap()), proc.clone(), on, true);
         let p = proc.clone();
         tokio::spawn(async move {
             let status = tokio::select! {
@@ -272,8 +452,13 @@ impl Shells {
             };
             // A server left running by the command keeps the pipe open. Don't wait for it forever.
             let _ = tokio::time::timeout(Duration::from_millis(700), async { let _ = tokio::join!(a, b); }).await;
+            // While the output was still open, there was time to find what it left behind.
+            p.catch();
             *p.ended_at.lock().unwrap() = Some(Instant::now());
-            *p.exit.lock().unwrap() = Some(status.and_then(|s| s.code()).unwrap_or(-1));
+            let code = status.and_then(|s| s.code()).unwrap_or(-1);
+            // Looking for something that isn't there, with the error silenced on purpose, is an answer and no failure.
+            let meant = !p.complained.load(SeqCst) && !p.command.contains("2>&1") && !p.command.contains("*>");
+            *p.exit.lock().unwrap() = Some(if code == UNSURE { i32::from(!meant) } else { code });
             p.ended.cancel();
             let _ = std::fs::remove_file(file);
         });
@@ -291,16 +476,27 @@ impl Shells {
             _ = cancel.cancelled() => stopped = true,
             _ = aside.cancelled() => {
                 p.front.store(false, SeqCst);
-                return Ok(Ran { text: p.fresh(), exit: None, timed_out, stopped, moved: Some(p.id.clone()) });
+                return Ok(Ran { text: p.fresh(), exit: None, timed_out, stopped, moved: Some(p.id.clone()), left: None });
             }
         }
         if timed_out || stopped {
             p.kill();
             tokio::time::sleep(Duration::from_millis(60)).await;
+        } else if !p.left().is_empty() {
+            // A program may just be on its way out.
+            tokio::time::sleep(Duration::from_millis(400)).await;
         }
-        self.procs.lock().unwrap().remove(&p.id);
+        let names = if timed_out || stopped { String::new() } else { p.left_names() };
+        let left = (!names.is_empty()).then(|| (p.id.clone(), names));
+        if left.is_some() {
+            // It stays in the list, so the user and the agent can see it and end it.
+            p.front.store(false, SeqCst);
+        } else {
+            self.procs.lock().unwrap().remove(&p.id);
+            p.sweep();
+        }
         let exit = *p.exit.lock().unwrap();
-        Ok(Ran { text: p.text(), exit: if timed_out || stopped { None } else { exit }, timed_out, stopped, moved: None })
+        Ok(Ran { text: p.text(), exit: if timed_out || stopped { None } else { exit }, timed_out, stopped, moved: None, left })
     }
 
     pub fn get(&self, id: &str) -> Option<Arc<Proc>> {
@@ -314,8 +510,10 @@ impl Shells {
     }
     pub fn forget(&self, id: &str) {
         let mut all = self.procs.lock().unwrap();
-        if all.get(id).is_some_and(|p| !p.running()) {
-            all.remove(id);
+        if all.get(id).is_some_and(|p| !p.busy()) {
+            if let Some(p) = all.remove(id) {
+                p.sweep();
+            }
         }
     }
     pub fn kill_all(&self) {
@@ -416,6 +614,59 @@ mod tests {
         assert!(p.running());
         tokio::time::timeout(Duration::from_secs(20), p.ended.cancelled()).await.unwrap();
         assert_eq!((p.fresh().trim(), *p.exit.lock().unwrap()), ("second", Some(0)));
+    }
+
+    #[tokio::test]
+    async fn looking_in_vain_is_no_failure() {
+        let (s, c, here, long) = (Shells::default(), CancellationToken::new(), std::env::temp_dir(), Duration::from_secs(40));
+        let never = CancellationToken::new();
+        let (a, b, d) = tokio::join!(
+            s.run("Get-Item C:\\does-not-exist -ErrorAction SilentlyContinue", "", &here, long, &c, &never, quiet()),
+            s.run("Get-Item C:\\does-not-exist 2>&1", "", &here, long, &c, &never, quiet()),
+            s.run("Get-Item C:\\does-not-exist -ErrorAction SilentlyContinue; cmd /c exit 4", "", &here, long, &c, &never, quiet()),
+        );
+        assert_eq!([a, b, d].map(|r| r.unwrap().exit), [Some(0), Some(1), Some(4)]);
+    }
+
+    #[tokio::test]
+    async fn programs_left_running_are_listed_and_can_be_ended() {
+        let (s, c, here) = (Shells::default(), CancellationToken::new(), std::env::temp_dir());
+        let never = CancellationToken::new();
+        let run = |how: &str| format!("Start-Process ping -ArgumentList '-n','60','127.0.0.1' {how}; 'started'");
+        let (held, hidden) = (run("-NoNewWindow"), run("-WindowStyle Hidden"));
+        let (a, b) = tokio::join!(
+            s.run(&held, "", &here, Duration::from_secs(40), &c, &never, quiet()),
+            s.run(&hidden, "", &here, Duration::from_secs(40), &c, &never, quiet()),
+        );
+        for r in [a.unwrap(), b.unwrap()] {
+            assert_eq!(r.exit, Some(0));
+            let (id, names) = r.left.expect("ping should still run");
+            assert!(names.to_lowercase().contains("ping.exe ("), "{names}");
+            let p = s.get(&id).unwrap();
+            assert!(p.busy() && !p.running() && p.state().contains("left programs running"));
+            s.forget(&id);
+            assert!(s.get(&id).is_some(), "what still runs can't be forgotten");
+            p.kill();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert!(!p.busy());
+            s.forget(&id);
+            assert!(s.get(&id).is_none());
+        }
+        assert!(s.all().is_empty());
+    }
+
+    #[tokio::test]
+    async fn stopping_takes_every_program_down() {
+        let (s, c, here) = (Shells::default(), CancellationToken::new(), std::env::temp_dir());
+        // One started directly and one by a program in between.
+        let r = s.run("cmd /c 'ping -n 61 127.0.0.1 >nul & ping -n 61 127.0.0.1'", "", &here, Duration::from_secs(5), &c, &CancellationToken::new(), quiet()).await.unwrap();
+        assert!(r.timed_out);
+        let p = s.spawn("ping -n 62 127.0.0.1", "", &here, quiet()).unwrap();
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        p.kill();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let q = s.run("(Get-CimInstance Win32_Process -Filter \"Name='ping.exe'\").CommandLine", "", &here, Duration::from_secs(40), &c, &CancellationToken::new(), quiet()).await.unwrap();
+        assert!(!q.text.contains("-n 61") && !q.text.contains("-n 62"), "{}", q.text);
     }
 
     #[test]

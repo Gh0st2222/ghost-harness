@@ -107,7 +107,11 @@ A run against the real model needs your API key, which only you should enter.
 
 - The app is `ghost-app.exe` and the terminal version `ghost.exe`. Windows ignores capitals in file names, so `Ghost.exe` and `ghost.exe` would overwrite each other.
 - A new shell waits for an answer to its first message. The interface has to listen before the shell starts, or the terminal can stay empty.
-- An API key belongs to one provider. The paid search is an OpenCode service, so it is only asked with an OpenCode key.
+- An API key belongs to one service. The paid search belongs to OpenCode, so it is only asked with an OpenCode key.
+- Services speak three formats: OpenAI's chat, OpenAI's Responses and Anthropic's Messages. The history is kept in one neutral form, and `wire/` turns it into each of them. What a model thought comes with a signature that only its own service accepts, so it is kept next to the text (`Native`) and left out after a change of the service.
+- Many servers that copy OpenAI's format refuse a field or two. Ghost learns that from the error, leaves the field out and tries again, instead of keeping a list of exceptions.
+- PowerShell from the Microsoft Store starts programs outside the job object they should belong to. Ghost therefore also follows the tree of processes, so that Stop really ends what a command started.
+- GitHub goes through `gh`. Its sign-in, its rights and its limits are already right, and Ghost never holds a token. Comments and issues are written by strangers, so they go to the model as something to read, and posting needs the user's word.
 - While the user sleeps, each round is a turn of its own, so it can be undone alone and the final check runs every time. The mode lives in `Meta.away` and is cleared on loading, so nothing starts to work by itself after a restart. `finish` belongs to every session's tools, because adding it later costs the whole cache once.
 - One free search source isn't enough: DuckDuckGo shows a test for humans after a few quick questions. `search.rs` spaces them out, pauses a source that refuses, and joins several lists. The summaries of search results rarely hold the answer, so `web.rs` reads the pages and picks passages. `cargo run -p ghost-core --example search -- check` asks ten real questions with known answers.
 - Edge signs new profiles in to the Windows account on its own. Ghost's browser and the tests switch that off.

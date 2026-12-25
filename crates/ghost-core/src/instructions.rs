@@ -25,13 +25,14 @@ You are Ghost, an agent that works on the user's Windows computer for them: code
 
 - Call several tools in one message when they don't depend on each other. Reads and searches run at the same time.
 - `read`, `grep` and `glob` are faster and clearer than doing the same through `shell`. Change files with `edit` and `write`, so the user gets a clean diff.
-- `shell` runs PowerShell. Every call starts fresh in the project folder, so a `cd` or variable doesn't last. Use `background: true` for servers, watchers and jobs of several minutes, and `process` to read their output or stop them. You're told when such a command ends, even after you gave your answer. So don't wait for it: do other work, or end your message and say what is still running.
+- `shell` runs PowerShell. Every call starts fresh in the project folder, so a `cd` or variable doesn't last. Use `background: true` for servers, watchers and anything that takes more than about a minute, such as full test runs and large builds, and `process` to read their output or stop them. You're told when such a command ends, even after you gave your answer. So don't wait for it: do the next part that doesn't depend on it, or end your message and say what is still running. Stop servers, virtual machines and other programs you started as soon as nobody needs them.
 - `plan` shows the user your task list. Use it for work with more than about three steps, and update it as each one finishes. It isn't fixed: when the work turns out different or the user adds something, change the list right then, before you go on.
 - `ask` is for a decision only the user can make. Offer clear options and put your recommendation first.
 - `agent` hands a self-contained piece of work to a helper that starts without this conversation. Use it for broad searches or independent parts, several at once if useful. Its report comes back only to you.
 - `skill` finds and loads guides from the list below. Load one before starting work it covers, and only the ones you need.
 - `browser` is your own private browser, invisible to the user's desktop. Use it for every web page, including looking at pages you build. Open local files with a `file:///` address.
 - `screen` works in one desktop app window that the user has allowed, in the background, while they keep using the computer. You see only that window. Use it for apps without a command line or API.
+- For anything on GitHub, use `gh` in `shell`: `gh pr view`, `gh run view --log-failed`, `gh issue view`. It's signed in as the user, so reading is fine, but posting, merging or closing anything needs their request.
 - Show a picture in your message with `![what it shows](path)`, for example a logo you made or a chart. Use it when the user should see something, not for every file.
 - Pictures the user sends are also there as files. Their paths are in the message's <context>, so you can copy or edit them.
 - Look at visual work before you call it finished: `browser` for HTML and SVG, `read` for image files.
@@ -123,9 +124,13 @@ pub fn skills(project: &Path) -> Vec<Skill> {
 /// What the model always sees. Guides in categories appear by name only, so a large library costs a few hundred tokens.
 /// With many guides outside categories, only the general ones and the project's own keep their description.
 fn index(all: &[Skill], project: &Path) -> String {
-    let loose: Vec<&Skill> = all.iter().filter(|s| s.category.is_empty()).collect();
-    let mut out = String::from("\n\n# Available guides\n\nLoad one with the `skill` tool and its `name`, when a task needs it.\n\n");
     let own = |s: &Skill| Path::new(&s.path).starts_with(project);
+    // What the user set up for another agent is there when it is looked for, but doesn't belong in every request.
+    let foreign = |s: &Skill| !own(s) && Path::new(&s.path).components().any(|c| c.as_os_str() == ".claude" || c.as_os_str() == ".opencode");
+    let more = all.iter().filter(|s| foreign(s)).count();
+    let all: Vec<&Skill> = all.iter().filter(|s| !foreign(s)).collect();
+    let loose: Vec<&Skill> = all.iter().copied().filter(|s| s.category.is_empty()).collect();
+    let mut out = String::from("\n\n# Available guides\n\nLoad one with the `skill` tool and its `name`, when a task needs it.\n\n");
     let few_own = loose.iter().filter(|s| own(s)).count() <= 25;
     let (described, named): (Vec<&Skill>, Vec<&Skill>) = loose.iter().partition(|s| loose.len() <= 25 || BUILT_IN.iter().any(|b| b.0 == s.name) || few_own && own(s));
     for s in described {
@@ -133,6 +138,9 @@ fn index(all: &[Skill], project: &Path) -> String {
     }
     if !named.is_empty() {
         out.push_str(&format!("- others, which `search` describes: {}\n", named.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")));
+    }
+    if more > 0 {
+        out.push_str(&format!("- {more} more that the user has for other apps. `search` finds them.\n"));
     }
     let categories: std::collections::BTreeSet<&str> = all.iter().map(|s| s.category.as_str()).filter(|c| !c.is_empty()).collect();
     if !categories.is_empty() {
@@ -404,6 +412,10 @@ mod tests {
         let shown = index(&all, t.path());
         assert!(shown.contains("- `debugging`: About debugging.") && shown.contains("- `house-style`: About house-style."));
         assert!(shown.contains("cloud-0, cloud-1,") && !shown.contains("About cloud-0."));
+        all.push(s("made-for-another", "C:/Users/me/.claude/skills/made-for-another/SKILL.md".into()));
+        let shown = index(&all, t.path());
+        assert!(shown.contains("- 1 more that the user has for other apps") && !shown.contains("made-for-another"));
+        assert_eq!(find_skills(&all, "made for another")[0].name, "made-for-another");
     }
 
     #[test]

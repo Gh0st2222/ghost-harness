@@ -8,8 +8,8 @@ export default async (t) => {
   await t.size(1360, 860);
   // The name of the model comes a moment later and moves the button.
   await t.until("document.querySelector('.bar .model')"); await t.sleep(700);
-  await t.click('I’m sleeping', '.bar button'); await t.sleep(200); await t.shot('n1-menu'); await t.click('Spend up to $3', '.menu button'); await t.sleep(200);
-  t.check('it can be chosen before the first message: ' + (await night()), (await night()).includes('up to $3')); await t.shot('n2-home');
+  await t.click('I’m sleeping', '.bar button'); await t.sleep(200); t.check('the goal is asked first', (await t.js("document.activeElement.id")) === 'goal'); await t.type('Until the clock runs'); await t.shot('n1-menu'); await t.click('Spend up to $3', '.menu button'); await t.sleep(200);
+  t.check('it can be chosen before the first message: ' + (await night()), (await night()).includes('up to $3') && (await night()).includes('keeps working until the clock runs')); await t.shot('n2-home');
   await t.type('[night] Build a clock'); await t.key('Enter');
   await t.until("document.querySelector('.chat').textContent.includes('Which wood')"); await t.shot('n3-question');
   await t.until("document.querySelector('.chat').textContent.includes('went on by itself')");
@@ -22,8 +22,9 @@ export default async (t) => {
   await t.click('I’m sleeping', '.bar button'); await t.sleep(200);
   const put = async (s) => { await t.js("document.querySelector('#amount').focus(); document.querySelector('#amount').select()"); await t.type(s); await t.sleep(80); };
   await put('abc'); t.check('nonsense is no amount', await t.js("document.querySelector('.own button').disabled"));
+  await t.js("document.querySelector('#goal').focus()"); await t.type('the clock is tested');
   await put('2,50'); await t.shot('n7-own'); await t.key('Enter'); await t.sleep(200);
-  t.check('on in the middle, and it still works', (await night()).includes('of $2.50') && !(await t.js("!!document.querySelector('.menu')")) && (await t.js("!!document.querySelector('.step.running')")));
+  t.check('on in the middle, and it still works', (await night()).includes('of $2.50') && (await night()).includes('until the clock is tested') && !(await t.js("!!document.querySelector('.menu')")) && (await t.js("!!document.querySelector('.step.running')")));
   await t.until("document.querySelector('.chat').textContent.includes('I chose oak.')"); await t.until(idle); await t.sleep(300); await t.shot('n5-report');
   t.check('it ends by itself with a report', !(await night()));
   t.check('nothing was called refused by the user', !(await all()).includes('you refused'));

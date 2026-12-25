@@ -7,7 +7,7 @@
   <a href="docs/BUILDING.md">Build it</a>
 </p>
 
-Ghost is a Windows app that works on your computer with you. Say what you want, and it reads your files, writes code, runs commands, opens pages in its own browser and uses the desktop apps you allow. It is written in Rust and built around DeepSeek V4.1 Flash on OpenCode Go. You bring your own key.
+Ghost is a Windows app that works on your computer with you. Say what you want, and it reads your files, writes code, runs commands, opens pages in its own browser and uses the desktop apps you allow. It is written in Rust and built around DeepSeek V4.1 Flash on OpenCode Go, and works with many other services too. You bring your own key.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/pictures/hero-light.png">
@@ -50,6 +50,8 @@ You choose how much it may do alone, and switch at any time with Shift+Tab.
 
 ## And also
 
+- **Your choice of model.** OpenCode, Anthropic, OpenAI, Google, OpenRouter and many more, models on your own computer with Ollama or LM Studio, or any server with a compatible address. Change it in the middle of a session.
+- **GitHub.** Open a pull request, let Ghost fix its failed checks, or hand it an issue.
 - **Talk to it while it works.** Just send a message. It finishes its thought, reads you before its next step, and goes on from there.
 - **Background commands.** Servers and long builds keep running, and Ghost picks the work up again when one ends.
 - **"I'm sleeping".** One click, and Ghost keeps going by itself until everything is finished, within the spending limit you set. You find a report when you're back.
@@ -63,16 +65,16 @@ You choose how much it may do alone, and switch at any time with Shift+Tab.
 
 ## Install
 
-1. Download `Ghost_0.1.1_x64-setup.exe` from the [latest release](https://github.com/Gh0st2222/ghost-harness/releases/latest) and run it. It installs for your user only. The installer isn't signed, so Windows may warn about an unknown publisher.
-2. Paste your OpenCode key. You create one in the OpenCode Console, under API keys. Ghost keeps it in Windows Credential Manager.
-3. If DeepSeek is refused, switch on the Global region in the Console, under Settings, Privacy.
+1. Download `Ghost_0.1.2_x64-setup.exe` from the [latest release](https://github.com/Gh0st2222/ghost-harness/releases/latest) and run it. It installs for your user only. The installer isn't signed, so Windows may warn about an unknown publisher.
+2. Choose where your models come from and paste your key. For OpenCode you create one in its Console, under API keys. Ghost keeps it in Windows Credential Manager.
+3. If DeepSeek is refused on OpenCode, switch on the Global region in the Console, under Settings, Privacy.
 4. Choose a project folder and say what you want.
 
-Needs 64-bit Windows, tested on Windows 11. With [Git](https://git-scm.com) installed you also get undo.
+Needs 64-bit Windows, tested on Windows 11. With [Git](https://git-scm.com) installed you also get undo, and with [`gh`](https://cli.github.com) the GitHub tab.
 
 ## Good to know
 
-- **Early version.** The tests use a scripted model that plays the part of DeepSeek. The pictures above show the real app with that model.
+- **Early version.** The tests use a scripted model that plays the part of DeepSeek and of the other services. Day to day, Ghost has been used with DeepSeek on OpenCode Go. The pictures above show the real app with that model.
 - **Your data** stays in `.ghost` in your user folder. What Ghost reads for a task goes to the model provider you chose, and to the sites and servers the task uses.
 - **It isn't a sandbox.** Ghost asks before it reads files that usually hold secrets, but a script in your project can still get at them.
 - Some apps, mostly games, ignore input from the background. Programs that run as administrator and password managers are off limits.

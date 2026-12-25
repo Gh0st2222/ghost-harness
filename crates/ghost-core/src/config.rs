@@ -1,10 +1,8 @@
+use crate::services::{self, Api, Service};
 use crate::util::home;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const GO_URL: &str = "https://opencode.ai/inference/go/openai/v1";
-pub const ZEN_URL: &str = "https://opencode.ai/inference/openai/v1";
-pub const DEEPSEEK_URL: &str = "https://api.deepseek.com";
 const SERVICE: &str = "Ghost Harness";
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -36,9 +34,15 @@ pub struct McpServer {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Settings {
-    /// "go", "zen", "deepseek" or "custom"
+    /// Where models came from before several services could be connected. Only read to bring old settings and sessions along.
     pub provider: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub custom_url: String,
+    /// The services in use, by id.
+    pub connected: Vec<String>,
+    /// Services the user added, and known ones at another address.
+    pub own: Vec<Service>,
+    /// The model for new sessions, as "service:model".
     pub model: String,
     pub effort: String,
     pub mode: Mode,
@@ -73,7 +77,9 @@ impl Default for Settings {
         Self {
             provider: "go".into(),
             custom_url: String::new(),
-            model: "deepseek-v4.1-flash".into(),
+            connected: vec![],
+            own: vec![],
+            model: "go:deepseek-v4.1-flash".into(),
             effort: "high".into(),
             mode: Mode::Auto,
             theme: "graphite".into(),
@@ -100,12 +106,30 @@ impl Default for Settings {
 impl Settings {
     pub fn load() -> Self {
         let path = home().join("settings.json");
-        let Ok(text) = std::fs::read_to_string(&path) else { return Self::default() };
-        serde_json::from_str(&text).unwrap_or_else(|_| {
-            // Keep the unreadable file so nothing the user wrote is lost.
-            let _ = std::fs::copy(&path, home().join("settings.broken.json"));
-            Self::default()
-        })
+        let mut s = match std::fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|_| {
+                // Keep the unreadable file so nothing the user wrote is lost.
+                let _ = std::fs::copy(&path, home().join("settings.broken.json"));
+                Self::default()
+            }),
+            Err(_) => Self::default(),
+        };
+        s.bring_along();
+        s
+    }
+
+    /// Settings from before several services could be connected.
+    fn bring_along(&mut self) {
+        if !self.custom_url.is_empty() {
+            let url = std::mem::take(&mut self.custom_url);
+            if self.own.iter().all(|o| o.id != "custom") {
+                self.own.push(Service { id: "custom".into(), name: "My server".into(), url, api: Api::Chat, keyless: true, ..Default::default() });
+            }
+        }
+        self.model = self.full(&self.model);
+        if self.connected.is_empty() && self.service(&self.provider).is_some_and(|p| self.key(&p).is_some() || p.id == "custom") {
+            self.connected.push(self.provider.clone());
+        }
     }
 
     pub fn save(&self) -> anyhow::Result<()> {
@@ -113,36 +137,48 @@ impl Settings {
         write_atomic(&home().join("settings.json"), serde_json::to_string_pretty(self)?.as_bytes())
     }
 
-    pub fn base_url(&self) -> String {
-        if let Ok(url) = std::env::var("GHOST_BASE_URL") {
-            return url;
-        }
-        match self.provider.as_str() {
-            "zen" => ZEN_URL.into(),
-            "deepseek" => DEEPSEEK_URL.into(),
-            "custom" => self.custom_url.trim_end_matches('/').into(),
-            _ => GO_URL.into(),
+    /// A service by its id. What the user entered goes first, so a known one can be at another address.
+    pub fn service(&self, id: &str) -> Option<Service> {
+        self.own.iter().find(|s| s.id == id).cloned().or_else(|| services::find(id))
+    }
+
+    /// Models are written as "service:model". Older sessions have only the model.
+    pub fn full(&self, model: &str) -> String {
+        match model.split_once(':') {
+            Some((s, _)) if self.service(s).is_some() => model.into(),
+            _ => format!("{}:{model}", self.provider),
         }
     }
 
-    /// Go and pay-as-you-go use the same Console key.
-    fn account(&self) -> &str {
-        match self.provider.as_str() {
-            "go" | "zen" => "opencode",
-            other => other,
-        }
+    /// A model that isn't in any list.
+    pub fn unknown(&self, id: &str) -> crate::models::Model {
+        let id = self.full(id);
+        crate::models::Model::unknown(&id, id.split_once(':').and_then(|(s, _)| self.service(s)).as_ref())
+    }
+
+    /// Whether a service can be used now.
+    pub fn usable(&self, id: &str) -> bool {
+        self.connected.iter().any(|c| c == id) && self.service(id).is_some_and(|s| s.keyless || self.key(&s).is_some())
+    }
+
+    pub fn ready(&self) -> bool {
+        self.connected.iter().any(|c| self.usable(c))
     }
 
     /// Keys live in Windows Credential Manager, never in the settings file.
-    pub fn key(&self) -> Option<String> {
+    pub fn key(&self, service: &Service) -> Option<String> {
+        // An empty one stands for having none at all, whatever is stored.
         if let Ok(key) = std::env::var("GHOST_API_KEY") {
-            return Some(key);
+            return Some(key).filter(|k| !k.is_empty());
         }
-        keyring::Entry::new(SERVICE, self.account()).ok()?.get_password().ok()
+        keyring::Entry::new(SERVICE, service.account()).ok()?.get_password().ok()
     }
 
-    pub fn set_key(&self, key: &str) -> anyhow::Result<()> {
-        let entry = keyring::Entry::new(SERVICE, self.account())?;
+    pub fn set_key(&self, service: &Service, key: &str) -> anyhow::Result<()> {
+        if std::env::var_os("GHOST_API_KEY").is_some() {
+            return Ok(());
+        }
+        let entry = keyring::Entry::new(SERVICE, service.account())?;
         if key.trim().is_empty() {
             let _ = entry.delete_credential();
         } else {
@@ -157,4 +193,21 @@ pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> anyhow::Result<()> {
     std::fs::write(&tmp, data)?;
     std::fs::rename(&tmp, path)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_settings_keep_working() {
+        let mut s: Settings = serde_json::from_str(r#"{"provider":"custom","custom_url":"http://localhost:1234/v1","model":"qwen3:8b"}"#).unwrap();
+        s.bring_along();
+        assert_eq!((s.model.as_str(), s.connected.as_slice()), ("custom:qwen3:8b", &["custom".to_string()][..]));
+        assert_eq!(s.service("custom").unwrap().url, "http://localhost:1234/v1");
+        assert_eq!(s.full("custom:qwen3:8b"), "custom:qwen3:8b");
+        assert_eq!(s.full("anthropic:claude-opus-5-6"), "anthropic:claude-opus-5-6");
+        let again: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(again.own, s.own);
+    }
 }

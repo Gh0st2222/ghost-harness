@@ -1,11 +1,14 @@
-//! Streaming chat completions, with the retries a long agent run needs.
+//! Requests to the model, whatever service it comes from, with the retries a long agent run needs.
 
 use crate::config::Settings;
-use crate::history::{to_messages, Entry, Pictures, ToolCall, Usage};
+use crate::history::{Entry, Native, ToolCall, Usage};
 use crate::models::Model;
+use crate::services::{Api, Service};
+use crate::wire::{self, Quirks, Reader};
 use futures_util::StreamExt;
-use serde_json::{json, Value};
-use std::sync::atomic::{AtomicBool, Ordering};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::Mutex;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
@@ -26,6 +29,10 @@ pub struct Reply {
     pub finish: String,
     pub stopped: bool,
     pub think_ms: u64,
+    /// What the service wants back exactly as it was.
+    pub native: Option<Native>,
+    /// The price, if the service names it.
+    pub billed: Option<f64>,
 }
 
 pub struct Request<'a> {
@@ -40,8 +47,8 @@ pub struct Request<'a> {
 
 pub struct Provider {
     pub http: reqwest::Client,
-    /// Set once a server has refused pictures inside tool results.
-    pictures_after: AtomicBool,
+    /// What each model's service has refused, so the next request leaves it out from the start.
+    quirks: Mutex<HashMap<String, Quirks>>,
 }
 
 const TRIES: u32 = 6;
@@ -54,13 +61,17 @@ impl Provider {
             .tcp_keepalive(Duration::from_secs(30))
             .build()
             .expect("http client");
-        Self { http, pictures_after: AtomicBool::new(false) }
+        Self { http, quirks: Default::default() }
     }
 
     pub async fn stream(&self, r: &Request<'_>, cancel: &CancellationToken, on: &mut (dyn FnMut(Delta) + Send)) -> anyhow::Result<Reply> {
-        let Some(key) = r.settings.key() else {
-            anyhow::bail!("No API key yet. Open Settings and connect your account.");
+        let Some(service) = r.settings.service(r.model.service()) else {
+            anyhow::bail!("The model of this session comes from a service that isn't connected any more. Choose another model below the message box.");
         };
+        let key = r.settings.key(&service);
+        if key.is_none() && !service.keyless {
+            anyhow::bail!("There is no API key for {} yet. Open Settings and connect it.", service.name);
+        }
         let mut attempt = 0;
         loop {
             attempt += 1;
@@ -70,14 +81,18 @@ impl Provider {
                     begun = true;
                     on(d)
                 };
-                self.once(r, &key, cancel, &mut watch).await
+                self.once(r, &service, key.as_deref(), cancel, &mut watch).await
             };
             let fail = match result {
                 Ok(reply) => return Ok(reply),
                 Err(f) => f,
             };
-            if fail.pictures && !self.pictures_after.swap(true, Ordering::Relaxed) {
-                continue;
+            // The service doesn't know a part of the request. Without it, it may work.
+            if let Some(q) = fail.quirk {
+                if self.quirks.lock().unwrap().entry(r.model.id.clone()).or_default().insert(q) {
+                    attempt -= 1;
+                    continue;
+                }
             }
             // Once text has reached the screen a retry would repeat it, so the interface is told to start that message over.
             if !fail.retry || attempt >= TRIES {
@@ -92,48 +107,43 @@ impl Provider {
         }
     }
 
-    async fn once(&self, r: &Request<'_>, key: &str, cancel: &CancellationToken, on: &mut (dyn FnMut(Delta) + Send)) -> Result<Reply, Failure> {
-        let pictures = match (r.model.vision, self.pictures_after.load(Ordering::Relaxed)) {
-            (false, _) => Pictures::None,
-            (true, true) => Pictures::AfterTool,
-            (true, false) => Pictures::InTool,
+    async fn once(&self, r: &Request<'_>, service: &Service, key: Option<&str>, cancel: &CancellationToken, on: &mut (dyn FnMut(Delta) + Send)) -> Result<Reply, Failure> {
+        let quirks = self.quirks.lock().unwrap().get(&r.model.id).cloned().unwrap_or_default();
+        let base = r.model.base(service);
+        let (path, body, mut reader): (_, _, Box<dyn Reader>) = match r.model.api {
+            Api::Chat => ("chat/completions", wire::chat::body(r, &service.id, &quirks), Box::<wire::chat::Read>::default()),
+            Api::Messages => ("messages", wire::messages::body(r, &service.id, &quirks), Box::<wire::messages::Read>::default()),
+            Api::Responses => ("responses", wire::responses::body(r, &service.id, &quirks), Box::<wire::responses::Read>::default()),
         };
-        let mut body = json!({
-            "model": r.model.id,
-            "messages": to_messages(r.system, r.entries, pictures),
-            "stream": true,
-            "stream_options": {"include_usage": true},
-            "max_tokens": r.model.output.clamp(4_096, 64_000),
-        });
-        if !r.tools.is_empty() {
-            body["tools"] = json!(r.tools);
+        let mut send = sign(self.http.post(format!("{base}/{path}")), service, r.model.api, key);
+        if r.model.api == Api::Messages {
+            let betas = wire::messages::betas(&body);
+            if !betas.is_empty() {
+                send = send.header("anthropic-beta", betas.join(","));
+            }
         }
-        if r.model.efforts.iter().any(|e| e == r.effort) {
-            body["reasoning_effort"] = json!(r.effort);
+        if service.opencode() {
+            send = send.header("x-opencode-session", r.session);
         }
-        let send = self
-            .http
-            .post(format!("{}/chat/completions", r.settings.base_url()))
-            .bearer_auth(key)
-            .header("x-opencode-session", r.session)
-            .json(&body)
-            .send();
+        // A model on this computer may have to be loaded first, and OpenAI is silent while it thinks.
+        let near = service.keyless;
+        let (first, next) = (Duration::from_secs(if near { 900 } else { 180 }), Duration::from_secs(if near || r.model.api == Api::Responses { 900 } else { 150 }));
+        let send = send.json(&body).send();
         let res = tokio::select! {
-            r = tokio::time::timeout(Duration::from_secs(180), send) => r.map_err(|_| Failure::soft("The model didn't answer in three minutes."))?.map_err(|e| Failure::soft(network(&e)))?,
+            r = tokio::time::timeout(first, send) => r.map_err(|_| Failure::soft("The model didn't answer in time."))?.map_err(|e| Failure::soft(network(&e, service)))?,
             _ = cancel.cancelled() => return Ok(Reply { stopped: true, ..Default::default() }),
         };
         if !res.status().is_success() {
-            return Err(Failure::from_response(res, r).await);
+            return Err(Failure::from_response(res, r, service, &body, &quirks).await);
         }
 
         let mut reply = Reply::default();
         let mut stream = res.bytes_stream();
         let mut buf: Vec<u8> = vec![];
-        let started = std::time::Instant::now();
         let mut done = false;
         while !done {
             let chunk = tokio::select! {
-                c = tokio::time::timeout(Duration::from_secs(150), stream.next()) => c.map_err(|_| Failure::soft("The model stopped sending."))?,
+                c = tokio::time::timeout(next, stream.next()) => c.map_err(|_| Failure::soft("The model stopped sending."))?,
                 _ = cancel.cancelled() => {
                     reply.stopped = true;
                     reply.calls.clear();
@@ -142,7 +152,7 @@ impl Provider {
             };
             match chunk {
                 Some(Ok(b)) => buf.extend_from_slice(&b),
-                Some(Err(e)) => return Err(Failure::soft(network(&e))),
+                Some(Err(e)) => return Err(Failure::soft(network(&e, service))),
                 None => done = true,
             }
             while let Some(end) = buf.iter().position(|b| *b == b'\n') {
@@ -154,12 +164,13 @@ impl Provider {
                     break;
                 }
                 let Ok(v) = serde_json::from_str::<Value>(data.trim()) else { continue };
-                if let Some(msg) = v["error"]["message"].as_str() {
+                if let Some(msg) = v["error"]["message"].as_str().filter(|_| r.model.api == Api::Chat) {
                     return Err(Failure::soft(msg));
                 }
-                take(&v, &mut reply, started, on);
+                reader.take(&v, &mut reply, on)?;
             }
         }
+        reader.end(r, &mut reply);
         reply.calls.retain(|c| !c.name.is_empty());
         for c in &mut reply.calls {
             if c.id.is_empty() {
@@ -172,91 +183,100 @@ impl Provider {
         if reply.finish.is_empty() {
             return Err(Failure::soft("The reply was cut off."));
         }
-        reply.usage.cost = r.model.cost(&reply.usage);
+        reply.usage.cost = reply.billed.unwrap_or_else(|| r.model.cost(&reply.usage));
         Ok(reply)
     }
 }
 
-fn take(v: &Value, reply: &mut Reply, started: std::time::Instant, on: &mut (dyn FnMut(Delta) + Send)) {
-    let u = &v["usage"];
-    if u.is_object() {
-        reply.usage.input = u["prompt_tokens"].as_u64().unwrap_or(0);
-        reply.usage.output = u["completion_tokens"].as_u64().unwrap_or(0);
-        reply.usage.cached = u["prompt_cache_hit_tokens"].as_u64().or(u["prompt_tokens_details"]["cached_tokens"].as_u64()).unwrap_or(0);
-    }
-    let choice = &v["choices"][0];
-    let d = &choice["delta"];
-    if let Some(s) = d["reasoning_content"].as_str().or(d["reasoning"].as_str()).filter(|s| !s.is_empty()) {
-        reply.reasoning.push_str(s);
-        reply.think_ms = started.elapsed().as_millis() as u64;
-        on(Delta::Reasoning(s));
-    }
-    if let Some(s) = d["content"].as_str().filter(|s| !s.is_empty()) {
-        reply.text.push_str(s);
-        on(Delta::Text(s));
-    }
-    for c in d["tool_calls"].as_array().into_iter().flatten() {
-        let at = c["index"].as_u64().unwrap_or(0).min(63) as usize;
-        if reply.calls.len() <= at {
-            reply.calls.resize(at + 1, ToolCall::default());
-        }
-        let call = &mut reply.calls[at];
-        if let Some(id) = c["id"].as_str().filter(|s| !s.is_empty()) {
-            call.id = id.into();
-        }
-        if let Some(n) = c["function"]["name"].as_str().filter(|s| !s.is_empty()) {
-            call.name = n.into();
-        }
-        if let Some(a) = c["function"]["arguments"].as_str() {
-            call.args.push_str(a);
-        }
-        on(Delta::Call(&call.name, call.args.len()));
-    }
-    if let Some(f) = choice["finish_reason"].as_str() {
-        reply.finish = f.into();
+/// Adds the key in the way each format wants it.
+pub fn sign(req: reqwest::RequestBuilder, service: &Service, api: Api, key: Option<&str>) -> reqwest::RequestBuilder {
+    let own = service.id == "anthropic";
+    let req = if api == Api::Messages { req.header("anthropic-version", if own { "2026-10-21" } else { "2023-06-01" }) } else { req };
+    match key {
+        Some(k) if own => req.header("x-api-key", k),
+        Some(k) if api == Api::Messages => req.header("x-api-key", k).bearer_auth(k),
+        Some(k) => req.bearer_auth(k),
+        None => req,
     }
 }
 
-struct Failure {
-    text: String,
+#[derive(Debug)]
+pub struct Failure {
+    pub text: String,
     retry: bool,
     after: Option<Duration>,
-    pictures: bool,
+    /// What to leave out next time.
+    quirk: Option<String>,
 }
 
 impl Failure {
-    fn soft(text: impl Into<String>) -> Self {
-        Self { text: text.into(), retry: true, after: None, pictures: false }
+    pub fn soft(text: impl Into<String>) -> Self {
+        Self { text: text.into(), retry: true, after: None, quirk: None }
     }
 
-    async fn from_response(res: reqwest::Response, r: &Request<'_>) -> Self {
+    /// Trying again wouldn't change it.
+    pub fn hard(text: impl Into<String>) -> Self {
+        Self { retry: false, ..Self::soft(text) }
+    }
+
+    async fn from_response(res: reqwest::Response, r: &Request<'_>, service: &Service, sent: &Value, quirks: &Quirks) -> Self {
         let code = res.status().as_u16();
         let after = res.headers().get("retry-after").and_then(|v| v.to_str().ok()?.parse().ok()).map(Duration::from_secs);
         let body = res.text().await.unwrap_or_default();
-        let said = serde_json::from_str::<Value>(&body)
-            .ok()
-            .and_then(|v| v["error"]["message"].as_str().or(v["message"].as_str()).or(v["error"].as_str()).map(String::from))
-            .unwrap_or_else(|| crate::util::clip(body.trim(), 300));
+        let v: Value = serde_json::from_str(&body).unwrap_or_default();
+        // Google wraps it in a list.
+        let v = if v.is_array() { &v[0] } else { &v };
+        let mut said = v["error"]["message"].as_str().or(v["message"].as_str()).or(v["error"].as_str()).or(v["detail"].as_str()).map(String::from).unwrap_or_else(|| crate::util::clip(body.trim(), 300));
+        // OpenRouter puts the reason of the service behind it into a second place.
+        if let Some(raw) = v["error"]["metadata"]["raw"].as_str() {
+            said = format!("{said}: {}", crate::util::clip(raw, 300));
+        }
         let low = said.to_lowercase();
-        let has_pictures = r.entries.iter().any(|e| matches!(e, Entry::Tool { images, .. } if !images.is_empty()));
+        let limit = code == 429 && (after.is_some_and(|a| a.as_secs() > 90) || low.contains("insufficient_quota") || low.contains("exceeded your current quota"));
         let hint = match code {
-            401 => "The API key was refused. Check it in Settings.",
-            402 => "This account has no usage left.",
-            403 if low.contains("region") || low.contains("privacy") => "DeepSeek runs in the Global region. In the OpenCode Console, open Settings > Privacy and select Global under Regions.",
+            401 => format!("The API key for {} was refused. Check it in Settings.", service.name),
+            402 => format!("Your account at {} has no credit left.", service.name),
+            403 if service.opencode() && (low.contains("region") || low.contains("privacy")) => "This model runs in another region. In the OpenCode Console, open Settings > Privacy and select Global under Regions.".into(),
             // A long wait means a plan limit, not a busy server.
-            429 if after.is_some_and(|a| a.as_secs() > 90) => "You've reached a usage limit of your plan.",
-            _ => "",
+            429 if limit => format!("You've reached a usage limit of your account at {}.", service.name),
+            _ => String::new(),
         };
-        let limit = code == 429 && after.is_some_and(|a| a.as_secs() > 90);
         Self {
             text: format!("{hint}{}{said} (HTTP {code})", if hint.is_empty() { "" } else { " " }),
             retry: matches!(code, 408 | 409 | 425 | 429 | 500..=599) && !limit,
             after,
-            pictures: matches!(code, 400 | 422) && has_pictures && (low.contains("image") || low.contains("content")),
+            quirk: if matches!(code, 400 | 422) { quirk(&low, r, sent, quirks) } else { None },
         }
     }
 }
 
-fn network(e: &reqwest::Error) -> String {
-    if e.is_connect() { "Can't reach the model server. Check your internet connection.".into() } else { "The connection to the model dropped.".into() }
+/// The part of the request that the service complains about, if it can do without it.
+fn quirk(said: &str, r: &Request<'_>, sent: &Value, known: &Quirks) -> Option<String> {
+    let new = |q: &str| !known.contains(q);
+    if r.model.api == Api::Messages && ["different conversation", "block_binding", "thinking block"].iter().any(|w| said.contains(w)) && !wire::messages::drops(known, r.session) {
+        return Some(format!("binding {}", r.session));
+    }
+    if said.contains("'user' after role 'tool'") && new("bridge") {
+        return Some("bridge".into());
+    }
+    let fields: &[&str] = match r.model.api {
+        Api::Chat => &["stream_options", "reasoning_details", "reasoning_content", "reasoning_effort", "extra_content", "cache_control", "max_tokens"],
+        Api::Messages => &["fallbacks", "eager_input_streaming", "cache_control", "display", "effort", "output_config", "thinking"],
+        Api::Responses => &["encrypted_content", "prompt_cache_key", "summary", "max_output_tokens", "effort"],
+    };
+    let text = sent.to_string();
+    let field = fields.iter().find(|f| said.contains(**f) && text.contains(&format!("\"{f}\"")));
+    if let Some(f) = field.map(|f| if *f == "output_config" { "effort" } else { f }).filter(|f| new(f)) {
+        return Some(f.into());
+    }
+    let pictures = r.model.api == Api::Chat && r.entries.iter().any(|e| matches!(e, Entry::Tool { images, .. } if !images.is_empty()));
+    (pictures && new("pictures") && (said.contains("image") || said.contains("content"))).then(|| "pictures".into())
+}
+
+fn network(e: &reqwest::Error, service: &Service) -> String {
+    match e.is_connect() {
+        true if service.keyless => format!("Can't reach {} at {}. Is it running?", service.name, service.base()),
+        true => format!("Can't reach {}. Check your internet connection.", service.name),
+        false => "The connection to the model dropped.".into(),
+    }
 }
