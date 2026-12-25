@@ -1,8 +1,10 @@
 // Drives the real app through its debugging port. Usage: node tests/app.mjs <ghost-app.exe> <scratch folder> <script.mjs>
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-const [exe, dir, script, portArg] = process.argv.slice(2);
+const [exe, folder, script, portArg] = process.argv.slice(2);
+const dir = resolve(folder).replaceAll('\\', '/');
 const port = +(portArg ?? 9333), fake = port + 1000;
 const home = `${dir}/home`, project = `${dir}/tide-clock`;
 // The folder is emptied, so only an empty one or one from an earlier run will do.

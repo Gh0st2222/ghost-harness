@@ -97,6 +97,14 @@ const scenarios = {
     { expect: (r) => r.last.includes("weren't there before you started") && r.last.includes('src/clock.ts') && r.last.includes('Expected 2 arguments') && !r.last.includes('was wrong before'), calls: [call('edit', { path: 'src/clock.ts', edits: [{ old: "'Vlissingen'", new: "'Vlissingen', 3" }] })] },
     { expect: (r) => r.results[0].startsWith('Changed') && !r.results[0].includes('error'), say: 'Now the clock passes the day too.' },
   ],
+  marks: [
+    { calls: [call('read', { path: 'clock.js' })] },
+    { calls: [call('edit', { path: 'clock.js', edits: [{ old: 'const high = tideAt("14:20", harbour);', new: 'const high = tideAt("15:05", harbour, zone);' }, { old: '  draw(high);', new: '  // The <b>dial</b> first.\n  drawDial(high);' }] }), call('write', { path: 'tide.txt', content: 'High water\n' })] },
+    { say: 'The clock uses the zone now.' },
+    { expect: (r) => r.last.includes('Automatic check'), say: 'I checked it.' },
+    { expect: (r) => r.last.includes('Once more'), calls: [call('edit', { path: 'clock.js', edits: [{ old: 'drawDial(high)', new: 'drawFace(high)' }] })] },
+    { say: 'It is a face now.' },
+  ],
   review: [
     { calls: [call('edit', { path: 'notes.txt', edits: [{ old: 'hello from notes', new: 'hello from ghost' }] }), call('write', { path: 'tide.js', content: 'export const high = "14:20";\nexport const low = "20:35";\n' }), call('write', { path: 'mixed.txt', content: 'by ghost\n' })] },
     { say: 'The times are in **tide.js**.' },

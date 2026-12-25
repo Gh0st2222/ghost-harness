@@ -35,7 +35,7 @@ fn e(x: impl std::fmt::Display) -> String {
 pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         boot, sessions, open_session, create_session, delete_session, fork_session, export_session, search_sessions, spent, change_session, send, set_away, wind_down, stop, clear_queue, take_back, show_picture, job_output, stop_job, clear_jobs, set_aside, answer, compact, rewind, changes, restore, repo, folder_repo, commit, push, suggest_commit, merge_copy, github, github_lists, create_pull, suggest_pull, pull, publish, copy_state, save_settings, services, connect, disconnect, models, mcp_status, extras, files,
-        read_image, load_image, watch_screen, release_screen, browser_input, browser_open, browser_window, browser_size, browser_console, local_pages, open_term, write_term, resize_term, close_term, open_path, open_link, memory, save_memory, ready, quit
+        read_image, load_image, watch_screen, release_screen, browser_input, browser_open, browser_window, browser_size, browser_console, local_pages, open_term, write_term, resize_term, close_term, open_path, open_link, try_notice, update_now, update_look, update_go, update_cancel, memory, save_memory, ready, quit
     ]
 }
 
@@ -512,6 +512,34 @@ async fn open_link(app: AppHandle, url: String) -> Res<()> {
         return Err("Only web links can be opened.".into());
     }
     app.opener().open_url(url, None::<&str>).map_err(e)
+}
+
+#[tauri::command]
+async fn try_notice(app: AppHandle) -> Res<()> {
+    crate::notice::try_one(&app)
+}
+
+#[tauri::command]
+async fn update_now(app: AppHandle) -> Res<crate::update::Now> {
+    Ok(crate::update::now(&app))
+}
+
+#[tauri::command]
+async fn update_look(app: AppHandle) -> Res<()> {
+    crate::update::look(&app, true).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn update_go(app: AppHandle, wait: bool) -> Res<()> {
+    crate::update::go(app, wait).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn update_cancel(app: AppHandle) -> Res<()> {
+    crate::update::cancel(&app);
+    Ok(())
 }
 
 #[tauri::command]

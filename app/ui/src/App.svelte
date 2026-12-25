@@ -4,6 +4,7 @@
   import { app, modes } from './lib/store.svelte';
   import Chat from './parts/Chat.svelte';
   import Closing from './parts/Closing.svelte';
+  import Update from './parts/Update.svelte';
   import Icon from './parts/Icon.svelte';
   import Palette from './parts/Palette.svelte';
   import Settings from './parts/Settings.svelte';
@@ -91,6 +92,7 @@
   {#if app.dialog === 'settings'}<Settings />{/if}
   {#if app.dialog === 'palette'}<Palette {toggleSide} />{/if}
   {#if app.dialog === 'closing'}<Closing />{/if}
+  {#if app.dialog === 'update'}<Update />{/if}
 {/if}
 {#if app.zoom}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->

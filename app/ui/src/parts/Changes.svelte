@@ -60,6 +60,20 @@
     }
     return m;
   });
+  /** The states of a file before and after, by which a look at it is remembered. */
+  const states = $derived(new Map([...patches].map(([f, p]) => {
+    const m = p.match(/^index (\w+)\.\.(\w+)/m);
+    return [f, m ? [m[1], m[2]] : ['', String(p.length)]] as [string, [string, string]];
+  })));
+  const seen = (f: string) => app.hasSeen(f, ...(states.get(f) ?? ['', '-']));
+  /** It was looked at, and has changed since. */
+  const stale = (f: string) => !seen(f) && !!app.viewed[app.meta!.id]?.[f]?.length;
+  const done = $derived((data?.files ?? []).filter((f) => seen(f.path)).length);
+  function look(f: string) {
+    const on = !seen(f);
+    app.setSeen(f, ...(states.get(f) ?? ['', '-']), on);
+    open[f] = !on;
+  }
   const clean = $derived(data?.files.filter((f) => !f.mixed).map((f) => f.path) ?? []);
   let find = $state('');
   let shut = $state<Record<string, boolean>>({});
@@ -78,7 +92,7 @@
   });
   const anyOpen = $derived((data?.files ?? []).some((f) => isOpen(f.path)));
   const setAll = (on: boolean) => { for (const f of data?.files ?? []) open[f.path] = on; if (on) shut = {}; };
-  const isOpen = (p: string) => open[p] ?? (data!.files.length <= 6);
+  const isOpen = (p: string) => open[p] ?? (data!.files.length <= 6 && !seen(p));
   async function undo(paths: string[]) {
     sure = '';
     const r = await app.do<{ done: string[]; kept: string[] }>('restore', { id: app.meta!.id, from: data!.from, now: data!.now, paths });
@@ -100,7 +114,7 @@
 </div>
 {#if data?.files.length}
   <div class="sum">
-    <span>{many(data.files.length, 'file')}</span><span class="mono">{#if total.a}<i class="a">+{total.a}</i>{/if} {#if total.d}<i class="d">−{total.d}</i>{/if}</span>
+    <span>{done ? `${done} of ${data.files.length} viewed` : many(data.files.length, 'file')}</span><span class="mono">{#if total.a}<i class="a">+{total.a}</i>{/if} {#if total.d}<i class="d">−{total.d}</i>{/if}</span>
     {#if data.files.length > 8}<input class="field grow" bind:value={find} placeholder="Find a file" aria-label="Find a file" spellcheck="false" onkeydown={(e) => { if (e.key === 'Escape' && find) ((find = ''), e.stopPropagation()); }} />{:else}<span class="grow"></span>{/if}
     <button class="btn small quiet" onclick={() => setAll(!anyOpen)}>{anyOpen ? 'Close all' : 'Open all'}</button>
     <button class="icon" class:on={wrap} title="Wrap long lines" aria-label="Wrap long lines" aria-pressed={wrap} onclick={() => ((wrap = !wrap), (localStorage.wrapDiff = wrap ? 'on' : 'off'))}><Icon name="wrap" size={14} /></button>
@@ -122,12 +136,13 @@
   {#if g.dir !== null}<button class="dir" aria-expanded={!shut[g.dir]} onclick={() => (shut[g.dir!] = !shut[g.dir!])}><span class="c" class:open={!shut[g.dir]}><Icon name="right" size={13} /></span><span class="mono cut">{g.dir || 'Project folder'}</span><small>{g.files.length}</small></button>{/if}
   {#each g.dir !== null && shut[g.dir] && !find ? [] : g.files as f (f.path)}
     {@const [dir, name] = cutName(f.path)}
-    <section class:in={g.dir !== null}>
+    <section class:in={g.dir !== null} class:seen={seen(f.path)}>
       <div class="head">
         <button class="grow name" title={f.path} onclick={() => (open[f.path] = !isOpen(f.path))} aria-expanded={isOpen(f.path)}>
           <span class="c" class:open={isOpen(f.path)}><Icon name="right" size={13} /></span>
           <span class="mono path">{#if g.dir === null && dir}<span class="cut">{dir}</span>{/if}<b class="cut">{name}</b></span>
           {#if f.kind !== 'modified'}<small>{f.kind === 'added' ? 'new' : f.kind}</small>{/if}
+          {#if stale(f.path)}<small class="has">changed since you viewed it</small>{/if}
           {#if notes.some((n) => n.file === f.path)}<small class="has">{many(notes.filter((n) => n.file === f.path).length, 'comment')}</small>{/if}
           {#if f.added || f.removed}<span class="mono n">{#if f.added}<i class="a">+{f.added}</i>{/if} {#if f.removed}<i class="d">−{f.removed}</i>{/if}</span>{/if}
         </button>
@@ -137,11 +152,12 @@
         {:else if !live.running}<button class="icon" title="Undo the changes to this file" aria-label="Undo the changes to this file" onclick={() => (sure = f.path)}><Icon name="undo" size={14} /></button>{/if}
         <button class="icon" title="Show in Explorer" aria-label="Show in Explorer" onclick={() => app.do('open_path', { path: app.meta!.project + '\\' + f.path.replace(/\//g, '\\') })}><Icon name="folder" size={14} /></button>
         </div>
+        <button class="view" role="checkbox" aria-checked={seen(f.path)} title={seen(f.path) ? 'Viewed' : 'Mark as viewed'} aria-label="{f.path}, viewed" onclick={() => look(f.path)}><i><Icon name="check" size={11} /></i></button>
       </div>
       {#if f.mixed}<p class="mix">{f.mixed}. Undo takes that back as well.</p>{/if}
       {#if isOpen(f.path)}
         {@const p = patches.get(f.path)}
-        {#if pictured(f)}{#key p}{#await see(f.path) then s}<button class="seen" aria-label="Enlarge picture" onclick={() => (app.zoom = { src: s.url, path: s.path })}><img src={s.url} alt={f.path} /></button>{:catch}<p class="none">The picture can’t be shown</p>{/await}{/key}{/if}
+        {#if pictured(f)}{#key p}{#await see(f.path) then s}<button class="pic" aria-label="Enlarge picture" onclick={() => (app.zoom = { src: s.url, path: s.path })}><img src={s.url} alt={f.path} /></button>{:catch}<p class="none">The picture can’t be shown</p>{/await}{/key}{/if}
         {#if p?.includes('@@') || review(f.path).notes.length || draft?.file === f.path}<Diff patch={p ?? ''} review={review(f.path)} {wrap} />{/if}
         {#if !p?.includes('@@') && !pictured(f)}<p class="none">{p?.includes('Binary') ? 'Binary file' : 'No text to show'}</p>{/if}
       {/if}
@@ -166,7 +182,10 @@
   .dir { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 14px 0 8px; border-top: 1px solid var(--line); color: var(--soft); } .dir:hover { background: var(--hover); }
   .in .name { padding-left: 15px; }
   .path { display: flex; min-width: 0; } .path > .cut { flex: 0 100 auto; color: var(--faint); } .path > b.cut { flex: 0 1 auto; font-weight: 400; color: var(--text); }
-  .acts { position: absolute; right: 6px; display: flex; align-items: center; background: var(--float); border-radius: 7px; opacity: 0; pointer-events: none; } .acts.stay { position: static; background: none; }
+  .acts { position: absolute; right: 38px; display: flex; align-items: center; background: var(--float); border-radius: 7px; opacity: 0; pointer-events: none; } .acts.stay { position: static; background: none; }
+  .view { display: grid; place-items: center; width: 28px; height: 30px; flex: none; } .view i { display: grid; place-items: center; width: 15px; height: 15px; border: 1.3px solid var(--faint); border-radius: 4px; color: transparent; transition: background 0.12s, border-color 0.12s; }
+  .view:hover i { border-color: var(--text); } .view[aria-checked='true'] i { background: var(--soft); border-color: var(--soft); color: var(--bg); }
+  section.seen .path, section.seen .n { opacity: 0.55; } section.seen .path > b.cut { color: var(--soft); }
   .head:hover .acts, .head:focus-within .acts, .acts.stay { opacity: 1; pointer-events: auto; }
   .nothing { height: 100%; display: grid; place-items: center; padding: 24px; } .nothing p { max-width: 340px; color: var(--faint); margin: 0; text-wrap: pretty; } .nothing b { display: block; color: var(--text); font-weight: 600; margin-bottom: 4px; }
   .seg { display: flex; border: 1px solid var(--line-strong); border-radius: 7px; overflow: hidden; }
@@ -175,12 +194,12 @@
   .files { flex: 1; overflow-y: auto; }
   .mix { margin: 0; padding: 0 14px 8px 36px; color: var(--soft); font-size: 0.93em; }
   section { border-top: 1px solid var(--line); }
-  .head { display: flex; align-items: center; gap: 1px; padding: 3px 8px 3px 8px; position: sticky; top: 0; background: var(--side); z-index: 1; }
+  .head { display: flex; align-items: center; gap: 1px; padding: 3px 4px 3px 8px; position: sticky; top: 0; background: var(--side); z-index: 1; }
   :global([data-theme='glass']) .head { backdrop-filter: blur(20px); }
   .name { display: flex; align-items: center; gap: 8px; min-height: 31px; }
   .c { display: grid; color: var(--faint); transition: transform 0.14s; flex: none; } .c.open { transform: rotate(90deg); }
   .n { margin-left: auto; padding: 0 6px; flex: none; } i { font-style: normal; } .a { color: var(--add); } .d { color: var(--del); }
   small { color: var(--faint); flex: none; }
   .empty, .none { color: var(--faint); margin: 0; padding: 14px 16px; }
-  .seen { display: block; width: 100%; padding: 16px; background: repeating-conic-gradient(var(--raise) 0 25%, transparent 0 50%) 0 0 / 16px 16px; cursor: zoom-in; } .seen img { display: block; margin: 0 auto; max-width: 100%; max-height: 340px; min-width: 32px; }
+  .pic { display: block; width: 100%; padding: 16px; background: repeating-conic-gradient(var(--raise) 0 25%, transparent 0 50%) 0 0 / 16px 16px; cursor: zoom-in; } .pic img { display: block; margin: 0 auto; max-width: 100%; max-height: 340px; min-width: 32px; }
 </style>

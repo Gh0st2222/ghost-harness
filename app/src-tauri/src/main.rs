@@ -1,44 +1,25 @@
 #![windows_subsystem = "windows"]
 
 mod commands;
+mod notice;
+mod update;
 mod terminal;
 
 use ghost_core::engine::{Event, Kind};
 use ghost_core::Engine;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+use tauri::{Emitter, Manager, WindowEvent};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
-use tauri_plugin_notification::NotificationExt;
 
 pub struct App {
     pub engine: Arc<Engine>,
     pub terminals: terminal::Terminals,
     pub files: commands::FileCache,
+    pub notices: notice::Notices,
+    pub updates: update::Updates,
     /// Whether Ctrl+Alt+Esc is ours. Another program may already hold it.
     pub stop_key: AtomicBool,
-}
-
-/// Tells the user about something that needs them, unless they're already looking at the app.
-fn notify(app: &AppHandle, e: &Event) {
-    let Some(state) = app.try_state::<App>() else { return };
-    let away = app.get_webview_window("main").is_none_or(|w| !w.is_focused().unwrap_or(false));
-    if !away || !state.engine.settings().notify {
-        return;
-    }
-    let text = match &e.kind {
-        Kind::Ask { ask } if ask.kind == "question" => format!("Ghost has a question: {}", ask.title),
-        Kind::Ask { ask } => format!("Ghost needs your OK: {}", ask.title),
-        Kind::Ended { ok: true } => "Ghost is done.".into(),
-        Kind::Ended { ok: false } => "Ghost stopped with a problem.".into(),
-        _ => return,
-    };
-    let title = state.engine.open(&e.session).map(|l| l.with(|s| s.meta.title.clone())).unwrap_or_default();
-    // The taskbar button blinks until the window is looked at, for those who miss the notification.
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.request_user_attention(Some(tauri::UserAttentionType::Informational));
-    }
-    let _ = app.notification().builder().title(if title.is_empty() { "Ghost".into() } else { title }).body(text).show();
 }
 
 fn main() {
@@ -64,7 +45,6 @@ fn main() {
     }
     let app = builder
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -80,10 +60,10 @@ fn main() {
             let h = handle.clone();
             let engine = Engine::new(Arc::new(move |e: Event| {
                 let _ = h.emit("ghost", &e);
-                if matches!(e.kind, Kind::Ask { .. } | Kind::Ended { .. }) {
+                if matches!(e.kind, Kind::Ask { .. } | Kind::Answered { .. } | Kind::Started | Kind::Ended { .. }) {
                     let h = h.clone();
                     // Reads the session, so it must not run inside the engine's own call.
-                    tauri::async_runtime::spawn(async move { notify(&h, &e) });
+                    tauri::async_runtime::spawn(notice::tell(h, e));
                 }
             }));
             let theme = engine.settings().theme;
@@ -96,7 +76,9 @@ fn main() {
                     tokio::time::sleep(std::time::Duration::from_secs(6 * 3600)).await;
                 }
             });
-            app.manage(App { engine, terminals: Default::default(), files: Default::default(), stop_key: AtomicBool::new(false) });
+            app.manage(App { engine, terminals: Default::default(), files: Default::default(), notices: Default::default(), updates: Default::default(), stop_key: AtomicBool::new(false) });
+            tauri::async_runtime::spawn(update::keep_looking(handle.clone()));
+            notice::listen_for_tests(&handle);
             // Stops the agent from anywhere, also while it works in another window.
             let ours = app.global_shortcut().register(Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::Escape)).is_ok();
             app.state::<App>().stop_key.store(ours, Ordering::Relaxed);
@@ -106,6 +88,9 @@ fn main() {
             Ok(())
         })
         .on_window_event(|w, e| {
+            if let WindowEvent::Focused(true) = e {
+                w.state::<App>().notices.clear();
+            }
             if let WindowEvent::CloseRequested { api, .. } = e {
                 let engine = &w.state::<App>().engine;
                 let jobs = engine.jobs();
@@ -122,6 +107,7 @@ fn main() {
         if let tauri::RunEvent::Exit = e {
             let state = app.state::<App>();
             state.terminals.close_all();
+            state.notices.clear();
             tauri::async_runtime::block_on(state.engine.shutdown());
         }
     });

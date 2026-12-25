@@ -4,6 +4,7 @@
   import Icon from './Icon.svelte';
   import ModelPick from './ModelPick.svelte';
   const s = $derived(app.settings);
+  const u = $derived(app.update);
   const parts = [
     ['account', 'Account'], ['agent', 'Agent'], ['look', 'Appearance'], ['rights', 'Permissions'], ['guides', 'Guides'], ['memory', 'Memory'], ['servers', 'MCP servers'], ['keys', 'Shortcuts'],
   ];
@@ -95,10 +96,15 @@
         {@render toggle('Web search', 'Free. Ghost asks several sources, such as DuckDuckGo, Stack Overflow and Microsoft Learn, and reads the best pages', s.web_search, (v) => (s.web_search = v))}
         {#if s.web_search && s.connected.some((c) => c === 'go' || c === 'zen')}{@render toggle('Paid search as a reserve', 'When DuckDuckGo pauses Ghost or finds nothing, it also asks OpenCode’s search, at $0.01 each. Has to be switched on in the OpenCode Console too', s.paid_search, (v) => (s.paid_search = v))}{/if}
         {@render toggle('Keep the computer awake', 'Windows doesn’t go to sleep while Ghost works. The screen may still turn off', s.keep_awake, (v) => (s.keep_awake = v))}
-        {@render toggle('Notifications', 'When it finishes or needs you and the window is in the background', s.notify, (v) => (s.notify = v))}
+        {@render toggle('Notifications', 'When it finishes or needs you and the window is in the background. Short questions can be answered right there', s.notify, (v) => (s.notify = v))}
+        {#if s.notify}<div class="opt sub"><span class="grow"><small>See one, to check that Windows lets them through</small></span><button class="btn small" onclick={() => app.do('try_notice')}>Show one</button></div>{/if}
         <label class="opt"><span class="grow"><b>Condense at</b><small>Conversation length at which old messages become notes, in tokens. Smaller costs less, larger remembers more detail</small></span><input class="field num" type="number" min="40000" max="800000" step="10000" bind:value={s.compact_at} onchange={save} /></label>
         <label class="opt"><span class="grow"><b>Command time limit</b><small>Seconds, unless the agent sets its own</small></span><input class="field num" type="number" min="10" max="1800" step="10" bind:value={s.shell_timeout} onchange={save} /></label>
         <label class="opt"><span class="grow"><b>Keep undo for</b><small>Days after a session was last used. Pinned sessions keep it for good. Older undo data is deleted to save disk space</small></span><input class="field num" type="number" min="1" max="3650" bind:value={s.undo_days} onchange={save} /></label>
+        <h2>New versions</h2>
+        {@render toggle('Look for new versions', 'Asks Ghost’s page on GitHub when it starts and twice a day. Nothing is installed until you say so', s.updates, (v) => (s.updates = v))}
+        <div class="opt sub"><span class="grow"><small aria-live="polite">{#if u.doing === 'looking'}Asking GitHub…{:else if u.error}{u.error}{:else if u.found}Ghost {u.found.version} is out. You have {app.version}{:else if u.looked}You have {app.version}, the newest version{:else}You have {app.version}{/if}</small></span>
+          {#if u.found}<button class="btn small" onclick={() => (app.dialog = 'update')}>Show it</button>{:else}<button class="btn small" disabled={u.doing === 'looking'} onclick={() => app.do('update_look')}>Look now</button>{/if}</div>
       {:else if app.section === 'look'}
         <h2>Theme</h2>
         <div class="themes">

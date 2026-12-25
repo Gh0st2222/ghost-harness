@@ -1,7 +1,8 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { highlightLines, language } from '../lib/md';
+  import { esc, highlightLines, language } from '../lib/md';
   import type { Note } from '../lib/types';
+  import { changed, mark, pairs } from '../lib/words';
   import Icon from './Icon.svelte';
   interface Review { notes: Note[]; draft: Note | null; write: (n: Omit<Note, 'file'>) => void; save: () => void; cancel: () => void; remove: (id: string) => void }
   /** With `review`, lines can be commented on. */
@@ -39,6 +40,25 @@
         own.forEach((x, k) => (out[x.i] = html[k]));
       }
       from = to;
+    }
+    return out;
+  });
+  /** Lines as HTML, with the words marked that differ between a removed line and the one that took its place. */
+  const marked = $derived.by(() => {
+    const out = [...colours];
+    if (lines.length > 4000) return out;
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].kind !== 'del') continue;
+      const from = i;
+      while (lines[i]?.kind === 'del') i++;
+      const mid = i;
+      while (lines[i]?.kind === 'add') i++;
+      const text = (a: number, b: number) => lines.slice(a, b).map((l) => l.text);
+      for (const [d, a] of pairs(text(from, mid), text(mid, i))) {
+        const m = changed(lines[from + d].text, lines[mid + a].text);
+        if (m) for (const [k, l] of [[from + d, m.a], [mid + a, m.b]] as const) out[k] = mark(colours[k] ?? esc(lines[k].text), l);
+      }
+      i--;
     }
     return out;
   });
@@ -90,7 +110,7 @@
   <div class="sheet">
     {#each placed.get(-1) ?? [] as n (n.id)}{@render card(n, true)}{/each}
     {#each shown as l, i}
-      <div class="l {l.kind}">{#if review && l.kind !== 'gap'}<button class="plus" tabindex="-1" aria-label="Comment on line {l.b || l.a}" title="Comment on this line" onclick={() => start(l)}><Icon name="plus" size={12} /></button>{/if}<span class="n">{l.b || l.a}</span><span class="s">{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ''}</span><span class="t">{#if colours[i]}{@html colours[i]}{:else}{l.text || ' '}{/if}</span></div>
+      <div class="l {l.kind}">{#if review && l.kind !== 'gap'}<button class="plus" tabindex="-1" aria-label="Comment on line {l.b || l.a}" title="Comment on this line" onclick={() => start(l)}><Icon name="plus" size={12} /></button>{/if}<span class="n">{l.b || l.a}</span><span class="s">{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ''}</span><span class="t">{#if marked[i]}{@html marked[i]}{:else}{l.text || ' '}{/if}</span></div>
       {#each placed.get(i) ?? [] as n (n.id)}{@render card(n, false)}{/each}
     {/each}
   </div>
@@ -105,6 +125,7 @@
   .s { width: 15px; user-select: none; flex: none; }
   .add { background: var(--add-wash); } .add .s { color: var(--add); }
   .del { background: var(--del-wash); } .del .s, .diff:not(.lit) .del .t { color: var(--del); }
+  .t :global(mark) { color: inherit; border-radius: 3px; padding: 1px 0; -webkit-box-decoration-break: clone; box-decoration-break: clone; } .add .t :global(mark) { background: var(--add-mark); } .del .t :global(mark) { background: var(--del-mark); }
   .wrap .sheet { min-width: 0; } .wrap .t { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .gap { height: 9px; margin: 4px 0; border-top: 1px dashed var(--line-strong); }
   .gap * { display: none; }

@@ -11,7 +11,7 @@
   --line: #292929; --line-strong: #3d3d3d;
   --text: #ebeae7; --soft: #b0aea9; --faint: #8b8984;
   --light: #96eccd; --light-text: #a9f0d6; --light-wash: rgb(150 236 205 / 0.09); --light-line: rgb(150 236 205 / 0.32);
-  --add: #86cfa3; --add-wash: rgb(110 200 145 / 0.1); --del: #ee9a90; --del-wash: rgb(235 110 95 / 0.1); --warn: #e5b96f; --danger: #f0877b;
+  --add: #86cfa3; --add-wash: rgb(110 200 145 / 0.1); --add-mark: rgb(110 200 145 / 0.27); --del: #ee9a90; --del-wash: rgb(235 110 95 / 0.1); --del-mark: rgb(235 110 95 / 0.3); --warn: #e5b96f; --danger: #f0877b;
   --button: #ebeae7; --button-text: #161616;
   --shadow: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 16px 44px rgb(0 0 0 / 0.55);
   --sans: 'Hanken Grotesk Variable', 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
@@ -24,7 +24,7 @@
   --line: #e3e3df; --line-strong: #c4c3be;
   --text: #1d1d1b; --soft: #52514d; --faint: #6d6b66;
   --light: #1b9a74; --light-text: #0d6e51; --light-wash: rgb(27 154 116 / 0.09); --light-line: rgb(27 154 116 / 0.35);
-  --add: #19714a; --add-wash: rgb(30 140 85 / 0.1); --del: #b23a2e; --del-wash: rgb(200 65 50 / 0.09); --warn: #8a5a00; --danger: #b23a2e;
+  --add: #19714a; --add-wash: rgb(30 140 85 / 0.1); --add-mark: rgb(30 140 85 / 0.24); --del: #b23a2e; --del-wash: rgb(200 65 50 / 0.09); --del-mark: rgb(200 65 50 / 0.22); --warn: #8a5a00; --danger: #b23a2e;
   --button: #1d1d1b; --button-text: #ffffff;
   --shadow: 0 0 0 1px rgb(0 0 0 / 0.05), 0 16px 44px rgb(0 0 0 / 0.16);
   color-scheme: light;

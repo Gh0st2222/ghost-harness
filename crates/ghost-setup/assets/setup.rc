@@ -1,0 +1,25 @@
+1 ICON "../../../app/src-tauri/icons/icon.ico"
+1 24 "setup.manifest"
+1 VERSIONINFO
+FILEVERSION VERSION_NUMBERS
+PRODUCTVERSION VERSION_NUMBERS
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "CompanyName", "Gh0st2222"
+      VALUE "FileDescription", "Ghost Setup"
+      VALUE "FileVersion", VERSION_TEXT
+      VALUE "ProductName", "Ghost"
+      VALUE "ProductVersion", VERSION_TEXT
+      VALUE "LegalCopyright", "Copyright 2026 Gh0st2222"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

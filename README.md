@@ -56,6 +56,8 @@ You choose how much it may do alone, and switch at any time with Shift+Tab.
 - **Background commands.** Servers and long builds keep running, and Ghost picks the work up again when one ends.
 - **"I'm sleeping".** One click, and Ghost keeps going by itself until everything is finished, within the spending limit you set. You find a report when you're back.
 - **Its own web search,** free and without another key. It asks several sources, reads the best pages and quotes the parts that matter, with address and date.
+- **Tells you when it's done.** A Windows notification comes when work is finished or something needs you. Short questions can be answered right there.
+- **Review without losing your place.** Changed words stand out inside a line, and you tick off the files you've looked at.
 - **Several sessions at once,** each in its own copy of the project if you like.
 - **Pictures and documents.** Paste a screenshot, or give it PDF, Word, Excel and PowerPoint files.
 - **145 skills** for code, testing, data, security, design and writing. It loads only the one a task needs.
@@ -65,7 +67,7 @@ You choose how much it may do alone, and switch at any time with Shift+Tab.
 
 ## Install
 
-1. Download `Ghost_0.1.2_x64-setup.exe` from the [latest release](https://github.com/Gh0st2222/ghost-harness/releases/latest) and run it. It installs for your user only. The installer isn't signed, so Windows may warn about an unknown publisher.
+1. Download `Ghost_0.1.3_x64-setup.exe` from the [latest release](https://github.com/Gh0st2222/ghost-harness/releases/latest) and run it. It installs for your user only. The installer isn't signed, so Windows may warn about an unknown publisher. After that, Ghost tells you about new versions and updates itself with one click.
 2. Choose where your models come from and paste your key. For OpenCode you create one in its Console, under API keys. Ghost keeps it in Windows Credential Manager.
 3. If DeepSeek is refused on OpenCode, switch on the Global region in the Console, under Settings, Privacy.
 4. Choose a project folder and say what you want.
@@ -88,7 +90,7 @@ Needs Rust 1.95 or newer, Node and the Visual Studio C++ build tools.
 .\build.ps1
 ```
 
-The installer lands in `target\release\bundle\nsis`. [Building and testing](docs/BUILDING.md) lists the checks, and [the plan](docs/PLAN.md) explains why Ghost is built the way it is.
+The installer lands in `target\release\installer`. [Building and testing](docs/BUILDING.md) lists the checks, and [the plan](docs/PLAN.md) explains why Ghost is built the way it is.
 
 ## Contribute
 

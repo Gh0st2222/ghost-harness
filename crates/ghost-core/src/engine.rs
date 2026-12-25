@@ -263,6 +263,17 @@ impl Live {
     pub fn peek<T>(&self, f: impl FnOnce(&Session) -> T) -> T {
         f(&self.session.lock().unwrap())
     }
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+    /// Whether the user ended the last run.
+    pub fn was_stopped(&self) -> bool {
+        self.cancel.lock().unwrap().is_cancelled()
+    }
+    /// Something that still waits for an answer.
+    pub fn asked(&self, id: &str) -> Option<Ask> {
+        self.asks.lock().unwrap().get(id).map(|(a, _)| a.clone())
+    }
     pub fn mode(&self) -> Mode {
         self.session.lock().unwrap().meta.mode
     }

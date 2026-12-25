@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { forget } from './pictures';
-import type { Ask, Changes, Command, CopyState, Entry, Job, Meta, Mode, Model, Note, Service, Settings, Shot, Skill, Stage, Waiting } from './types';
+import type { Ask, Changes, Command, CopyState, Entry, Job, Meta, Mode, Model, Note, Service, Settings, Shot, Skill, Stage, Waiting, Update } from './types';
 
 /** What a session is doing right now. Kept for every session, so switching back shows it. */
 export const ESC_HINT = 'Press Esc again to stop the agent.';
@@ -55,7 +55,8 @@ class Store {
   sidebar = $state(true);
   stage = $state<Stage | null>(null);
   stageTurn = $state<string | null>(null);
-  dialog = $state<'settings' | 'palette' | 'closing' | null>(null);
+  dialog = $state<'settings' | 'palette' | 'closing' | 'update' | null>(null);
+  update = $state<Update>({ doing: '', found: null, done: 0, error: '', looked: 0, installed: false });
   section = $state('account');
   /** Background commands in all sessions, asked for when the app is about to close. */
   jobs = $state(0);
@@ -75,7 +76,9 @@ class Store {
   /** The next session gets its own copy of the project. */
   apart = $state(false);
   /** Comments on code that weren't sent yet, for each session. */
-  notes = $state<Record<string, Note[]>>(saved());
+  notes = $state<Record<string, Note[]>>(saved('notes'));
+  /** What the user has looked at, for each session and file: changes from one state of the file to another. */
+  viewed = $state<Record<string, Record<string, [string, string][]>>>(saved('viewed'));
   #lives = new Map<string, Live>();
   #empty = new Live();
   #loading = '';
@@ -114,9 +117,12 @@ class Store {
 
   async start() {
     await listen<any>('ghost', (e) => this.#event(e.payload));
+    await listen<string>('show', (e) => ((this.dialog = null), this.open(e.payload)));
     await listen<number>('closing', (e) => ((this.jobs = e.payload), (this.dialog = 'closing')));
+    await listen<Update>('update', (e) => (this.update = e.payload));
     const b = await this.do<any>('boot');
     if (!b) return;
+    this.update = (await this.do<Update>('update_now')) ?? this.update;
     this.settings = b.settings;
     this.hasKey = b.has_key;
     this.sessions = b.sessions;
@@ -127,6 +133,8 @@ class Store {
     this.project = b.settings.recent_projects[0] ?? '';
     this.look();
     this.ready = true;
+    if (localStorage.version && localStorage.version !== b.version) this.say(`Ghost is now ${b.version}.`);
+    localStorage.version = b.version;
     if (!this.stopKey) this.say('Another program uses Ctrl+Alt+Esc, so it won’t stop Ghost. Press Esc twice in this window instead.', true);
     this.loadExtras();
     this.loadModels();
@@ -291,6 +299,8 @@ class Store {
       return this.refresh();
     }
     this.setNotes(id, []);
+    delete this.viewed[id];
+    localStorage.viewed = JSON.stringify(this.viewed);
     this.keepDraft(id, '', []);
     this.#lives.delete(id);
     if (this.meta?.id === id) this.home_();
@@ -301,6 +311,21 @@ class Store {
     if (list.length) this.notes[id] = list;
     else delete this.notes[id];
     localStorage.notes = JSON.stringify(this.notes);
+  }
+
+  /** Whether the user has seen every step between two states of a file. */
+  hasSeen(file: string, from: string, to: string) {
+    const steps = this.viewed[this.meta!.id]?.[file] ?? [];
+    const reached = new Set([from]);
+    for (const at of reached) for (const [a, b] of steps) if (a === at) reached.add(b);
+    return reached.has(to);
+  }
+  setSeen(file: string, from: string, to: string, on: boolean) {
+    const mine = (this.viewed[this.meta!.id] ??= {});
+    // A step that leads on from here is part of what is taken back.
+    mine[file] = on ? [...(mine[file] ?? []), [from, to]] : (mine[file] ?? []).filter(([, b]) => b !== to);
+    if (!mine[file].length) delete mine[file];
+    localStorage.viewed = JSON.stringify(this.viewed);
   }
 
   copyState = (id: string) => this.do<CopyState | null>('copy_state', { id });
@@ -453,9 +478,9 @@ class Store {
   }
 }
 
-function saved(): Record<string, Note[]> {
+function saved(name: 'notes' | 'viewed') {
   try {
-    return JSON.parse(localStorage.notes ?? '{}');
+    return JSON.parse(localStorage[name] ?? '{}');
   } catch {
     return {};
   }

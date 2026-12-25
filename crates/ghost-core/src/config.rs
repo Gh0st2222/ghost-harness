@@ -49,6 +49,8 @@ pub struct Settings {
     pub theme: String,
     pub text_size: u8,
     pub notify: bool,
+    /// Ask GitHub for a new version of Ghost now and then.
+    pub updates: bool,
     pub web_search: bool,
     /// Ask the provider's own search, which costs money, when the free sources can't help.
     pub paid_search: bool,
@@ -85,6 +87,7 @@ impl Default for Settings {
             theme: "graphite".into(),
             text_size: 14,
             notify: true,
+            updates: true,
             web_search: true,
             paid_search: false,
             final_check: true,

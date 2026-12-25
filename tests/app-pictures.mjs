@@ -18,7 +18,7 @@ export default async (t) => {
   t.check('a smaller one went to the model: ' + kept.join(), kept.length === 2);
   t.check('a missing one is named', (await t.js("document.querySelector('.md').textContent")).includes('Picture not found: nope.png'));
   t.check('one from the web stays a link', await t.js("!!document.querySelector('.md a[href=\"https://example.com/a.png\"]')"));
-  t.check('the changes show the picture', await t.js("!!document.querySelector('.seen img')?.naturalWidth"));
+  t.check('the changes show the picture', await t.js("!!document.querySelector('.pic img')?.naturalWidth"));
   await t.js("document.querySelector('.md img[data-path]').click()"); await t.until("document.querySelector('.zoom img')"); await t.shot('p3-large');
   await t.key('Escape'); t.check('Escape closes it', !(await t.js("!!document.querySelector('.zoom')")));
 

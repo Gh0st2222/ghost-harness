@@ -7,7 +7,7 @@ import { Marked } from 'marked';
 hljs.registerLanguage('powershell', powershell);
 hljs.registerLanguage('dockerfile', dockerfile);
 
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+export const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 export function highlight(code: string, lang?: string): string {
   try {

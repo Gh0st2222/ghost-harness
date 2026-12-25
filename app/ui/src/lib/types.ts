@@ -1,6 +1,6 @@
 export type Mode = 'plan' | 'ask' | 'auto' | 'full';
 export interface Settings {
-  provider: string; connected: string[]; own: Omit<Service, 'connected' | 'own'>[]; model: string; effort: string; mode: Mode; theme: string; text_size: number; notify: boolean; web_search: boolean; paid_search: boolean;
+  provider: string; connected: string[]; own: Omit<Service, 'connected' | 'own'>[]; model: string; effort: string; mode: Mode; theme: string; text_size: number; notify: boolean; updates: boolean; web_search: boolean; paid_search: boolean;
   final_check: boolean; code_check: boolean; keep_awake: boolean; real_input: boolean; compact_at: number; shell_timeout: number; allowed_apps: string[]; allowed_commands: Record<string, string[]>;
   mcp: Record<string, unknown>; allowed_tools: Record<string, string[]>; undo_days: number; recent_projects: string[];
 }
@@ -50,3 +50,5 @@ export interface Issue { number: number; title: string; url: string; author: str
 /** How a project stands on GitHub. */
 export interface Hub { installed: boolean; user: string | null; name: string | null; remote: boolean; branch: string; base: string; private: boolean; trouble: string | null; here: Pull | null }
 export type Stage = 'changes' | 'github' | 'browser' | 'screen' | 'terminal' | 'jobs';
+/** A new version of Ghost, and what is being done about it. */
+export interface Update { doing: '' | 'looking' | 'loading' | 'waiting' | 'leaving'; found: { version: string; notes: string; page: string; size: number } | null; done: number; error: string; looked: number; installed: boolean }

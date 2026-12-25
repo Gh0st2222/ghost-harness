@@ -21,6 +21,7 @@ pub mod shell;
 pub mod tools;
 pub mod types;
 pub mod undo;
+pub mod update;
 pub mod util;
 pub mod web;
 pub mod wire;

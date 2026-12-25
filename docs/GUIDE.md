@@ -4,7 +4,7 @@ Everything Ghost can do, in detail. The [README](../README.md) has the overview.
 
 ## Start
 
-1. Download the installer from the [releases](https://github.com/Gh0st2222/ghost-harness/releases/latest) and run it. It installs for your user only. Windows may warn that the publisher is unknown, because the installer isn't signed.
+1. Download the installer from the [releases](https://github.com/Gh0st2222/ghost-harness/releases/latest) and run it. It installs for your user only. Windows may warn that the publisher is unknown, because the installer isn't signed. Over an older version it updates, and your sessions, settings and keys stay.
 2. Open Ghost and choose where your models come from. For OpenCode, paste a key that you create in the OpenCode Console, under API keys. It is kept in Windows Credential Manager.
 3. If DeepSeek is refused on OpenCode, switch on the Global region in the Console, under Settings, Privacy.
 4. Choose a project folder and say what you want.
@@ -69,7 +69,7 @@ It also reads PDF, Word, Excel and PowerPoint files. For scans and drawings it l
 
 Ctrl+J opens it. Each tab can hand what it shows to Ghost, as text or as a picture in your message.
 
-- **Changes** has the sum of all changes, a search, and folders when there are many files. Point at a file for its buttons.
+- **Changes** has the sum of all changes, a search, and folders when there are many files. Inside a changed line, the words that differ are marked. Tick a file off when you've looked at it: it closes, and the tab counts what is left. If Ghost changes the file again, the tick goes away. Point at a file for its other buttons.
 - **GitHub** appears when the project is a Git repository. See below.
 - **Browser** shows the page Ghost works on. You can click and type in it. The menu with the dots shows the page as on a phone, tablet or large screen, in light or dark colours, and opens its console. While no page is open, it lists the development servers that run on your computer.
 - **Window** shows the app that Ghost uses.
@@ -175,6 +175,18 @@ ghost "find out why the tests fail"
 ```
 
 `--mode plan|ask|auto|full` sets the freedom, `--session ID` continues a session, `--copy` works in a separate copy, `--json` prints every event for scripts.
+
+## Notifications
+
+When the window isn't in front, a Windows notification says that work is finished, has stopped with a problem, or needs you. A click opens that session. Questions with a few short answers have them as buttons, and a permission has **Allow once** and **Refuse** if all of it fits there. Longer ones, and changes to files, open in Ghost, so you never allow something you couldn't read. Switch notifications off in Settings, under Agent.
+
+## New versions
+
+Ghost asks its page on GitHub for a new version when it starts and twice a day. Nothing about you is sent. When there is one, a line above Settings says so and shows what's new. **Update now** downloads the installer, compares it with the checksum on GitHub, closes Ghost, and opens the new version. While work is running, you can let it end first. If the update fails, the version you had stays.
+
+Switch this off or look by hand in Settings, under Agent. A copy you built yourself only links to the page.
+
+**Removing Ghost** works from the Windows settings, like any app. Your sessions and settings stay unless you tick the box.
 
 ## Where things are kept
 
