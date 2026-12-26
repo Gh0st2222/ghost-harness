@@ -222,7 +222,7 @@ pub async fn create(project: &Path, title: &str, body: &str, base: &str, draft: 
     let Some(branch) = r.branch else { bail!("No branch is checked out here.") };
     ensure!(branch != base, "The work is on {base} itself. A pull request needs a branch of its own.");
     if r.ahead > 0 || r.upstream.is_none() {
-        git::push(project).await?;
+        git::push(project, Some(&branch)).await?;
     }
     let mut args = vec!["pr", "create", "--title", title, "--body-file", "-", "--base", base, "--head", &branch];
     if draft {
@@ -239,6 +239,7 @@ pub async fn publish(project: &Path, name: &str, private: bool) -> anyhow::Resul
     let r = git::status(project).await?.unwrap_or_default();
     ensure!(r.commits, "Commit something first. There is nothing to publish yet.");
     ensure!(r.remote.is_none(), "This project already has a remote.");
+    git::ready(&r)?;
     let said = gh(project, &["repo", "create", name, if private { "--private" } else { "--public" }, "--source", ".", "--remote", "origin", "--push"], None, LONG).await?;
     Ok(said.split_whitespace().find(|w| w.starts_with("https://")).unwrap_or(&said).to_string())
 }

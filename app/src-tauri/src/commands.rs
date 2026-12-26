@@ -242,8 +242,8 @@ async fn commit(app: State<'_, App>, id: String, paths: Vec<String>, message: St
 }
 
 #[tauri::command]
-async fn push(app: State<'_, App>, id: String) -> Res<Option<String>> {
-    app.engine.push_branch(&id).await.map_err(e)
+async fn push(app: State<'_, App>, id: String, branch: String) -> Res<Option<String>> {
+    app.engine.push_branch(&id, &branch).await.map_err(e)
 }
 
 #[tauri::command]

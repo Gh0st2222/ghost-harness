@@ -8,6 +8,7 @@
   import { untrack } from 'svelte';
   import { app, base, home, many } from '../lib/store.svelte';
   import Icon from './Icon.svelte';
+  import Wait from './Wait.svelte';
   const id = app.meta!.id;
   const project = app.meta!.project;
   let hub = $state.raw<Hub | null>(known.get(project)?.hub ?? null);
@@ -118,8 +119,8 @@
         <label>Name<input class="field" bind:value={name} spellcheck="false" maxlength="100" disabled={!!busy} /></label>
         <div class="seg"><button class:on={secret} aria-pressed={secret} onclick={() => ((secret = true), (sure = false))}>Private</button><button class:on={!secret} aria-pressed={!secret} onclick={() => ((secret = false), (sure = false))}>Public</button></div>
         <p>{secret ? 'Only you and people you invite can see it.' : 'Everyone can see it, with every file and every version you committed. Check that no password or key is in there.'} It goes to the account {hub.user || 'you’re signed in with'}.</p>
-        {#if sure}<div class="line"><button class="btn small main" disabled={!!busy || running} onclick={publish}>Publish everything to everyone</button><button class="btn small quiet" onclick={() => (sure = false)}>Cancel</button></div>
-        {:else}<div class="line"><button class="btn small main" disabled={!!busy || running || !name.trim()} onclick={() => (secret ? publish() : (sure = true))}>{busy ? 'Publishing' : 'Publish'}</button></div>{/if}
+        {#if sure}<div class="line"><button class="btn small main" disabled={!!busy} onclick={publish}>Publish everything to everyone</button><button class="btn small quiet" onclick={() => (sure = false)}>Cancel</button></div>
+        {:else}<div class="line"><button class="btn small main" disabled={!!busy || !name.trim()} onclick={() => (secret ? publish() : (sure = true))}>{busy ? 'Publishing' : 'Publish'}</button></div>{/if}
       </div>{/if}</div>
   {:else}
     <div class="top"><button class="repo cut" title="Open on GitHub" onclick={() => link(`https://github.com/${hub!.name}`)}>{hub.name}</button>{#if hub.private}<small>private</small>{/if}<span class="grow"></span>
@@ -132,6 +133,7 @@
         {#if here.conflicts}<div class="need"><span class="grow">It conflicts with {here.base}.</span><button class="btn small" disabled={running} onclick={() => send(`The pull request #${here.number} of this branch conflicts with \`${here.base}\`. Fetch it, merge \`${here.base}\` into this branch, resolve the conflicts so that both changes keep working, check the result and commit the merge. Don't push yet.`)}>Let Ghost resolve it</button></div>{/if}
         {#if bad.length}<div class="need"><span class="grow">{many(bad.length, 'check')} failed.</span><button class="btn small" disabled={running} onclick={() => send(`These checks fail on the pull request #${here.number} of this branch:\n\n${bad.map((c) => `- ${c.name}${c.url ? ` (${c.url})` : ''}`).join('\n')}\n\nRead their logs, find the cause and fix it here. Run the same check locally if that's possible, and commit the fix. Don't push yet.`)}>Let Ghost fix it</button></div>{/if}
         {#if here.comments}<div class="need"><span class="grow">{many(here.comments, 'comment')} from others.</span><button class="btn small" disabled={running} onclick={() => ask(`Read the reviews and comments on the pull request #${here.number} of this branch, including the ones on single lines. List what they ask for, make the changes you agree with and tell me where you don't. Don't answer on GitHub and don't push yet.`)}>Go through them</button></div>{/if}
+        {#if here.conflicts || bad.length || here.comments}<Wait />{/if}
         {#if checks.length}
           <div class="checks">{#each every ? checks : checks.slice(0, 6) as c}<button class="row" disabled={!c.url} onclick={() => link(c.url)}>{@render mark(c.state)}<span class="grow cut">{c.name}</span></button>{/each}</div>
           {#if checks.length > 6 && !every}<button class="btn small quiet" onclick={() => (every = true)}>Show all {checks.length} checks</button>{/if}
@@ -145,12 +147,13 @@
           <div class="line"><button class="btn small main" disabled={!title.trim() || !into.trim() || !!busy || running} onclick={create}>{busy === 'create_pull' ? 'Opening' : 'Push and open'}</button>
             <button class="btn small" disabled={!!busy || !app.hasKey || !into.trim()} onclick={write}>{busy === 'suggest_pull' ? 'Writing' : 'Write it for me'}</button><span class="grow"></span>
             <button class="btn small quiet" disabled={!!busy} onclick={() => (form = false)}>Cancel</button></div>
+          <Wait />
           <p class="sub">{hub.private ? 'People with access to the repository can read it.' : 'Everyone can read it.'}</p>
         </div>
       {:else if !hub.branch || hub.branch === hub.base}
         <div class="need plain"><span class="grow">{hub.branch ? `You’re on ${hub.base}.` : 'No branch is checked out.'} A pull request starts from a branch of its own.</span><button class="btn small" onclick={() => ask(`Move my work that isn't on \`origin/${hub!.base}\` yet to a new branch with a fitting name, with its uncommitted changes. Leave \`${hub!.base}\` as it is on GitHub. Don't push.`)}>Make a branch</button></div>
       {:else}
-        <div class="need plain"><span class="grow">This branch has no pull request.</span><button class="btn small" disabled={running} onclick={() => ((form = true), (into ||= hub!.base))}>Open one…</button></div>
+        <div class="need plain"><span class="grow">This branch has no pull request.</span><button class="btn small" onclick={() => ((form = true), (into ||= hub!.base))}>Open one…</button></div>
       {/if}
     </section>
     <div class="pick"><div class="seg"><button class:on={list === 'pulls'} aria-pressed={list === 'pulls'} onclick={() => (list = 'pulls')}>Pull requests {others.length || ''}</button><button class:on={list === 'issues'} aria-pressed={list === 'issues'} onclick={() => (list = 'issues')}>Issues {issues.length || ''}</button></div>

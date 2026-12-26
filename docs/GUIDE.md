@@ -114,14 +114,14 @@ Ctrl+J opens it. Each tab can hand what it shows to Ghost, as text or as a pictu
 
 **Comment on changes.** In the Changes tab, point at a line and press the plus, or use the speech bubble for a whole file. Comments wait until you press **Send to Ghost**, then go out as one message, also while it works.
 
-**Commit and push.** In a Git repository, the bottom of the Changes tab shows the branch and has the buttons. Files this session changed are ticked. Files that also hold other work aren't, and the rest of your changes stay uncommitted. "Write it for me" sends the ticked changes to the model for a message, without files that usually hold secrets. Nothing is pushed before you confirm it. **Pull** appears when others pushed. It only takes over their commits if that needs no merge.
+**Commit and push.** In a Git repository, the bottom of the Changes tab shows the branch and has the buttons. Files this session changed are ticked. Files that also hold other work aren't, and the rest of your changes stay uncommitted. "Write it for me" sends the ticked changes to the model for a message, without files that usually hold secrets. Nothing is pushed before you confirm it. You can push while Ghost works, because only finished commits go out. To commit, pull or merge, the app waits until Ghost has stopped, and says so. **Pull** appears when others pushed. It only takes over their commits if that needs no merge.
 
 **GitHub.** Ghost uses `gh`, the program from GitHub, which also keeps your sign-in. If it is missing or not signed in, the tab puts the right command into the terminal and you press Enter. Then the tab shows:
 
 - the pull request of your branch with its checks, reviews and conflicts. **Let Ghost fix it** starts with the logs of the failed checks. The fix is committed but not pushed.
 - **Open one…**, which pushes your branch and opens a pull request. "Write it for me" sends its commits and changes to the model for a title and a description.
 - the other pull requests and the issues. **Review** and **Work on it** put a request into the message box, so you can add to it first.
-- **Publish**, for a project that has no remote yet. It is private unless you choose otherwise.
+- **Publish**, for a project that has no remote yet. It is private unless you choose otherwise. It also works while Ghost does. Only what is committed goes out, and later commits need a push.
 
 Ghost doesn't comment, merge or close anything on GitHub unless you ask for it.
 

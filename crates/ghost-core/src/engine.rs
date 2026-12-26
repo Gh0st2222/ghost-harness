@@ -2538,8 +2538,10 @@ impl Engine {
         Ok(said)
     }
 
-    pub async fn push_branch(&self, session: &str) -> anyhow::Result<Option<String>> {
-        git::push(&self.settled(session)?.0).await
+    /// Only commits go out and no file changes, so the agent may work on meanwhile.
+    pub async fn push_branch(&self, session: &str, shown: &str) -> anyhow::Result<Option<String>> {
+        let project = PathBuf::from(self.open(session)?.peek(|s| s.meta.project.clone()));
+        git::push(&project, Some(shown)).await
     }
 
     pub async fn pull_branch(&self, session: &str) -> anyhow::Result<u32> {
@@ -2551,8 +2553,10 @@ impl Engine {
         crate::github::create(&self.settled(session)?.0, title, body, base, draft).await
     }
 
+    /// Like a push, this may happen while the agent works.
     pub async fn publish(&self, session: &str, name: &str, private: bool) -> anyhow::Result<String> {
-        crate::github::publish(&self.settled(session)?.0, name, private).await
+        let project = PathBuf::from(self.open(session)?.peek(|s| s.meta.project.clone()));
+        crate::github::publish(&project, name, private).await
     }
 
     pub async fn merge_copy(self: &Arc<Self>, session: &str) -> anyhow::Result<git::Merged> {

@@ -81,7 +81,7 @@ You choose how much it may do alone, and switch at any time with Shift+Tab.
 
 ## Install
 
-1. Download `Ghost_0.1.6_x64-setup.exe` from the [latest release](https://github.com/Gh0st2222/ghost-harness/releases/latest) and run it. It installs for your user only. The installer isn't signed, so Windows may warn about an unknown publisher. After that, Ghost tells you about new versions and updates itself with one click.
+1. Download `Ghost_0.1.7_x64-setup.exe` from the [latest release](https://github.com/Gh0st2222/ghost-harness/releases/latest) and run it. It installs for your user only. The installer isn't signed, so Windows may warn about an unknown publisher. After that, Ghost tells you about new versions and updates itself with one click.
 2. Choose where your models come from and paste your key. For OpenCode you create one in its Console, under API keys. Ghost keeps it in Windows Credential Manager.
 3. If DeepSeek is refused on OpenCode, switch on the Global region in the Console, under Settings, Privacy.
 4. Choose a project folder and say what you want.

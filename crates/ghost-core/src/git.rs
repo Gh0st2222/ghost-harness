@@ -194,10 +194,25 @@ pub async fn diff_for_message(project: &Path, paths: &[String]) -> anyhow::Resul
     Ok(format!("Earlier messages in this repository:\n{}\n\nChanges to describe:\n{}", if log.is_empty() { "(none)" } else { &log }, clip(&out, 24_000)))
 }
 
+/// Whether the commits can go out as they are. The agent may be moving them at this moment.
+pub fn ready(r: &Repo) -> anyhow::Result<()> {
+    if let Some(b) = r.busy.as_ref().filter(|_| r.branch.is_none()) {
+        bail!("A {b} is under way here, so nothing was sent. Try again when it’s finished.");
+    }
+    ensure!(r.branch.is_some(), "No branch is checked out here, so nothing was sent.");
+    Ok(())
+}
+
 /// Sends the current branch to its remote. Returns the page for a pull request, when the server names one.
-pub async fn push(project: &Path) -> anyhow::Result<Option<String>> {
+///
+/// `shown` is the branch the user agreed to. The agent may have switched to another one since.
+pub async fn push(project: &Path, shown: Option<&str>) -> anyhow::Result<Option<String>> {
     let r = status(project).await?.unwrap_or_default();
+    ready(&r)?;
     let (Some(branch), Some(remote)) = (r.branch, r.remote) else { bail!("There is no branch or no remote to push to.") };
+    if let Some(s) = shown.filter(|s| *s != branch) {
+        bail!("Nothing was pushed. The project is on {branch} now, no longer on {s}.");
+    }
     let done = if r.upstream.is_some() { run(project, &["push"], None, LONG).await? } else { run(project, &["push", "-u", &remote, &branch], None, LONG).await? };
     if !done.ok && ["fetch first", "non-fast-forward"].iter().any(|s| done.err.contains(s)) {
         bail!("{} has commits you don’t have yet. Pull them first, or ask Ghost to.", r.upstream.unwrap_or(remote));
@@ -482,7 +497,7 @@ mod tests {
         let far = t.path().join("far.git");
         git(t.path(), &["init", "-q", "--bare", "-b", "main", "far.git"]).await.unwrap();
         git(&p, &["remote", "add", "origin", &far.to_string_lossy()]).await.unwrap();
-        push(&p).await.unwrap();
+        push(&p, None).await.unwrap();
         git(t.path(), &["clone", "-q", "far.git", "other"]).await.unwrap();
         let o = t.path().join("other");
         for a in [["config", "user.name", "O"], ["config", "user.email", "o@example.invalid"]] {
@@ -490,7 +505,7 @@ mod tests {
         }
         put(&o, "a.txt", "theirs\n");
         commit(&o, &["a.txt".into()], "Theirs").await.unwrap();
-        push(&o).await.unwrap();
+        push(&o, Some("main")).await.unwrap();
         fetch(&p).await.unwrap();
         assert_eq!(status(&p).await.unwrap().unwrap().behind, 1);
         // Uncommitted work is never lost.
@@ -503,7 +518,7 @@ mod tests {
         // Two sides with new commits are left to the agent.
         put(&o, "a.txt", "theirs 2\n");
         commit(&o, &["a.txt".into()], "Theirs 2").await.unwrap();
-        push(&o).await.unwrap();
+        push(&o, None).await.unwrap();
         git(&p, &["switch", "-q", "-c", "tide"]).await.unwrap();
         put(&p, "c.txt", "c\n");
         put(&p, ".env", "KEY=hidden\n");
@@ -514,6 +529,26 @@ mod tests {
         git(&p, &["merge", "-q", "tide"]).await.unwrap();
         fetch(&p).await.unwrap();
         assert!(pull(&p).await.unwrap_err().to_string().contains("both have new commits"));
+    }
+
+    /// The agent may be at work while the user pushes.
+    #[tokio::test]
+    async fn pushes_only_the_branch_that_was_shown() {
+        let (t, p) = repo().await;
+        let far = t.path().join("far.git");
+        git(t.path(), &["init", "-q", "--bare", "-b", "main", "far.git"]).await.unwrap();
+        git(&p, &["remote", "add", "origin", &far.to_string_lossy()]).await.unwrap();
+        git(&p, &["switch", "-q", "-c", "tide"]).await.unwrap();
+        assert!(push(&p, Some("main")).await.unwrap_err().to_string().contains("on tide now"));
+        assert_eq!(git(&far, &["branch", "--list"]).await.unwrap(), "");
+        git(&p, &["checkout", "-q", "--detach"]).await.unwrap();
+        assert!(ready(&status(&p).await.unwrap().unwrap()).is_err() && push(&p, Some("tide")).await.is_err());
+        git(&p, &["switch", "-q", "tide"]).await.unwrap();
+        push(&p, Some("tide")).await.unwrap();
+        assert_eq!(git(&far, &["branch", "--list"]).await.unwrap().trim(), "tide");
+        // Uncommitted work stays as it is.
+        put(&p, "a.txt", "half\n");
+        assert!(push(&p, Some("tide")).await.is_ok() && names(&status(&p).await.unwrap().unwrap()) == ["a.txt"]);
     }
 
     #[tokio::test]
@@ -554,7 +589,7 @@ mod tests {
         git(t.path(), &["init", "-q", "--bare", "far.git"]).await.unwrap();
         git(&p, &["remote", "add", "origin", &far.to_string_lossy()]).await.unwrap();
         assert_eq!(status(&p).await.unwrap().unwrap().ahead, 1);
-        push(&p).await.unwrap();
+        push(&p, None).await.unwrap();
         let r = status(&p).await.unwrap().unwrap();
         assert_eq!((r.ahead, r.upstream.as_deref()), (0, Some("origin/main")));
         put(&p, "a.txt", "more\n");

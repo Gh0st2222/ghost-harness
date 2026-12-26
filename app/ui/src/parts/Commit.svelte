@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { app, base, home, many } from '../lib/store.svelte';
   import type { Changes, CopyState, Repo } from '../lib/types';
   import Icon from './Icon.svelte';
+  import Wait from './Wait.svelte';
   /** `data` is what the pane shows. It changes whenever files may have changed. */
   let { data }: { data: Changes | null } = $props();
   const id = app.meta!.id;
@@ -15,6 +17,8 @@
   let more = $state(false);
   let conflicts = $state<string[]>([]);
   let page = $state('');
+  /** The branch the user was asked about. */
+  let shown = $state('');
   const live = $derived(app.now);
   const running = $derived(live.running);
   $effect(() => {
@@ -31,12 +35,20 @@
   const chosen = $derived(files.filter((f) => ticks[f.path] ?? own.get(f.path) === null).map((f) => f.path));
   const target = $derived(copy?.target ?? 'the project');
 
+  // The card can be open while Ghost works. What it changed by the end belongs to this session, too.
+  $effect(() => {
+    if (!running) untrack(() => card === 'commit' && !busy && whose());
+  });
+  async function whose() {
+    const d = await app.changes();
+    own = new Map(d.files.map((f) => [f.path, f.mixed]));
+  }
+
   /** Files of this session are ticked, unless they also hold somebody else's work. */
   async function start() {
     busy = 'open';
-    const d = await app.changes();
+    await whose();
     await load();
-    own = new Map(d.files.map((f) => [f.path, f.mixed]));
     ticks = {};
     more = !files.some((f) => own.has(f.path));
     busy = '';
@@ -58,8 +70,13 @@
     const r = await act<string>('commit', { paths: chosen, message });
     if (r) ((message = ''), (card = null), app.say(`Committed ${many(n, 'file')} as ${r.v}.`));
   }
+  /** Ghost may have committed since the last look. */
+  async function offer() {
+    await load();
+    if (repo?.ahead && repo.branch) ((shown = repo.branch), (card = 'push'));
+  }
   async function push() {
-    const r = await act<string | null>('push');
+    const r = await act<string | null>('push', { branch: shown });
     card = null;
     if (r) ((page = r.v ?? ''), app.say(`Pushed to ${repo?.remote ?? 'the remote'}.`));
   }
@@ -99,29 +116,30 @@
           <button class="btn small" disabled={!chosen.length || !!busy || !app.hasKey} onclick={write}>{busy === 'suggest_commit' ? 'Writing' : 'Write it for me'}</button>
           <span class="grow"></span><button class="btn small quiet" disabled={!!busy} onclick={() => (card = null)}>Cancel</button>
         </div>
+        <Wait />
       </div>
     {:else if card === 'push'}
-      <div class="card"><p>Push {many(repo.ahead, 'commit')} from {repo.branch} to {repo.upstream ?? repo.remote}? Others with access to it can see {repo.ahead === 1 ? 'it' : 'them'} then.</p>
-        <div class="acts"><button class="btn small main" disabled={!!busy || running} onclick={push}>{busy === 'push' ? 'Pushing' : 'Push'}</button><button class="btn small quiet" disabled={!!busy} onclick={() => (card = null)}>Cancel</button></div></div>
+      <div class="card"><p>Push {many(repo.ahead, 'commit')} from {shown} to {repo.upstream ?? repo.remote}? Others with access to it can see {repo.ahead === 1 ? 'it' : 'them'} then.</p>
+        <div class="acts"><button class="btn small main" disabled={!!busy} onclick={push}>{busy === 'push' ? 'Pushing' : 'Push'}</button><button class="btn small quiet" disabled={!!busy} onclick={() => (card = null)}>Cancel</button></div></div>
     {:else if card === 'merge' && copy}
       <div class="card"><p>Merge {many(copy.ahead, 'commit')} into {target}? This changes the files in {base(home(app.meta!))}.</p>
-        <div class="acts"><button class="btn small main" disabled={!!busy || running} onclick={merge}>{busy === 'merge_copy' ? 'Merging' : 'Merge'}</button><button class="btn small quiet" disabled={!!busy} onclick={() => (card = null)}>Cancel</button></div></div>
+        <div class="acts"><button class="btn small main" disabled={!!busy || running} onclick={merge}>{busy === 'merge_copy' ? 'Merging' : 'Merge'}</button><button class="btn small quiet" disabled={!!busy} onclick={() => (card = null)}>Cancel</button></div><Wait /></div>
     {:else if card === 'conflict'}
       <div class="card"><p>Nothing was merged. This session and {target} changed the same places in <span class="mono">{conflicts.join(', ')}</span>.</p>
-        <div class="acts"><button class="btn small main" disabled={running} onclick={resolve}>Let Ghost resolve it</button><button class="btn small quiet" onclick={() => (card = null)}>Close</button></div></div>
+        <div class="acts"><button class="btn small main" disabled={running} onclick={resolve}>Let Ghost resolve it</button><button class="btn small quiet" onclick={() => (card = null)}>Close</button></div><Wait /></div>
     {/if}
     <div class="line">
       <Icon name="branch" size={14} /><span class="mono cut">{repo.branch ?? 'no branch'}</span>
       <span class="grow cut state">{repo.busy ? `A ${repo.busy} is unfinished` : files.length ? `${files.length} uncommitted` : 'all committed'}{repo.behind ? `, ${repo.behind} behind` : ''}</span>
       {#if page}<button class="btn small quiet" onclick={() => (page.includes('//github.com/') ? app.showStage('github') : app.do('open_link', { url: page }))}>Open a pull request</button>{/if}
       {#if !card && !repo.busy}
-        {@const why = running ? 'Wait until Ghost is done' : undefined}
-        {#if files.length}<button class="btn small" disabled={running || !!busy} title={why} onclick={start}>Commit…</button>{/if}
-        {#if copy?.ahead && copy.target}<button class="btn small" disabled={running || !!busy || !!files.length} title={why ?? (files.length ? 'Commit the changes first' : undefined)} onclick={() => (card = 'merge')}>Merge into {copy.target}</button>{/if}
-        {#if repo.behind && !repo.ahead}<button class="btn small quiet" disabled={running || !!busy} title={why ?? `Take over the new commits from ${repo.upstream}`} onclick={pull}>{busy === 'pull' ? 'Pulling' : `Pull ${repo.behind}`}</button>{/if}
-        {#if repo.remote && repo.branch && repo.ahead}<button class="btn small quiet" disabled={running || !!busy} title={why} onclick={() => (card = 'push')}>Push {repo.ahead}</button>{/if}
+        {#if files.length}<button class="btn small" disabled={!!busy} onclick={start}>Commit…</button>{/if}
+        {#if copy?.ahead && copy.target}<button class="btn small" disabled={!!busy || !!files.length} title={files.length ? 'Commit the changes first' : undefined} onclick={() => (card = 'merge')}>Merge into {copy.target}</button>{/if}
+        {#if repo.behind && !repo.ahead}<button class="btn small quiet" disabled={running || !!busy} title={`Take over the new commits from ${repo.upstream}`} onclick={pull}>{busy === 'pull' ? 'Pulling' : `Pull ${repo.behind}`}</button>{/if}
+        {#if repo.remote && repo.branch && repo.ahead}<button class="btn small quiet" disabled={!!busy} onclick={offer}>Push {repo.ahead}</button>{/if}
       {/if}
     </div>
+    {#if !card && !repo.busy && repo.behind && !repo.ahead && running}<div class="under"><Wait /></div>{/if}
   </div>
 {/if}
 
@@ -130,6 +148,7 @@
   .line { display: flex; align-items: center; gap: 7px; min-height: 45px; padding: 0 12px 0 14px; color: var(--soft); }
   .line .mono { color: var(--text); max-width: 45%; } .line :global(svg) { flex: none; }
   .state { color: var(--faint); min-width: 40px; }
+  .under { padding: 0 12px 8px 14px; margin-top: -10px; }
   .card { padding: 12px 12px 4px 14px; }
   .files { max-height: 190px; overflow-y: auto; margin-bottom: 8px; }
   label { display: flex; align-items: flex-start; gap: 9px; padding: 3px 0; overflow-wrap: anywhere; }

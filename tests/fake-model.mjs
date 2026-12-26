@@ -141,6 +141,13 @@ const scenarios = {
     { say: 'I checked them.' },
     { expect: (r) => r.last.includes('These checks fail on the pull request #12') && r.last.includes("Don't push yet"), say: 'The test passes again.' },
   ],
+  // Commits once a second, so that the app publishes and pushes in the middle of it. `go.txt` lets it go on.
+  upload: [
+    { calls: [call('shell', { command: '1..60 | ForEach-Object { if (Test-Path go.txt) { return }; Add-Content steps.txt "step $_"; git add steps.txt; git commit -qm "Step $_"; Start-Sleep 1 }; "all steps"', about: 'Take the steps', timeout: 100 })] },
+    { expect: (r) => r.results[0].includes('all steps') && !/fatal|error|lock/i.test(r.results[0]), calls: [call('shell', { command: 'git switch -q -c other; "on other"; while (-not (Test-Path end.txt)) { Start-Sleep 1 }; "waited"', about: 'Try another way', timeout: 100 })] },
+    { expect: (r) => r.results[0].includes('waited') && !/fatal|error|lock/i.test(r.results[0]), calls: [call('write', { path: 'half.txt', content: 'done\n' })] },
+    { say: 'All steps are taken.' },
+  ],
   pane: [
     { calls: [call('write', { path: 'src/tide.ts', content: '/* A comment\n   and the second line of it */\nexport const tide = "<img src=x>"; // ' + 'a long line '.repeat(20) + '\nexport function next(n: number) {\n  return n + 12.4;\n}\n' }), ...['moon', 'sun', 'wind', 'wave'].map((n) => call('write', { path: `src/${n}.ts`, content: `export const ${n} = 1;\n` })),
       ...['clock', 'dial', 'hand'].map((n) => call('write', { path: `src/parts/of/the/${n}.svelte`, content: `<p class="${n}">${n}</p>\n` })), ...['readme.md', 'run.ps1', 'style.css'].map((n) => call('write', { path: n, content: n === 'run.ps1' ? 'Get-ChildItem -Path . | ForEach-Object { $_.Name }\n' : 'body { color: red }\n' }))] },
