@@ -60,6 +60,8 @@ pub struct Settings {
     /// Look for new errors after each edit and tell the model.
     pub code_check: bool,
     pub real_input: bool,
+    /// Programs the agent starts open on a desktop of their own that nobody sees.
+    pub hidden_screen: bool,
     pub compact_at: u64,
     pub shell_timeout: u64,
     /// Apps the agent may use without asking, by executable name.
@@ -94,6 +96,7 @@ impl Default for Settings {
             keep_awake: true,
             code_check: true,
             real_input: false,
+            hidden_screen: true,
             compact_at: 300_000,
             shell_timeout: 120,
             allowed_apps: vec![],

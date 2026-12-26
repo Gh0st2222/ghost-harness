@@ -5,6 +5,7 @@ compile_error!("ghost-screen needs Windows");
 
 pub mod capture;
 pub mod cursor;
+pub mod desk;
 pub mod guard;
 pub mod shield;
 pub mod input;
@@ -13,14 +14,16 @@ pub mod win;
 
 use anyhow::{bail, ensure};
 use cursor::Cursor;
+use desk::Desk;
 use guard::Guard;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use win::*;
 
 pub use input::Button;
-pub use win::{is_forbidden, WindowInfo};
+pub use win::{is_forbidden, program, WindowInfo};
 
 /// DeepSeek scales pictures to about this many pixels, so sending more is wasted.
 const PIXELS: f64 = 1300.0 * 1300.0;
@@ -56,11 +59,22 @@ pub struct View {
 
 type Job = Box<dyn FnOnce(&mut Worker) + Send>;
 
-/// One agent's hold on one window. UI Automation objects stay on their own thread.
+/// One agent's hold on one window, on the user's desktop or on the hidden one.
+#[derive(Default)]
 pub struct Screen {
+    /// A thread can only see one desktop, so each has a hand of its own.
+    user: OnceLock<Hand>,
+    hidden: OnceLock<Hand>,
+    /// The window that is attached is on the hidden desktop.
+    inside: AtomicBool,
+}
+
+/// UI Automation objects stay on their own thread.
+struct Hand {
     tx: Sender<Job>,
     cursor: Cursor,
     current: Arc<Mutex<Option<Win>>>,
+    desk: Option<&'static Desk>,
 }
 
 struct Worker {
@@ -80,35 +94,115 @@ struct Worker {
     resting: bool,
     /// Chromium windows that were asked for their controls.
     woken: Vec<isize>,
-}
-
-impl Default for Screen {
-    fn default() -> Self {
-        Self::new()
-    }
+    /// On the hidden desktop, where nobody else works.
+    alone: bool,
 }
 
 impl Screen {
-    pub fn new() -> Self {
+    fn hand(&self, inside: bool) -> &Hand {
+        if inside { self.hidden.get_or_init(|| Hand::new(desk::own())) } else { self.user.get_or_init(|| Hand::new(None)) }
+    }
+    fn now(&self) -> &Hand {
+        self.hand(self.inside.load(SeqCst))
+    }
+
+    pub async fn attach(&self, id: isize) -> anyhow::Result<View> {
+        let inside = hidden_windows().iter().any(|w| w.id == id);
+        if self.inside.swap(inside, SeqCst) != inside {
+            if let Some(other) = if inside { self.user.get() } else { self.hidden.get() } {
+                other.release().await;
+            }
+        }
+        self.hand(inside).attach(id).await
+    }
+
+    /// Whether the attached window is on the hidden desktop.
+    pub fn is_hidden(&self) -> bool {
+        self.inside.load(SeqCst)
+    }
+
+    /// Opens a program and waits for its window. Hidden, it may still come up on the user's desktop: apps from the Store do.
+    pub async fn launch(&self, app: String, args: String, hidden: bool) -> anyhow::Result<WindowInfo> {
+        self.hand(hidden && desk::own().is_some()).launch(app, args).await
+    }
+
+    pub async fn act(&self, act: Act, real: bool) -> anyhow::Result<View> {
+        self.now().act(act, real).await
+    }
+
+    /// Takes the cursor off the screen between turns. The window stays attached for the next one.
+    pub async fn rest(&self) {
+        for h in [self.user.get(), self.hidden.get()].into_iter().flatten() {
+            h.rest().await;
+        }
+    }
+
+    /// The current picture for the live view, with the agent's cursor in it. Doesn't wait for a running action.
+    pub async fn frame(&self, max: f64) -> anyhow::Result<Vec<u8>> {
+        self.now().frame(max).await
+    }
+
+    pub async fn attached(&self) -> Option<WindowInfo> {
+        self.now().attached().await
+    }
+
+    pub async fn release(&self) {
+        for h in [self.user.get(), self.hidden.get()].into_iter().flatten() {
+            h.release().await;
+        }
+    }
+}
+
+/// The windows on the hidden desktop, front to back.
+pub fn hidden_windows() -> Vec<WindowInfo> {
+    desk::own().and_then(|d| d.with(windows)).unwrap_or_default()
+}
+
+/// Asks a window on the hidden desktop to close, as its own button would.
+pub fn close_hidden(id: isize) {
+    desk::own().and_then(|d| d.with(|| ask_to_close(Win(id))));
+}
+
+/// A picture of any window on the hidden desktop.
+pub fn hidden_frame(id: isize, max: f64) -> anyhow::Result<Vec<u8>> {
+    let picture = || {
+        see_real_pixels();
+        ensure!(exists(Win(id)) && !minimized(Win(id)), "no picture");
+        Ok(capture::jpeg(&capture::fit(&capture::shoot(Win(id))?.image, max).0, 74))
+    };
+    desk::own().and_then(|d| d.with(picture)).unwrap_or_else(|| Err(anyhow::anyhow!("no hidden desktop")))
+}
+
+fn see_real_pixels() {
+    use windows::Win32::UI::HiDpi::*;
+    unsafe {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}
+
+impl Hand {
+    fn new(desk: Option<&'static Desk>) -> Self {
         let (tx, rx) = channel::<Job>();
-        let cursor = Cursor::start();
+        let cursor = Cursor::start(desk);
         let c = cursor.clone();
         std::thread::Builder::new()
             .name("ghost-screen".into())
             .spawn(move || {
+                if desk.is_some_and(|d| !d.enter()) {
+                    return;
+                }
                 unsafe {
                     use windows::Win32::System::Com::*;
-                    use windows::Win32::UI::HiDpi::*;
                     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-                    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
                 }
-                let mut w = Worker { uia: uia::Uia::new().ok(), cursor: c, guard: Guard::default(), target: None, nodes: vec![], numbered: vec![], area: Rect::default(), scale: 1.0, last_click: None, started: vec![], resting: false, woken: vec![] };
+                see_real_pixels();
+                let mut w = Worker { uia: uia::Uia::new().ok(), cursor: c, guard: Guard::default(), target: None, nodes: vec![], numbered: vec![], area: Rect::default(), scale: 1.0, last_click: None, started: vec![], resting: false, woken: vec![], alone: desk.is_some() };
                 while let Ok(job) = rx.recv() {
                     job(&mut w);
                 }
             })
             .expect("thread");
-        Self { tx, cursor, current: Default::default() }
+        Self { tx, cursor, current: Default::default(), desk }
     }
 
     async fn on<T: Send + 'static>(&self, f: impl FnOnce(&mut Worker) -> anyhow::Result<T> + Send + 'static) -> anyhow::Result<T> {
@@ -117,7 +211,7 @@ impl Screen {
         rx.await.map_err(|_| anyhow::anyhow!("The screen worker stopped."))?
     }
 
-    pub async fn attach(&self, id: isize) -> anyhow::Result<View> {
+    async fn attach(&self, id: isize) -> anyhow::Result<View> {
         let current = self.current.clone();
         self.on(move |w| {
             let t = Win(id);
@@ -134,33 +228,34 @@ impl Screen {
             w.last_click = None;
             w.resting = false;
             w.cursor.attach(t);
-            w.guard.target(Some(t));
+            w.watch(Some(t));
             w.look("Attached.")
         })
         .await
     }
 
-    pub async fn launch(&self, app: String, args: String) -> anyhow::Result<WindowInfo> {
+    async fn launch(&self, app: String, args: String) -> anyhow::Result<WindowInfo> {
+        let desk = self.desk;
         self.on(move |me| {
-            let w = launch(&app, &args, &me.guard)?;
-            me.started.push(w.0);
-            windows().into_iter().find(|i| i.id == w.0).ok_or_else(|| anyhow::anyhow!("The window closed right away."))
+            let w = if let Some(d) = desk { launch_hidden(&app, &args, d)? } else { launch(&app, &args, &me.guard)? };
+            me.started.push(w.id);
+            Ok(w)
         })
         .await
     }
 
-    pub async fn act(&self, act: Act, real: bool) -> anyhow::Result<View> {
+    async fn act(&self, act: Act, real: bool) -> anyhow::Result<View> {
         self.on(move |w| {
             if let Some(t) = w.target.filter(|_| std::mem::take(&mut w.resting)) {
                 w.cursor.attach(t);
-                w.guard.target(Some(t));
+                w.watch(Some(t));
             }
             w.act(act, real)
         })
         .await
     }
-    /// Takes the cursor off the screen between turns. The window stays attached for the next one.
-    pub async fn rest(&self) {
+
+    async fn rest(&self) {
         let _ = self
             .on(|w| {
                 w.resting = true;
@@ -171,15 +266,11 @@ impl Screen {
             .await;
     }
 
-    /// The current picture for the live view, with the agent's cursor in it. Doesn't wait for a running action.
-    pub async fn frame(&self, max: f64) -> anyhow::Result<Vec<u8>> {
+    async fn frame(&self, max: f64) -> anyhow::Result<Vec<u8>> {
         let t = self.current.lock().unwrap().ok_or_else(|| anyhow::anyhow!("nothing attached"))?;
-        let spot = self.cursor.spot.clone();
-        tokio::task::spawn_blocking(move || {
-            unsafe {
-                use windows::Win32::UI::HiDpi::*;
-                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            }
+        let (spot, desk) = (self.cursor.spot.clone(), self.desk);
+        let picture = move || {
+            see_real_pixels();
             ensure!(exists(t) && !minimized(t), "no picture");
             let mut shot = capture::shoot(t)?;
             if let Some((x, y, look)) = *spot.lock().unwrap() {
@@ -193,15 +284,19 @@ impl Screen {
                 }
             }
             Ok(capture::jpeg(&capture::fit(&shot.image, max).0, 74))
+        };
+        tokio::task::spawn_blocking(move || match desk {
+            Some(d) => d.with(picture).unwrap_or_else(|| Err(anyhow::anyhow!("no hidden desktop"))),
+            None => picture(),
         })
         .await?
     }
 
-    pub async fn attached(&self) -> Option<WindowInfo> {
+    async fn attached(&self) -> Option<WindowInfo> {
         self.on(|w| Ok(w.target().ok().and_then(|t| windows().into_iter().find(|i| i.id == t.0)))).await.ok().flatten()
     }
 
-    pub async fn release(&self) {
+    async fn release(&self) {
         self.cursor.hide();
         *self.current.lock().unwrap() = None;
         let _ = self
@@ -217,6 +312,13 @@ impl Screen {
 }
 
 impl Worker {
+    /// Keeps the window from pushing itself in front of the user. On the hidden desktop there is nobody to protect.
+    fn watch(&self, t: Option<Win>) {
+        if !self.alone {
+            self.guard.target(t);
+        }
+    }
+
     fn target(&self) -> anyhow::Result<Win> {
         let t = self.target.ok_or_else(|| anyhow::anyhow!("No window attached yet."))?;
         ensure!(exists(t), "The window was closed.");
@@ -248,7 +350,7 @@ impl Worker {
             self.woken.push(t.0);
         }
         let mut note = note.to_string();
-        if class(t).starts_with("Chrome_WidgetWin") && covered(t) && !self.started.contains(&t.0) {
+        if class(t).starts_with("Chrome_WidgetWin") && !self.alone && covered(t) && !self.started.contains(&t.0) {
             note.push_str(" Other windows cover this app completely, and apps of this kind stop drawing then. The list of controls is current, but the picture may be old. If you need a fresh picture, ask the user to leave a corner of the window visible.");
         }
         let area = shot.area;
@@ -282,6 +384,9 @@ impl Worker {
 
     /// If the person is working in this very window, wait for them to finish.
     fn yield_to_user(&self, t: Win) -> anyhow::Result<()> {
+        if self.alone {
+            return Ok(());
+        }
         let start = Instant::now();
         while family(t).contains(&foreground()) && idle_ms() < 1500 {
             if start.elapsed().as_secs() > 40 {
@@ -301,6 +406,7 @@ impl Worker {
             std::thread::sleep(Duration::from_millis(ms.min(30_000)));
             return self.look("Waited.");
         }
+        ensure!(!(real && self.alone), "This window is on your hidden screen, which has no real mouse or keyboard. Use the control's number, the keyboard, or a command line option instead. If nothing else works, start the program again with \"on_screen\": true and use it there.");
         self.yield_to_user(t)?;
         let before = capture::shoot(t)?.image;
         let quiet = matches!(act, Act::Key { .. });
@@ -341,7 +447,7 @@ impl Worker {
         } else if quiet {
             format!("{how} Nothing visible changed, which is normal for some shortcuts. If you expected a change, use the matching button or menu instead.")
         } else {
-            format!("{how} Nothing visible changed. If you expected a change, the app may have ignored background input: try the numbered control instead of a point, a keyboard shortcut, or a menu.{}", if real { "" } else { " As a last resort, repeat it with \"real\": true." })
+            format!("{how} Nothing visible changed. If you expected a change, the app may have ignored background input: try the numbered control instead of a point, a keyboard shortcut, or a menu.{}", if real || self.alone { "" } else { " As a last resort, repeat it with \"real\": true." })
         };
         self.view(t, shot.unwrap(), &note)
     }

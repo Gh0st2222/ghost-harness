@@ -243,8 +243,8 @@
 {#if live.winding}
   <div class="night" role="status">
     <Icon name="flag" size={14} />
-    <span class="grow cut">Ghost brings this to a safe point and then stops</span>
-    <button class="btn small" onclick={() => app.do('wind_down', { id: app.meta!.id, on: false })}>Keep going</button>
+    <span class="grow cut">Ghost brings this to a safe point{app.update.doing === 'waiting' ? ', updates itself and then carries on' : ' and then stops'}</span>
+    <button class="btn small" onclick={() => (app.update.doing === 'waiting' ? app.do('update_cancel') : app.do('wind_down', { id: app.meta!.id, on: false }))}>{app.update.doing === 'waiting' ? 'Not now' : 'Keep going'}</button>
   </div>
 {/if}
 <div class="box" class:over class:home bind:clientWidth={width}>

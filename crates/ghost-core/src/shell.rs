@@ -2,12 +2,13 @@
 
 use crate::util::{clip_middle, home, id};
 use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::io::Read;
+use std::os::windows::io::AsRawHandle;
 use std::path::Path;
-use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 
 /// What the model sees of one command. The full text goes to a file.
@@ -18,6 +19,8 @@ const KEPT: usize = 8_000_000;
 const LISTED: usize = 20;
 /// What the wrapper returns when only the last statement failed, without an exit code of its own.
 const UNSURE: i32 = 71077;
+/// Keeps consoles and web pages off the user's screen. See the file.
+const QUIET_START: &str = include_str!("start-process.ps1");
 /// Programs that build tools leave behind to be faster next time. Nobody needs to hear of them.
 const HELPERS: [&str; 7] = ["conhost.exe", "openconsole.exe", "mspdbsrv.exe", "vctip.exe", "vbcscompiler.exe", "msbuild.exe", "git.exe"];
 
@@ -320,10 +323,11 @@ pub struct Ran {
     pub left: Option<(String, String)>,
 }
 
-pub fn powershell() -> &'static str {
-    static FOUND: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
-    FOUND.get_or_init(|| {
-        if modern().is_some() { "pwsh" } else { "powershell" }
+pub fn powershell() -> &'static Path {
+    static FOUND: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    FOUND.get_or_init(|| match modern() {
+        Some(d) => d.join("pwsh.exe"),
+        None => std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into())).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe"),
     })
 }
 
@@ -340,43 +344,36 @@ fn from_store() -> bool {
 }
 
 impl Shells {
-    /// Starts a command in the background.
-    pub fn spawn(&self, command: &str, about: &str, cwd: &Path, on: Arc<dyn Fn(&str) + Send + Sync>) -> anyhow::Result<Arc<Proc>> {
+    /// Starts a command in the background. `hidden` keeps its windows, and those of everything it starts, off the user's screen.
+    pub fn spawn(&self, command: &str, about: &str, cwd: &Path, hidden: bool, on: Arc<dyn Fn(&str) + Send + Sync>) -> anyhow::Result<Arc<Proc>> {
         let pid = id("sh");
         // A script file avoids every quoting problem a command line would have.
         let dir = home().join("run");
         std::fs::create_dir_all(&dir)?;
         let file = dir.join(format!("{pid}.ps1"));
+        let desk = if hidden { ghost_screen::desk::own() } else { None };
+        let before = if desk.is_some() { QUIET_START.replace('\n', "\r\n") } else { String::new() };
         let script = format!(
-            "\u{feff}[Console]::OutputEncoding = $OutputEncoding = [Text.UTF8Encoding]::new($false)\r\n$ProgressPreference = 'SilentlyContinue'\r\nif ($PSStyle) {{ $PSStyle.OutputRendering = 'PlainText' }}\r\n$global:LASTEXITCODE = 0\r\n$global:GhostOk = $true\r\n& {{\r\n{command}\r\n$global:GhostOk = $?\r\n}}\r\nif ($LASTEXITCODE) {{ exit $LASTEXITCODE }}\r\nif (-not $GhostOk) {{ exit {UNSURE} }}\r\n"
+            "\u{feff}[Console]::OutputEncoding = $OutputEncoding = [Text.UTF8Encoding]::new($false)\r\n$ProgressPreference = 'SilentlyContinue'\r\nif ($PSStyle) {{ $PSStyle.OutputRendering = 'PlainText' }}\r\n$global:LASTEXITCODE = 0\r\n$global:GhostOk = $true\r\n{before}& {{\r\n{command}\r\n$global:GhostOk = $?\r\n}}\r\nif ($LASTEXITCODE) {{ exit $LASTEXITCODE }}\r\nif (-not $GhostOk) {{ exit {UNSURE} }}\r\n"
         );
         std::fs::write(&file, script)?;
 
-        let mut cmd = tokio::process::Command::new(powershell());
-        cmd.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
-            .arg(&file)
-            .current_dir(cwd)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .env("GIT_PAGER", "cat")
-            .env("PAGER", "cat")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("NO_COLOR", "1")
-            .env("PYTHONIOENCODING", "utf-8")
-            .env("PYTHONUNBUFFERED", "1")
+        let args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"].map(OsStr::new).into_iter().chain([file.as_os_str()]).collect::<Vec<_>>();
+        let env = [
+            ("GIT_PAGER", Some("cat")),
+            ("PAGER", Some("cat")),
+            ("GIT_TERMINAL_PROMPT", Some("0")),
+            ("NO_COLOR", Some("1")),
+            ("PYTHONIOENCODING", Some("utf-8")),
+            ("PYTHONUNBUFFERED", Some("1")),
             // Build servers would outlive the command.
-            .env("MSBUILDDISABLENODEREUSE", "1")
-            .env("DOTNET_CLI_USE_MSBUILD_SERVER", "0")
-            .env("UseSharedCompilation", "false")
-            .env_remove("GHOST_API_KEY")
-            .kill_on_drop(true);
-        #[cfg(windows)]
-        cmd.creation_flags(crate::util::NO_WINDOW);
-        let mut child = cmd.spawn()?;
-
-        #[cfg(windows)]
-        let tree = child.raw_handle().zip(child.id()).and_then(|(h, pid)| job::Tree::new(h, pid, from_store()));
+            ("MSBUILDDISABLENODEREUSE", Some("1")),
+            ("DOTNET_CLI_USE_MSBUILD_SERVER", Some("0")),
+            ("UseSharedCompilation", Some("false")),
+            ("GHOST_API_KEY", None),
+        ];
+        let child = ghost_screen::desk::start(powershell(), &args, cwd, &env, desk)?;
+        let tree = job::Tree::new(child.process.as_raw_handle(), child.pid, from_store());
         let proc = Arc::new(Proc {
             id: pid.clone(),
             command: command.into(),
@@ -418,10 +415,13 @@ impl Shells {
             all.insert(pid, proc.clone());
         }
 
-        let pump = |mut from: Box<dyn tokio::io::AsyncRead + Send + Unpin>, p: Arc<Proc>, on: Arc<dyn Fn(&str) + Send + Sync>, errors: bool| {
-            tokio::spawn(async move {
+        // Pipes and processes are waited for on threads of their own. They end with the command and what it left running.
+        let pump = |mut from: std::fs::File, p: Arc<Proc>, on: Arc<dyn Fn(&str) + Send + Sync>, errors: bool| {
+            let (done, end) = tokio::sync::oneshot::channel::<()>();
+            std::thread::spawn(move || {
+                let _done = done;
                 let (mut buf, mut held) = ([0u8; 8192], Vec::new());
-                while let Ok(n) = from.read(&mut buf).await {
+                while let Ok(n) = from.read(&mut buf) {
                     if n == 0 {
                         break;
                     }
@@ -440,22 +440,26 @@ impl Shells {
                     }
                     on(&text);
                 }
-            })
+            });
+            end
         };
-        let a = pump(Box::new(child.stdout.take().unwrap()), proc.clone(), on.clone(), false);
-        let b = pump(Box::new(child.stderr.take().unwrap()), proc.clone(), on, true);
+        let a = pump(child.out, proc.clone(), on.clone(), false);
+        let b = pump(child.err, proc.clone(), on, true);
+        let (over, end) = tokio::sync::oneshot::channel();
+        let process = child.process;
+        std::thread::spawn(move || over.send(ghost_screen::desk::Started::wait(&process)));
         let p = proc.clone();
         tokio::spawn(async move {
             let status = tokio::select! {
-                s = child.wait() => s.ok(),
-                _ = p.ended.cancelled() => { let _ = child.kill().await; None }
+                s = end => s.ok().flatten(),
+                _ = p.ended.cancelled() => None,
             };
             // A server left running by the command keeps the pipe open. Don't wait for it forever.
             let _ = tokio::time::timeout(Duration::from_millis(700), async { let _ = tokio::join!(a, b); }).await;
             // While the output was still open, there was time to find what it left behind.
             p.catch();
             *p.ended_at.lock().unwrap() = Some(Instant::now());
-            let code = status.and_then(|s| s.code()).unwrap_or(-1);
+            let code = status.unwrap_or(-1);
             // Looking for something that isn't there, with the error silenced on purpose, is an answer and no failure.
             let meant = !p.complained.load(SeqCst) && !p.command.contains("2>&1") && !p.command.contains("*>");
             *p.exit.lock().unwrap() = Some(if code == UNSURE { i32::from(!meant) } else { code });
@@ -466,8 +470,9 @@ impl Shells {
     }
 
     /// `aside` moves the command to the background instead of waiting for its end.
-    pub async fn run(&self, command: &str, about: &str, cwd: &Path, limit: Duration, cancel: &CancellationToken, aside: &CancellationToken, on: Arc<dyn Fn(&str) + Send + Sync>) -> anyhow::Result<Ran> {
-        let p = self.spawn(command, about, cwd, on)?;
+    #[allow(clippy::too_many_arguments)]
+    pub async fn run(&self, command: &str, about: &str, cwd: &Path, hidden: bool, limit: Duration, cancel: &CancellationToken, aside: &CancellationToken, on: Arc<dyn Fn(&str) + Send + Sync>) -> anyhow::Result<Ran> {
+        let p = self.spawn(command, about, cwd, hidden, on)?;
         p.front.store(true, SeqCst);
         let (mut timed_out, mut stopped) = (false, false);
         tokio::select! {
@@ -507,6 +512,10 @@ impl Shells {
         let mut all: Vec<_> = self.procs.lock().unwrap().values().filter(|p| !p.front.load(SeqCst)).cloned().collect();
         all.sort_by_key(|p| p.started);
         all
+    }
+    /// Every program that runs because of a command.
+    pub fn pids(&self) -> Vec<u32> {
+        self.procs.lock().unwrap().values().filter_map(|p| p.tree.as_ref()).flat_map(|t| t.alive()).map(|(pid, _)| pid).collect()
     }
     pub fn forget(&self, id: &str) {
         let mut all = self.procs.lock().unwrap();
@@ -586,10 +595,10 @@ mod tests {
         let long = Duration::from_secs(40);
         let never = CancellationToken::new();
         let (a, b, d, slow) = tokio::join!(
-            s.run("Write-Output 'é \"quoted\" $x'", "", &here, long, &c, &never, quiet()),
-            s.run("cmd /c 'echo bad 1>&2 & exit 3'", "", &here, long, &c, &never, quiet()),
-            s.run("Get-Item C:\\does-not-exist", "", &here, long, &c, &never, quiet()),
-            s.run("Start-Sleep 60", "", &here, Duration::from_secs(2), &c, &never, quiet()),
+            s.run("Write-Output 'é \"quoted\" $x'", "", &here, true, long, &c, &never, quiet()),
+            s.run("cmd /c 'echo bad 1>&2 & exit 3'", "", &here, true, long, &c, &never, quiet()),
+            s.run("Get-Item C:\\does-not-exist", "", &here, false, long, &c, &never, quiet()),
+            s.run("Start-Sleep 60", "", &here, true, Duration::from_secs(2), &c, &never, quiet()),
         );
         assert_eq!(a.as_ref().unwrap().text.trim(), "é \"quoted\" $x");
         assert_eq!(a.unwrap().exit, Some(0));
@@ -604,7 +613,7 @@ mod tests {
         let (s, c, aside) = (Shells::default(), CancellationToken::new(), CancellationToken::new());
         let later = aside.clone();
         let here = std::env::temp_dir();
-        let (r, _) = tokio::join!(s.run("'first'; Start-Sleep 5; 'second'", "", &here, Duration::from_secs(60), &c, &aside, quiet()), async move {
+        let (r, _) = tokio::join!(s.run("'first'; Start-Sleep 5; 'second'", "", &here, true, Duration::from_secs(60), &c, &aside, quiet()), async move {
             tokio::time::sleep(Duration::from_millis(3500)).await;
             later.cancel();
         });
@@ -621,9 +630,9 @@ mod tests {
         let (s, c, here, long) = (Shells::default(), CancellationToken::new(), std::env::temp_dir(), Duration::from_secs(40));
         let never = CancellationToken::new();
         let (a, b, d) = tokio::join!(
-            s.run("Get-Item C:\\does-not-exist -ErrorAction SilentlyContinue", "", &here, long, &c, &never, quiet()),
-            s.run("Get-Item C:\\does-not-exist 2>&1", "", &here, long, &c, &never, quiet()),
-            s.run("Get-Item C:\\does-not-exist -ErrorAction SilentlyContinue; cmd /c exit 4", "", &here, long, &c, &never, quiet()),
+            s.run("Get-Item C:\\does-not-exist -ErrorAction SilentlyContinue", "", &here, true, long, &c, &never, quiet()),
+            s.run("Get-Item C:\\does-not-exist 2>&1", "", &here, true, long, &c, &never, quiet()),
+            s.run("Get-Item C:\\does-not-exist -ErrorAction SilentlyContinue; cmd /c exit 4", "", &here, true, long, &c, &never, quiet()),
         );
         assert_eq!([a, b, d].map(|r| r.unwrap().exit), [Some(0), Some(1), Some(4)]);
     }
@@ -635,8 +644,8 @@ mod tests {
         let run = |how: &str| format!("Start-Process ping -ArgumentList '-n','60','127.0.0.1' {how}; 'started'");
         let (held, hidden) = (run("-NoNewWindow"), run("-WindowStyle Hidden"));
         let (a, b) = tokio::join!(
-            s.run(&held, "", &here, Duration::from_secs(40), &c, &never, quiet()),
-            s.run(&hidden, "", &here, Duration::from_secs(40), &c, &never, quiet()),
+            s.run(&held, "", &here, true, Duration::from_secs(40), &c, &never, quiet()),
+            s.run(&hidden, "", &here, true, Duration::from_secs(40), &c, &never, quiet()),
         );
         for r in [a.unwrap(), b.unwrap()] {
             assert_eq!(r.exit, Some(0));
@@ -656,16 +665,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn on_the_hidden_screen_consoles_and_pages_stay_away_from_the_user() {
+        let (s, c, here, never) = (Shells::default(), CancellationToken::new(), std::env::temp_dir(), CancellationToken::new());
+        let script = "$a = 'x'; Start-Process ping '-n 40 127.0.0.1'; $p = start cmd -ArgumentList '/c', 'exit 5' -PassThru -Wait; \"code $($p.ExitCode)\"; Start-Process -FilePath findstr.exe -ArgumentList '/?' -Wait -RedirectStandardOutput $env:TEMP\\ghost-redirect-test.txt; (Get-Item $env:TEMP\\ghost-redirect-test.txt).Length -gt 100; Remove-Item $env:TEMP\\ghost-redirect-test.txt; (Get-CimInstance Win32_Process -Filter \"ParentProcessId=$PID and Name='ping.exe'\").Name";
+        let (r, page) = tokio::join!(
+            s.run(script, "", &here, true, Duration::from_secs(40), &c, &never, quiet()),
+            s.run("Start-Process https://example.com", "", &here, true, Duration::from_secs(40), &c, &never, quiet()),
+        );
+        let (r, page) = (r.unwrap(), page.unwrap());
+        assert!(r.text.contains("code 5") && r.text.contains("True") && r.text.contains("PING.EXE") || r.text.contains("ping.exe"), "{}", r.text);
+        // Its console is Ghost's own, so what it writes arrives here instead of in a window.
+        assert!(r.text.contains("127.0.0.1"), "{}", r.text);
+        assert!(page.exit != Some(0) && page.text.contains("on_screen: true"), "{}", page.text);
+        s.get(&r.left.unwrap().0).unwrap().kill();
+    }
+
+    #[tokio::test]
     async fn stopping_takes_every_program_down() {
         let (s, c, here) = (Shells::default(), CancellationToken::new(), std::env::temp_dir());
         // One started directly and one by a program in between.
-        let r = s.run("cmd /c 'ping -n 61 127.0.0.1 >nul & ping -n 61 127.0.0.1'", "", &here, Duration::from_secs(5), &c, &CancellationToken::new(), quiet()).await.unwrap();
+        let r = s.run("cmd /c 'ping -n 61 127.0.0.1 >nul & ping -n 61 127.0.0.1'", "", &here, true, Duration::from_secs(5), &c, &CancellationToken::new(), quiet()).await.unwrap();
         assert!(r.timed_out);
-        let p = s.spawn("ping -n 62 127.0.0.1", "", &here, quiet()).unwrap();
+        let p = s.spawn("ping -n 62 127.0.0.1", "", &here, true, quiet()).unwrap();
         tokio::time::sleep(Duration::from_secs(4)).await;
         p.kill();
         tokio::time::sleep(Duration::from_millis(500)).await;
-        let q = s.run("(Get-CimInstance Win32_Process -Filter \"Name='ping.exe'\").CommandLine", "", &here, Duration::from_secs(40), &c, &CancellationToken::new(), quiet()).await.unwrap();
+        let q = s.run("(Get-CimInstance Win32_Process -Filter \"Name='ping.exe'\").CommandLine", "", &here, true, Duration::from_secs(40), &c, &CancellationToken::new(), quiet()).await.unwrap();
         assert!(!q.text.contains("-n 61") && !q.text.contains("-n 62"), "{}", q.text);
     }
 

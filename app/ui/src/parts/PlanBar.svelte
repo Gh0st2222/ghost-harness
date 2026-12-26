@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app, span, busy } from '../lib/store.svelte';
+  import type { Leg } from '../lib/types';
   import Icon from './Icon.svelte';
   let { spent }: { spent: number } = $props();
   // Open by default, unless there is little room. What the user chooses is kept.
@@ -7,6 +8,14 @@
   const live = $derived(app.now);
   const jobs = $derived(live.processes.filter(busy));
   const plan = $derived(app.meta?.plan ?? []);
+  /** The road map, when the goal is larger than one task list. */
+  const road = $derived(app.meta?.stages ?? []);
+  const past = $derived(road.filter((s) => s.status === 'done'));
+  const at = $derived(road.find((s) => s.status === 'doing') ?? road.find((s) => s.status === 'todo'));
+  let all = $state(false);
+  // Reads `spent`, which counts on every second while Ghost works.
+  const took = (s: Leg) => s.ms + (spent > 0 && live.running && s.since ? Math.max(0, Date.now() - s.since) : 0);
+  const hours = (ms: number) => (ms < 60000 ? '' : span(ms).replace(/ \d+s$/, ''));
   const done = $derived(plan.filter((p) => p.status === 'done').length);
   const now = $derived(plan.find((p) => p.status === 'doing') ?? plan.find((p) => p.status === 'todo'));
   let known: { id?: string; texts: Set<string> } = { texts: new Set() };
@@ -23,17 +32,26 @@
     go(doing);
     return { update: go };
   };
-  const show = $derived(plan.length > 0 && (live.running || done < plan.length));
+  const show = $derived((plan.length > 0 && (live.running || done < plan.length)) || (road.length > 0 && (live.running || past.length < road.length)));
+  /** Two stages can have the same name. */
+  const key = (l: { text: string }[], i: number) => l[i].text + '|' + l.slice(0, i).filter((q) => q.text === l[i].text).length;
 </script>
+
+{#snippet tasks(cls = '')}
+  <ol class={cls}>{#each plan as p, i (key(plan, i))}<li class={[p.status, fresh.has(p.text) && 'fresh']} use:follow={p.status === 'doing'}><span class="m">{#if p.status === 'done'}<Icon name="check" size={13} />{:else}<i class={p.status}></i>{/if}</span>{p.text}</li>{/each}</ol>
+{/snippet}
+{#snippet leg(s: Leg)}
+  <span class="m">{#if s.status === 'done'}<Icon name="check" size={13} />{:else}<i class={s.status}></i>{/if}</span><span class="grow">{s.text}</span>{#if hours(took(s))}<small class:late={s.late > 0 && s.status === 'doing'} title={s.late > 0 && s.status === 'doing' ? 'This takes long. Ghost was told to finish it and move on.' : 'Time Ghost worked on it'}>{hours(took(s))}</small>{/if}
+{/snippet}
 
 {#if show || live.running || jobs.length}
   <div class="bar" class:open>
     <div class="head">
       {#if show}
         <button class="grow" onclick={() => ((open = !open), (localStorage.plan = open ? 'open' : 'closed'))} aria-expanded={open}>
-          {#if !open}<span class="dots" aria-hidden="true">{#each plan.slice(0, 14) as p}<i class={p.status}></i>{/each}</span>{/if}
-          <span class="cut">{open ? 'Tasks' : now ? now.text : 'All steps done'}</span>
-          <span class="n">{done} of {plan.length}</span>
+          {#if !open}<span class="dots" aria-hidden="true">{#each (road.length ? road : plan).slice(0, 14) as p}<i class={p.status}></i>{/each}</span>{/if}
+          <span class="cut">{open ? (road.length ? 'Road map' : 'Tasks') : now ? now.text : at ? at.text : 'All steps done'}</span>
+          <span class="n">{#if road.length}{past.length} of {road.length} stages{:else}{done} of {plan.length}{/if}</span>
           <span class="c" class:open><Icon name="right" size={13} /></span>
         </button>
       {:else}<span class="grow quiet">{live.running ? 'Working' : ''}</span>{/if}
@@ -41,7 +59,12 @@
       {#if live.running}<span class="time">{span(Math.max(1000, spent))}</span>{/if}
     </div>
     {#if open && show}
-      <ol>{#each plan as p, i (p.text + '|' + plan.slice(0, i).filter((q) => q.text === p.text).length)}<li class={[p.status, fresh.has(p.text) && 'fresh']} use:follow={p.status === 'doing'}><span class="m">{#if p.status === 'done'}<Icon name="check" size={13} />{:else}<i class={p.status}></i>{/if}</span>{p.text}</li>{/each}</ol>
+      {#if road.length}
+        <ol class="road">
+          {#if past.length > 2}<li class="done"><button onclick={() => (all = !all)} aria-expanded={all}><span class="m"><Icon name="check" size={13} /></span>{past.length} stages done<span class="c" class:open={all}><Icon name="right" size={12} /></span></button><small title="Time Ghost worked on them">{hours(past.reduce((n, s) => n + s.ms, 0))}</small></li>{/if}
+          {#each road as s, i (key(road, i))}{#if s.status !== 'done' || past.length < 3 || all}<li class={s.status}>{@render leg(s)}</li>{#if s === at && plan.length}<li class="in">{@render tasks('sub')}</li>{/if}{/if}{/each}
+        </ol>
+      {:else}{@render tasks()}{/if}
     {/if}
   </div>
 {/if}
@@ -62,5 +85,9 @@
   @keyframes lit { 0%, 35% { background: var(--light-wash); box-shadow: 0 0 0 4px var(--light-wash); } }
   li { border-radius: 4px; display: flex; gap: 10px; align-items: baseline; color: var(--soft); }
   li.done { color: var(--faint); } li.doing { color: var(--text); }
+  .road { gap: 7px; } .road > .doing { font-weight: 600; } .road > li > .grow { flex: 1; min-width: 0; }
+  .road button { display: flex; gap: 10px; align-items: center; flex: 1; text-align: left; } .road button:hover { color: var(--soft); }
+  .road small { color: var(--faint); font-weight: 400; font-variant-numeric: tabular-nums; flex: none; } .road small.late { color: var(--warn); }
+  .in { display: block; } .sub { padding: 0 0 4px 24px; max-height: none; }
   .m { width: 14px; display: grid; place-items: center; flex: none; align-self: center; }
 </style>

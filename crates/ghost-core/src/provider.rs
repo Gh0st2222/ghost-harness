@@ -183,9 +183,15 @@ impl Provider {
         if reply.finish.is_empty() {
             return Err(Failure::soft("The reply was cut off."));
         }
-        reply.usage.cost = reply.billed.unwrap_or_else(|| r.model.cost(&reply.usage));
+        reply.usage.cost = price(reply.billed, r.model.cost(&reply.usage));
         Ok(reply)
     }
+}
+
+/// What a reply cost. Some services, such as OpenCode Go, name a price of 0 because a subscription covers it.
+/// It still uses up the subscription, so then the list price counts, which is 0 too for a model that is really free.
+fn price(billed: Option<f64>, listed: f64) -> f64 {
+    billed.filter(|b| *b > 0.0).unwrap_or(listed)
 }
 
 /// Adds the key in the way each format wants it.
@@ -278,5 +284,15 @@ fn network(e: &reqwest::Error, service: &Service) -> String {
         true if service.keyless => format!("Can't reach {} at {}. Is it running?", service.name, service.base()),
         true => format!("Can't reach {}. Check your internet connection.", service.name),
         false => "The connection to the model dropped.".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_named_price_of_nothing_is_no_price() {
+        assert_eq!(super::price(Some(0.0), 0.02), 0.02);
+        assert_eq!(super::price(Some(0.01), 0.02), 0.01);
+        assert_eq!((super::price(None, 0.02), super::price(Some(0.0), 0.0)), (0.02, 0.0));
     }
 }

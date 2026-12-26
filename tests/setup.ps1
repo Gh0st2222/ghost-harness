@@ -1,6 +1,7 @@
 # Drives the real installer window with window messages, in a folder and a registry key of its own.
 #   pwsh tests\setup.ps1 <installer.exe> <scratch folder>
-# Nothing here touches an installed Ghost, the start menu, or the real mouse and keyboard.
+# Nothing here touches an installed Ghost, the start menu, or the real mouse and keyboard. The windows open on a hidden desktop:
+# on the user's they would take the focus, and a key typed at that moment could press Cancel.
 param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$Scratch)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
@@ -20,6 +21,21 @@ public static class W {
   [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
   [DllImport("user32")] public static extern bool GetWindowRect(IntPtr w, out R r);
   [DllImport("user32")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct SI { public int cb; public string a, desk, title; public int x, y, w, h, cw, ch, fill, flags; public short show, r; public IntPtr r2, i, o, e; }
+  [StructLayout(LayoutKind.Sequential)] struct PI { public IntPtr p, t; public int pid, tid; }
+  [DllImport("user32", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr CreateDesktopW(string n, IntPtr d, IntPtr m, int f, uint a, IntPtr s);
+  [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool CreateProcessW(string app, StringBuilder cmd, IntPtr a, IntPtr b, bool inherit, uint f, IntPtr env, string dir, ref SI s, out PI p);
+  [DllImport("kernel32")] static extern IntPtr GetStdHandle(int n);
+  [DllImport("kernel32")] static extern bool SetHandleInformation(IntPtr h, uint m, uint f);
+  [DllImport("kernel32")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
+  [DllImport("kernel32")] static extern bool GetExitCodeProcess(IntPtr h, out int c);
+  public static int Hidden(string name, string cmd) {
+    if (CreateDesktopW(name, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero) == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+    var s = new SI { desk = name, flags = 0x100, i = GetStdHandle(-10), o = GetStdHandle(-11), e = GetStdHandle(-12) }; s.cb = Marshal.SizeOf(s);
+    foreach (var h in new[] { s.i, s.o, s.e }) SetHandleInformation(h, 1, 1);
+    PI p; if (!CreateProcessW(null, new StringBuilder(cmd), IntPtr.Zero, IntPtr.Zero, true, 0x08000000, IntPtr.Zero, null, ref s, out p)) throw new System.ComponentModel.Win32Exception();
+    WaitForSingleObject(p.p, 0xFFFFFFFF); int c; GetExitCodeProcess(p.p, out c); return c;
+  }
   public static IntPtr Find(uint pid) {
     IntPtr f = IntPtr.Zero;
     EnumWindows((w, l) => { uint p; GetWindowThreadProcessId(w, out p); var b = new StringBuilder(99); GetClassName(w, b, 99);
@@ -29,6 +45,10 @@ public static class W {
   public static string Text(IntPtr w) { var b = new StringBuilder(2000); SendMessage(w, 13, (IntPtr)2000, b); return b.ToString(); }
 }
 '@
+if (-not $env:GHOST_SETUP_DESK) {
+  $env:GHOST_SETUP_DESK = "GhostSetup$PID"
+  exit [W]::Hidden($env:GHOST_SETUP_DESK, "`"$((Get-Process -Id $PID).Path)`" -NoProfile -File `"$PSCommandPath`" `"$Setup`" `"$Scratch`"")
+}
 [void][W]::SetThreadDpiAwarenessContext([IntPtr]-4)
 $ids = @{ act = 1; other = 2; folder = 3; box = 4; title = 10; body = 11; path = 12; note = 13 }
 New-Item -ItemType Directory -Force $Scratch | Out-Null
@@ -79,7 +99,7 @@ try {
   Set-Content "$dir\skills\INDEX.md" 'old'
   Remove-Item "$root\Desktop\Ghost.lnk"
   Copy-Item C:\Windows\System32\waitfor.exe "$dir\busy.exe"
-  $busy = Start-Process "$dir\busy.exe" '/T 60 GhostSetupBusy' -PassThru -WindowStyle Hidden
+  $busy = Start-Process "$dir\busy.exe" "/T 60 GhostSetupBusy$PID" -PassThru -WindowStyle Hidden
   Open $Setup
   Check 'offers to update' ((Text title) -like 'Update Ghost to *' -and (Text body) -like '*0.1.1*' -and -not (Text folder))
   Start-Sleep -Milliseconds 250; Shot 'update'

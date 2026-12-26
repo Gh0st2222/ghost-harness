@@ -144,12 +144,18 @@ pub struct Meta {
     pub pinned: bool,
     pub archived: bool,
     pub plan: Vec<PlanItem>,
+    /// The road map of work that takes many task lists.
+    pub stages: Vec<crate::road::Stage>,
+    /// How many task lists there were while there was no road map.
+    pub lists: u32,
     pub total: Usage,
     /// Size of the last request, which is how full the context is.
     pub context: u64,
     /// Fixed at the start so the cached prefix never changes.
     pub system: String,
     pub tools: Vec<Value>,
+    /// The version of Ghost those two are from.
+    pub made: String,
     /// The model has seen something secret, so sites need the user's OK from then on.
     pub secrets: bool,
     /// The state before a turn that hasn't ended yet. Left over after a crash.
@@ -197,6 +203,7 @@ impl Session {
         let mut meta: Meta = serde_json::from_slice(&std::fs::read(dir(id).join("meta.json"))?)?;
         // Nothing starts to work by itself after the app was closed.
         meta.away = None;
+        crate::road::tick(&mut meta.stages, false);
         let log = std::fs::read_to_string(dir(id).join("log.jsonl")).unwrap_or_default();
         // A crash can leave half a line at the end. Skip what doesn't parse.
         let mut entries: Vec<Entry> = log.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();

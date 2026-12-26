@@ -81,7 +81,7 @@ pub async fn look(app: &AppHandle, asked: bool) {
     });
 }
 
-/// Gets the new version, lets the work end if the user wants that, and makes way for the installer.
+/// Gets the new version, lets the work come to a safe point if the user wants it to go on afterwards, and makes way for the installer.
 pub async fn go(app: AppHandle, wait: bool) {
     let Now { doing, found: Some(found), installed: true, .. } = now(&app) else { return };
     if !doing.is_empty() {
@@ -104,6 +104,7 @@ pub async fn go(app: AppHandle, wait: bool) {
         Ok(f) => f,
         Err(e) => return change(&app, |n| (n.doing, n.error) = ("", format!("{e:#}."))),
     };
+    let engine = app.state::<App>().engine.clone();
     if wait {
         change(&app, |n| n.doing = "waiting");
         // Between two steps nothing runs for a moment, so it has to be quiet for a while.
@@ -111,21 +112,31 @@ pub async fn go(app: AppHandle, wait: bool) {
         while quiet < 6 {
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_millis(500)) => {}
-                _ = stop.cancelled() => return change(&app, |n| n.doing = ""),
+                _ = stop.cancelled() => {
+                    engine.unpause_all();
+                    return change(&app, |n| n.doing = "");
+                }
             }
-            quiet = if app.state::<App>().engine.running() == 0 { quiet + 1 } else { 0 };
+            // Again each time, because the user can start something new meanwhile.
+            engine.pause_all();
+            quiet = if engine.running() == 0 { quiet + 1 } else { 0 };
         }
     }
     change(&app, |n| n.doing = "leaving");
     // It may have been lying there for hours.
-    let r = if update::matches(&file, &found) {
+    let r = if let Err(e) = engine.keep_paused() {
+        Err(format!("Ghost couldn't note what to go on with, so it didn't update: {e:#}."))
+    } else if update::matches(&file, &found) {
         std::process::Command::new(&file).arg("--update").arg(std::process::id().to_string()).current_dir(std::env::temp_dir()).spawn().map_err(|e| format!("The installer didn't start: {e}."))
     } else {
         Err("The download was changed on the disk, so it wasn't started. Try again.".into())
     };
     match r {
         Ok(_) => app.exit(0),
-        Err(e) => change(&app, |n| (n.doing, n.error) = ("", e)),
+        Err(e) => {
+            engine.unpause_all();
+            change(&app, |n| (n.doing, n.error) = ("", e))
+        }
     }
 }
 

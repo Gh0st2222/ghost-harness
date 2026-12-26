@@ -1,0 +1,9 @@
+:root { --sea: #2a0b0b; --deep: #0b0304; --foam: #e8906a; --brass: #c8502c; --mist: #9c5644; }
+button { border-color: #5a231c; }
+svg [fill="#0c2b36"] { fill: #1a0707; }
+svg [fill="#1f6f78"] { fill: #6b1a16; stroke: #c8502c; }
+svg [fill="#e2b15b"] { fill: #d9643a; }
+svg [fill="#eaf3ef"] { fill: #f0a884; }
+svg [stroke="#e2b15b"] { stroke: #c8502c; }
+svg [stroke="#eaf3ef"] { stroke: #f0a884; }
+svg [stroke="#8fb3b5"] { stroke: #7a3a2e; }

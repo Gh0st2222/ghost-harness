@@ -14,13 +14,15 @@ Ghost is a Windows app that works on your computer with you. Say what you want, 
   <img alt="Ghost has built a tide clock and is trying it out in its own browser. The task list shows three of four steps done." src="docs/pictures/hero-dark.png">
 </picture>
 
-## It has its own cursor
+## It has its own cursor, and its own screen
 
 Ask for something in an app, and Ghost asks which window it may use. It sees and controls only that one, in the background, even when other windows cover it. Your mouse and keyboard stay yours, so you can keep working.
 
+Programs it starts itself, for example to test what it built, open on a second Windows desktop that you don't see. They can't cover your windows or catch your mouse, and you can watch them in the side pane.
+
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/pictures/window-light.png">
-  <img alt="Ghost has typed a boat, a berth and a time into a program called Harbour log and pressed Add arrival." src="docs/pictures/window-dark.png">
+  <img alt="On its own screen, Ghost has typed a boat, a berth and a time into a program called Harbour log and pressed Add arrival. Buttons above it say: I want to use it, and Close it." src="docs/pictures/window-dark.png">
 </picture>
 
 ## You see every change
@@ -30,6 +32,15 @@ Each edit appears as a diff. Point at a line, leave a comment and send it back, 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/pictures/changes-light.png">
   <img alt="The Changes tab with two edited files. A comment under one line asks: Name this number. What is 0.84?" src="docs/pictures/changes-dark.png">
+</picture>
+
+## It keeps going until it's done
+
+A goal too large for one task list gets a road map, with every stage and the time it took. When a stage drags on, Ghost is told to finish it and move on. Click **I'm sleeping**, and it works by itself until everything is done, within the spending limit you set. A new version of Ghost doesn't end the work either: it stops at a safe point, updates, and carries on.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/pictures/road-light.png">
+  <img alt="Ghost turns the tide clock into a display for the harbour office. The road map shows two of five stages done, with their times, and the tasks of the third. Below it says: Ghost keeps working until all is done." src="docs/pictures/road-dark.png">
 </picture>
 
 ## It asks when it matters
@@ -54,7 +65,7 @@ You choose how much it may do alone, and switch at any time with Shift+Tab.
 - **GitHub.** Open a pull request, let Ghost fix its failed checks, or hand it an issue.
 - **Talk to it while it works.** Just send a message. It finishes its thought, reads you before its next step, and goes on from there.
 - **Background commands.** Servers and long builds keep running, and Ghost picks the work up again when one ends.
-- **"I'm sleeping".** One click, and Ghost keeps going by itself until everything is finished, within the spending limit you set. You find a report when you're back.
+- **A report when you wake up.** After a night of work it says what is done, what it decided for you, and what is left.
 - **Its own web search,** free and without another key. It asks several sources, reads the best pages and quotes the parts that matter, with address and date.
 - **Tells you when it's done.** A Windows notification comes when work is finished or something needs you. Short questions can be answered right there.
 - **Review without losing your place.** Changed words stand out inside a line, and you tick off the files you've looked at.
@@ -67,7 +78,7 @@ You choose how much it may do alone, and switch at any time with Shift+Tab.
 
 ## Install
 
-1. Download `Ghost_0.1.3_x64-setup.exe` from the [latest release](https://github.com/Gh0st2222/ghost-harness/releases/latest) and run it. It installs for your user only. The installer isn't signed, so Windows may warn about an unknown publisher. After that, Ghost tells you about new versions and updates itself with one click.
+1. Download `Ghost_0.1.4_x64-setup.exe` from the [latest release](https://github.com/Gh0st2222/ghost-harness/releases/latest) and run it. It installs for your user only. The installer isn't signed, so Windows may warn about an unknown publisher. After that, Ghost tells you about new versions and updates itself with one click.
 2. Choose where your models come from and paste your key. For OpenCode you create one in its Console, under API keys. Ghost keeps it in Windows Credential Manager.
 3. If DeepSeek is refused on OpenCode, switch on the Global region in the Console, under Settings, Privacy.
 4. Choose a project folder and say what you want.
@@ -76,7 +87,7 @@ Needs 64-bit Windows, tested on Windows 11. With [Git](https://git-scm.com) inst
 
 ## Good to know
 
-- **Early version.** The tests use a scripted model that plays the part of DeepSeek and of the other services. Day to day, Ghost has been used with DeepSeek on OpenCode Go. The pictures above show the real app with that model.
+- **Early version.** The tests use a scripted model that plays the part of DeepSeek and of the other services. Day to day, Ghost has been used with DeepSeek on OpenCode Go. The pictures above show the real app with the scripted model, and the stage times in the road map are filled in.
 - **Your data** stays in `.ghost` in your user folder. What Ghost reads for a task goes to the model provider you chose, and to the sites and servers the task uses.
 - **It isn't a sandbox.** Ghost asks before it reads files that usually hold secrets, but a script in your project can still get at them.
 - Some apps, mostly games, ignore input from the background. Programs that run as administrator and password managers are off limits.

@@ -4,6 +4,7 @@
   const u = $derived(app.update);
   const f = $derived(u.found);
   const n = $derived(app.sessions.filter((s) => s.running).length);
+  const asks = $derived(app.sessions.find((s) => s.running && s.waiting));
   const mb = (b: number) => (b / 1e6).toFixed(1);
   const part = $derived(f ? Math.min(1, u.done / f.size) : 0);
   const grab = (e: HTMLElement) => e.focus();
@@ -24,18 +25,19 @@
       <h2>Ghost {f.version} is out</h2>
       <p>You have {app.version}. Your sessions, settings and keys stay.</p>
       {#if f.notes.trim()}<div class="notes md select" onclick={link}>{@html render(f.notes)}</div>{/if}
+      {#if u.installed && n && !u.doing}<p>Ghost is working. It can come to a safe point, update itself in about a minute and then carry on{app.sessions.some((s) => s.running && s.away) ? ', also while you sleep' : ''}.</p>{/if}
       {#if u.error}<p class="bad" role="alert">{u.error}</p>{/if}
       {#if u.doing === 'loading' || u.doing === 'leaving'}
         <div class="bar" role="progressbar" aria-label="Download" aria-valuenow={Math.round(part * 100)}><i style:transform="scaleX({u.doing === 'leaving' ? 1 : part})"></i></div>
         <div class="acts"><span>{u.doing === 'leaving' ? 'Ghost closes and comes back in a moment' : `${mb(u.done)} of ${mb(f.size)} MB`}</span>{#if u.doing === 'loading'}<button class="btn quiet" onclick={() => app.do('update_cancel')}>Cancel</button>{/if}</div>
       {:else if u.doing === 'waiting'}
-        <div class="acts"><span>Downloaded. Ghost updates as soon as the work is done.</span><button class="btn quiet" onclick={() => app.do('update_cancel')}>Cancel</button></div>
+        <div class="acts"><span>{#if asks}Downloaded. First answer the question in “{asks.title}”.{:else}Downloaded. Ghost brings {n > 1 ? 'the sessions' : 'its work'} to a safe point first.{/if}</span><button class="btn quiet" onclick={() => app.do('update_cancel')}>Cancel</button></div>
       {:else}
         <div class="acts">
           {#if !u.installed}
             <button class="btn main" use:grab onclick={() => app.do('open_link', { url: f.page })}>Open its page</button>
           {:else if n}
-            <button class="btn main" use:grab onclick={() => go(true)}>Update when the work is done</button>
+            <button class="btn main" use:grab onclick={() => go(true)}>Update, then carry on</button>
             <button class="btn danger" onclick={() => go(false)}>Stop and update now</button>
           {:else}
             <button class="btn main" use:grab onclick={() => go(false)}>Update now</button>

@@ -11,7 +11,7 @@ use crate::util::{clip, home, id, now_ms};
 use crate::undo::{self, Other, Touch};
 use crate::check::{self, Problem};
 use crate::types::{self, Types};
-use crate::{git, instructions, mcp, perm};
+use crate::{git, instructions, mcp, perm, road};
 use ghost_browser::Browser;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -46,7 +46,7 @@ pub enum Kind {
     Output { call: String, text: String },
     /// One step of a helper.
     Helper { call: String, text: String },
-    Plan { steps: Vec<PlanItem> },
+    Plan { steps: Vec<PlanItem>, stages: Vec<road::Stage> },
     Ask { ask: Ask },
     Answered { ask: String },
     Queue { messages: Vec<Value> },
@@ -54,8 +54,11 @@ pub enum Kind {
     Processes { list: Vec<Value> },
     /// The agent was asked to stop at the next safe point, or no longer.
     Winding { on: bool },
-    Screen { app: String, title: String },
-    /// A base64 JPEG of the attached window.
+    /// The window the agent uses, or an empty name for none. `hidden` when it is on the hidden screen.
+    Screen { app: String, title: String, window: isize, hidden: bool },
+    /// The windows of this session's programs on the hidden screen.
+    Windows { list: Vec<ghost_screen::WindowInfo> },
+    /// A base64 JPEG of the window that is shown.
     ScreenFrame { data: String },
     Browser { live: ghost_browser::Live },
     Ended { ok: bool },
@@ -125,6 +128,14 @@ pub struct Live {
     screen: OnceLock<ghost_screen::Screen>,
     /// Windows the user allowed in this session.
     pub apps: Mutex<HashSet<isize>>,
+    /// Programs it opened on the hidden screen itself, not through a command.
+    pub opened: Mutex<HashSet<u32>>,
+    /// What is on the hidden screen, as the interface knows it.
+    windows: Mutex<Vec<ghost_screen::WindowInfo>>,
+    /// Somebody looks after `windows`.
+    minded: AtomicBool,
+    /// The hidden window the user looks at. None for the one the agent uses.
+    view: Mutex<Option<isize>>,
     /// Sites the user allowed after the model had seen a secret.
     pub sites: Mutex<HashSet<String>>,
     /// Files the model has seen, with their time stamp then.
@@ -160,6 +171,27 @@ struct Wind {
     away: Option<history::Away>,
     /// They changed their mind, and the agent has to hear it.
     off: bool,
+    /// It only stops for a new version of Ghost, and goes on after that.
+    update: bool,
+}
+
+/// A session that made room for an update and goes on afterwards.
+#[derive(Serialize, serde::Deserialize, Clone, Debug)]
+pub struct Paused {
+    pub session: String,
+    pub away: Option<history::Away>,
+}
+
+pub use ghost_screen::close_hidden;
+
+/// When this program was put here. Tells an update apart from a new start.
+fn build() -> u64 {
+    std::env::current_exe().and_then(|e| e.metadata()?.modified()).ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs())
+}
+
+/// Where the sessions wait while a new version is installed.
+fn paused_file() -> PathBuf {
+    crate::util::home().join("paused.json")
 }
 
 /// What has to be remembered while the user is asleep.
@@ -202,6 +234,7 @@ const STRETCH: Duration = Duration::from_secs(9000);
 
 const WIND_DOWN: &str = "\n\n[Ghost: the user wants you to stop soon, at a safe point. Bring what you're doing into a working state in as few steps as possible, and don't begin anything new. Stop background commands and programs that nobody needs. Leave the open steps of your task list open. Then say in a few sentences where things stand, what is unfinished and what comes next.]";
 const WIND_DOWN_NOW: &str = "\n\n[Ghost: the user is still waiting for you to stop. Make at most the few calls that keep something from being broken, then write where things stand.]";
+const WIND_UPDATE: &str = "\n\n[Ghost: the user wants to update the app now. It closes, starts again by itself about a minute later, and then sends you on, so this is only a short break. Bring what you're doing to a point where nothing is lost, in as few steps as possible, and don't begin anything new. Background commands and programs you started end with the app: stop them properly if they need that. Leave the open steps of your task list open. Then stop with one or two sentences: where you are, and what has to be started again.]";
 const WIND_UP: &str = "\n\n[Ghost: the user changed their mind. You don't need to stop. Go on with your work as before.]";
 /// Steps until the second reminder, and until it ends either way.
 const WIND_STEPS: (usize, usize) = (10, 18);
@@ -278,7 +311,7 @@ impl Live {
         self.session.lock().unwrap().meta.mode
     }
     pub fn screen(&self) -> &ghost_screen::Screen {
-        self.screen.get_or_init(ghost_screen::Screen::new)
+        self.screen.get_or_init(Default::default)
     }
     pub fn seen(&self, p: &Path) {
         let t = std::fs::metadata(p).and_then(|m| m.modified()).ok();
@@ -331,6 +364,8 @@ pub struct Engine {
     models: RwLock<Vec<Model>>,
     pub provider: Provider,
     live: Mutex<HashMap<String, Arc<Live>>>,
+    /// Sessions that stopped to make room for an update.
+    paused: Mutex<Vec<Paused>>,
     sink: Sink,
     pub browser: Browser,
     pub search: crate::search::Search,
@@ -377,6 +412,7 @@ impl Engine {
             search: Default::default(),
             types: Default::default(),
             shadows: Default::default(),
+            paused: Default::default(),
             servers: Default::default(),
         })
     }
@@ -504,6 +540,10 @@ impl Engine {
             shells: Default::default(),
             screen: OnceLock::new(),
             apps: Default::default(),
+            opened: Default::default(),
+            windows: Default::default(),
+            minded: Default::default(),
+            view: Default::default(),
             sites: Default::default(),
             files: Default::default(),
             unchecked: Default::default(),
@@ -541,7 +581,7 @@ impl Engine {
         meta.tools.clear();
         let asks: Vec<Ask> = l.asks.lock().unwrap().values().map(|a| a.0.clone()).collect();
         let queue: Vec<Value> = l.queue.lock().unwrap().iter().map(waiting).collect();
-        Ok(json!({"meta": meta, "entries": s.entries.iter().map(Entry::plain).collect::<Vec<_>>(), "running": l.running.load(Ordering::SeqCst), "asks": asks, "queue": queue, "processes": l.processes(), "winding": winding}))
+        Ok(json!({"meta": meta, "entries": s.entries.iter().map(Entry::plain).collect::<Vec<_>>(), "running": l.running.load(Ordering::SeqCst), "asks": asks, "queue": queue, "processes": l.processes(), "winding": winding, "windows": *l.windows.lock().unwrap()}))
     }
 
     pub fn list(&self) -> Vec<Value> {
@@ -593,6 +633,8 @@ impl Engine {
         (meta.created, meta.updated) = (now_ms(), now_ms());
         (meta.pinned, meta.archived, meta.unfinished, meta.away, meta.total) = (false, false, None, None, Usage::default());
         meta.plan.clear();
+        meta.stages = road::at(&entries, &meta.stages);
+        road::tick(&mut meta.stages, false);
         let (from, to) = (history::dir(id_).join("images"), history::dir(&meta.id).join("images"));
         std::fs::create_dir_all(&to)?;
         // Each session owns its pictures, so deleting one leaves the other whole.
@@ -746,6 +788,7 @@ impl Engine {
             return Ok("The user isn't asleep, so this isn't needed. End with your answer as usual.".into());
         };
         let (requests, running) = (self.requests(l), self.still_running(l));
+        let stages = l.peek(|s| s.meta.stages.clone());
         let mut n = l.night.lock().unwrap();
         let some = |l: &[String]| l.iter().take(8).map(|t| clip(t, 200)).collect::<Vec<_>>().join("; ");
         if !blocked && !n.closing {
@@ -755,6 +798,9 @@ impl Engine {
             if !open.is_empty() {
                 return Err(format!("Your task list still has open steps: {}. Do them. If one no longer applies, take it out with plan. If only the user can solve what is left, call finish with state blocked.", some(&open)));
             }
+            if road::open(&stages) {
+                return Err(format!("Your road map isn't finished: {}\nGo on with the next stage: set the finished one to done and start its task list with plan. If a stage no longer belongs to the goal, take it out.", road::lines(&stages)));
+            }
         }
         if !n.looked && !n.closing {
             n.looked = true;
@@ -763,6 +809,9 @@ impl Engine {
                 out.push_str(&format!("\nTheir goal: {}\n", away.goal));
             }
             out.push_str(&format!("\nWhat they asked for in this session:\n{requests}\n"));
+            if road::open(&stages) {
+                out.push_str(&format!("\nYour road map: {}\n", road::lines(&stages)));
+            }
             if !running.is_empty() {
                 out.push_str(&format!("\nStill running. Stop what nobody needs:\n{}\n", running.join("\n")));
             }
@@ -792,13 +841,27 @@ impl Engine {
         if let Some(w) = why {
             out.push_str(&format!("\n{w}\n"));
         }
-        if !open.is_empty() {
-            out.push_str(&format!("\nOpen steps of your task list:\n{}\n", open.join("\n")));
+        out.push_str(&self.where_it_is(l, &open));
+        if !goal.is_empty() && l.peek(|s| s.meta.stages.is_empty()) {
+            out.push_str("\nIf the way to the goal takes several task lists, send the whole road as `stages` with plan before you go on.\n");
         }
         if !running.is_empty() {
             out.push_str(&format!("\nStill running in the background:\n{}\n", running.join("\n")));
         }
         out.push_str("\n- If anything is still missing for that, unfinished or untested, go on with it now.\n- Don't ask them anything. Decide what can be changed later yourself and note it for your report. Leave what only they may decide, and go on with the rest.\n- Stay with what they asked for. Don't invent new work to keep busy.\n- When all of it is done and checked, call finish. If only they can solve what is left, call finish with state blocked.");
+        out
+    }
+
+    /// The road map and the open steps, for a message that sends the agent on.
+    fn where_it_is(&self, l: &Live, open: &[String]) -> String {
+        let mut out = String::new();
+        let stages = l.peek(|s| s.meta.stages.clone());
+        if !stages.is_empty() {
+            out.push_str(&format!("\nYour road map: {}\n", road::lines(&stages)));
+        }
+        if !open.is_empty() {
+            out.push_str(&format!("\nOpen steps of your task list:\n{}\n", open.join("\n")));
+        }
         out
     }
 
@@ -929,6 +992,14 @@ impl Engine {
         l.queue.lock().unwrap().push_back(Queued { text, images: shown, files });
         l.wakes.store(0, Ordering::SeqCst);
         l.held.store(false, Ordering::SeqCst);
+        // It had already stopped for an update. Until that begins, it works on, and is asked to stop again.
+        let paused = {
+            let mut all = self.paused.lock().unwrap();
+            all.iter().position(|p| p.session == l.id).map(|i| all.remove(i))
+        };
+        if let Some(away) = paused.and_then(|p| p.away) {
+            l.with(|s| s.meta.away = Some(away));
+        }
         {
             // They wrote, so they're there, and there is something new to do.
             let mut n = l.night.lock().unwrap();
@@ -961,13 +1032,10 @@ impl Engine {
         tokio::spawn(async move {
             let mut awake = me.settings().keep_awake.then(crate::util::stay_awake);
             me.emit(&l.id, Kind::Started);
+            l.with(|s| road::tick(&mut s.meta.stages, true));
             loop {
                 let ok = me.clone().turn(&l, &cancel).await;
-                // It has come to a safe point. Only something the user wrote starts it again.
-                if l.wind.lock().unwrap().take().is_some_and(|w| !w.off) {
-                    l.held.store(!l.has_mail(), Ordering::SeqCst);
-                    me.emit(&l.id, Kind::Winding { on: false });
-                }
+                me.wound_down(&l);
                 if awake.is_none() && l.peek(|s| s.meta.away.is_some()) {
                     awake = Some(crate::util::stay_awake());
                 }
@@ -975,10 +1043,14 @@ impl Engine {
                 if more() || me.goes_on(&l, &cancel).await {
                     continue;
                 }
+                // It was asked to stop while it waited for something.
+                me.wound_down(&l);
                 if let Some(s) = l.screen.get() {
                     s.rest().await;
                 }
+                l.with(|s| road::tick(&mut s.meta.stages, false));
                 l.held.fetch_or(cancel.is_cancelled(), Ordering::SeqCst);
+                me.send_meta(&l);
                 l.running.store(false, Ordering::SeqCst);
                 me.emit(&l.id, Kind::Ended { ok });
                 // Something that arrived in the last instant found it still running, so nobody else will start it.
@@ -988,6 +1060,7 @@ impl Engine {
                         l.night.lock().unwrap().again = Some(me.send_on(&l, None));
                     }
                     me.emit(&l.id, Kind::Started);
+                    l.with(|s| road::tick(&mut s.meta.stages, true));
                     continue;
                 }
                 break;
@@ -996,9 +1069,106 @@ impl Engine {
         true
     }
 
+    /// It has come to a safe point. Only something the user wrote starts it again, or the end of an update.
+    fn wound_down(&self, l: &Live) {
+        let Some(w) = l.wind.lock().unwrap().take().filter(|w| !w.off) else { return };
+        // A message that came in the last moment is worked on first. Then it's asked to stop again.
+        let stays = !l.has_mail();
+        l.held.store(stays, Ordering::SeqCst);
+        if w.update {
+            // It ended by itself before it heard of the update. While the user sleeps it's sent on all the same.
+            let ended = w.steps == 0 && w.away.is_none() && l.peek(|s| s.meta.plan.iter().all(|p| p.status == "done"));
+            if l.was_stopped() || ended {
+                // Nothing to go on with.
+            } else if stays {
+                self.paused.lock().unwrap().push(Paused { session: l.id.clone(), away: w.away });
+            } else if let Some(a) = w.away {
+                l.with(|s| s.meta.away = Some(a));
+            }
+        }
+        self.emit(&l.id, Kind::Winding { on: false });
+    }
+
+    // ---- making room for an update
+
+    /// Brings every session that works to a safe point. Can be called again and again until nothing runs.
+    pub fn pause_all(&self) {
+        let all: Vec<Arc<Live>> = self.live.lock().unwrap().values().filter(|l| l.is_running() && !l.winding() && !l.was_stopped()).cloned().collect();
+        for l in all {
+            let _ = self.wind(&l.id, true, true);
+        }
+    }
+
+    /// The update doesn't happen after all.
+    pub fn unpause_all(self: &Arc<Self>) {
+        let all: Vec<Arc<Live>> = self.live.lock().unwrap().values().filter(|l| l.wind.lock().unwrap().as_ref().is_some_and(|w| w.update && !w.off)).cloned().collect();
+        for l in all {
+            let _ = self.wind(&l.id, false, true);
+        }
+        let _ = std::fs::remove_file(paused_file());
+        for p in std::mem::take(&mut *self.paused.lock().unwrap()) {
+            self.carry_on(p, "The update didn't happen, so nothing has changed: what you left running still runs.");
+        }
+    }
+
+    /// Writes down who goes on after the update. Called right before the app makes way for the installer.
+    pub fn keep_paused(&self) -> anyhow::Result<()> {
+        let all = self.paused.lock().unwrap().clone();
+        if !all.is_empty() {
+            crate::config::write_atomic(&paused_file(), &serde_json::to_vec(&json!({"at": now_ms(), "from": env!("CARGO_PKG_VERSION"), "build": build(), "sessions": all}))?)?;
+        }
+        Ok(())
+    }
+
+    /// At the start of the app: sends the sessions on that made room for an update. An app that was simply closed left none.
+    pub fn resume_paused(self: &Arc<Self>) {
+        let Ok(text) = std::fs::read(paused_file()) else { return };
+        // Once only, whatever happens next.
+        let _ = std::fs::remove_file(paused_file());
+        let Ok(v) = serde_json::from_slice::<Value>(&text) else { return };
+        // Something went wrong if the update took this long. Then the user decides.
+        if now_ms() - v["at"].as_i64().unwrap_or(0) > 30 * 60_000 {
+            return;
+        }
+        let what = if v["from"] == env!("CARGO_PKG_VERSION") && v["build"] == build() { "The app started again, but the update didn't work.".to_string() } else { format!("The app was updated to version {} and has just started again.", env!("CARGO_PKG_VERSION")) };
+        for p in serde_json::from_value::<Vec<Paused>>(v["sessions"].clone()).unwrap_or_default() {
+            self.carry_on(p, &format!("{what} Background commands, programs and pages you had open have ended, so start again what you need."));
+        }
+    }
+
+    fn carry_on(self: &Arc<Self>, p: Paused, what: &str) {
+        let Ok(l) = self.open(&p.session) else { return };
+        if l.is_running() {
+            return;
+        }
+        let asleep = p.away.is_some();
+        l.with(|s| s.meta.away = p.away);
+        self.send_meta(&l);
+        let text = if asleep {
+            self.send_on(&l, Some(what))
+        } else {
+            let open: Vec<String> = l.peek(|s| s.meta.plan.iter().filter(|p| p.status != "done").map(|p| format!("- [{}] {}", p.status, clip(&p.text, 120))).collect());
+            format!("{what} The app sends this, not the user.\n{}\nGo on exactly where you stopped, until what the user asked for is done.", self.where_it_is(&l, &open))
+        };
+        {
+            let mut n = l.night.lock().unwrap();
+            (n.again, n.thought) = (Some(text), Some(Instant::now()));
+        }
+        l.held.store(false, Ordering::SeqCst);
+        self.start(&l);
+    }
+
     /// Lets the agent bring its work to a safe point and then stop. `on` false takes that back.
     pub fn wind_down(&self, session: &str, on: bool) -> anyhow::Result<()> {
+        self.wind(session, on, false)
+    }
+
+    fn wind(&self, session: &str, on: bool, update: bool) -> anyhow::Result<()> {
         let l = self.open(session)?;
+        // It is writing its report, so it stops anyway.
+        if update && on && l.night.lock().unwrap().done {
+            return Ok(());
+        }
         if !l.running.load(Ordering::SeqCst) {
             return Ok(());
         }
@@ -1008,14 +1178,19 @@ impl Engine {
                 (None, true) => {
                     let away = l.with(|s| s.meta.away.take());
                     *l.night.lock().unwrap() = Night::default();
-                    *wind = Some(Wind { steps: 0, away, off: false });
+                    *wind = Some(Wind { steps: 0, away, off: false, update });
                     // A long command moves to the background, so it doesn't have to be waited for.
                     l.steer.lock().unwrap().cancel();
                     None
                 }
                 (Some(w), true) if w.off => {
                     let away = l.with(|s| s.meta.away.take());
-                    *w = Wind { steps: 0, away, off: false };
+                    *w = Wind { steps: 0, away, off: false, update };
+                    None
+                }
+                // The user wants it to stop for good.
+                (Some(w), true) if w.update && !update => {
+                    (w.update, w.steps) = (false, 0);
                     None
                 }
                 (Some(w), false) if !w.off => {
@@ -1237,7 +1412,8 @@ impl Engine {
     async fn prepare(&self, l: &Live, cancel: &CancellationToken) {
         let (project, ready, model, copy) = {
             let s = l.session.lock().unwrap();
-            (PathBuf::from(&s.meta.project), !s.meta.system.is_empty(), s.meta.model.clone(), s.meta.copy.clone())
+            // A new version of Ghost can have new tools and other advice. Sending those costs one full reading of the history.
+            (PathBuf::from(&s.meta.project), !s.meta.system.is_empty() && s.meta.made == env!("CARGO_PKG_VERSION"), s.meta.model.clone(), s.meta.copy.clone())
         };
         if ready {
             return;
@@ -1258,6 +1434,7 @@ impl Engine {
         l.with(|s| {
             s.meta.system = system;
             s.meta.tools = defs;
+            s.meta.made = env!("CARGO_PKG_VERSION").into();
         });
     }
 
@@ -1383,10 +1560,19 @@ impl Engine {
             let list: Vec<String> = meta.plan.iter().map(|p| format!("- [{}] {}", p.status, clip(&p.text, 120))).collect();
             note.push_str(&format!("\nYour task list. If this message changes the work, update it with plan first:\n{}", list.join("\n")));
         }
+        let road = road::open(&meta.stages);
+        if !first && road {
+            note.push_str(&format!("\nYour road map: {}", road::lines(&meta.stages)));
+        }
         // A finished list belongs to the work before this message.
         if !meta.plan.is_empty() && meta.plan.iter().all(|p| p.status == "done") {
-            l.with(|s| s.meta.plan.clear());
-            self.emit(&l.id, Kind::Plan { steps: vec![] });
+            l.with(|s| {
+                s.meta.plan.clear();
+                if !road {
+                    s.meta.stages.clear();
+                }
+            });
+            self.emit(&l.id, Kind::Plan { steps: vec![], stages: if road { meta.stages.clone() } else { vec![] } });
             note.push_str("\nYour last task list was finished, so the app cleared it. If this message needs more than about three steps, start a new list with plan before you begin.");
         }
         if midway {
@@ -1510,6 +1696,9 @@ impl Engine {
                 if let Some(hint) = list_hint(open, unlisted) {
                     news.push_str(hint);
                 }
+                if let Some(hint) = l.with(|s| { road::tick(&mut s.meta.stages, true); road::drags(&mut s.meta.stages) }) {
+                    news.push_str(&format!("\n\n[Ghost: {hint}]"));
+                }
                 if let Some(note) = l.night.lock().unwrap().note.take() {
                     news.push_str(&note);
                 }
@@ -1529,7 +1718,7 @@ impl Engine {
                         if w.steps == 1 && !l.has_mail() {
                             *l.steer.lock().unwrap() = CancellationToken::new();
                         }
-                        news.push_str(if w.steps == 1 { WIND_DOWN } else if w.steps == WIND_STEPS.0 { WIND_DOWN_NOW } else { "" });
+                        news.push_str(if w.steps == 1 && w.update { WIND_UPDATE } else if w.steps == 1 { WIND_DOWN } else if w.steps == WIND_STEPS.0 { WIND_DOWN_NOW } else { "" });
                         over = w.steps >= WIND_STEPS.1;
                     }
                 }
@@ -1593,7 +1782,10 @@ impl Engine {
         let visual = |p: &String| Path::new(p).extension().is_some_and(|e| matches!(e.to_str(), Some("html" | "css" | "svg" | "svelte" | "tsx" | "jsx" | "vue")));
         let files: Vec<&String> = unchecked.iter().filter(|p| code(p)).collect();
         let open = if calls > 0 { open } else { vec![] };
-        if files.is_empty() && open.is_empty() && errors.is_empty() {
+        // Between two stages, with nothing left on the list, it is easy to forget that the road goes on.
+        let road = l.peek(|s| s.meta.stages.clone());
+        let road = if calls > 0 && open.is_empty() && road::open(&road) { road::lines(&road) } else { String::new() };
+        if files.is_empty() && open.is_empty() && errors.is_empty() && road.is_empty() {
             return None;
         }
         l.checked();
@@ -1607,6 +1799,9 @@ impl Engine {
         }
         if !open.is_empty() {
             out.push_str(&format!("\n- Open steps in your plan: {}. Finish them, or update the plan and say why they're left. If the user asked you to stop or pause, leave them open and just say where things stand.", open.iter().take(8).cloned().collect::<Vec<_>>().join("; ")));
+        }
+        if !road.is_empty() {
+            out.push_str(&format!("\n- Your road map isn't finished: {road}\n  If the request covers the next stage too, go on with it now. If the user wanted only this part or asked you to stop, leave it open and say what comes next."));
         }
         out.push_str(&format!(
             "\n- Compare the result with each requirement and limit in the original request:\n\n{}\n\nFix what doesn't match. If a check isn't possible, say so plainly. Then give the user your final answer in full, without mentioning this check: they don't see it.",
@@ -1840,6 +2035,13 @@ impl Engine {
         anyhow::ensure!(reply.text.len() > 80, "Condensing the conversation failed. Send a message to try again, or start a new session.");
         let last = t.entries.iter().rev().find_map(|e| if let Entry::User { text, auto: false, .. } = e { Some(text.clone()) } else { None }).unwrap_or_default();
         let mut text = format!("{}\n\n## The user's latest message, word for word\n\n{}", reply.text.trim(), clip(&last, 8000));
+        let (stages, plan) = l.peek(|s| (s.meta.stages.clone(), s.meta.plan.clone()));
+        if road::open(&stages) {
+            text.push_str(&format!("\n\n## Your road map, as the user sees it\n\n{}", road::lines(&stages)));
+        }
+        if plan.iter().any(|p| p.status != "done") {
+            text.push_str(&format!("\n\n## Your task list, as the user sees it\n\n{}", plan.iter().map(|p| format!("- [{}] {}", p.status, p.text)).collect::<Vec<_>>().join("\n")));
+        }
         // The pictures themselves are gone from here on, but not their files.
         let files: Vec<String> = t.entries.iter().filter_map(|e| if let Entry::User { files, .. } = e { Some(files.clone()) } else { None }).flatten().collect();
         if !files.is_empty() {
@@ -1914,12 +2116,14 @@ impl Engine {
             s.meta.plan.clear();
             s.meta.context = 0;
             s.meta.unfinished = None;
-            s.truncate_at(entry)
+            let cut = s.truncate_at(entry)?;
+            s.meta.stages = road::at(&s.entries, &s.meta.stages);
+            anyhow::Ok(cut)
         })?;
         l.files.lock().unwrap().clear();
         l.checked();
         let (text, images) = cut.into_iter().find_map(|e| if let Entry::User { text, images, files, .. } = e { Some((text, pictures(&images, &files))) } else { None }).unwrap_or_default();
-        Ok(json!({"text": text, "images": images, "restored": out.done, "kept": out.kept}))
+        Ok(json!({"text": text, "images": images, "stages": l.peek(|s| s.meta.stages.clone()), "restored": out.done, "kept": out.kept}))
     }
 
     /// What this session changed and can take back: since a message, in one turn, or altogether.
@@ -2092,8 +2296,10 @@ impl Engine {
 
     // ---- live view of the attached window
 
-    pub fn watch_screen(self: &Arc<Self>, session: &str, on: bool) -> anyhow::Result<()> {
+    /// `window` is one on the hidden screen. Without it, the one the agent uses is shown, or else the newest.
+    pub fn watch_screen(self: &Arc<Self>, session: &str, on: bool, window: Option<isize>) -> anyhow::Result<()> {
         let l = self.open(session)?;
+        *l.view.lock().unwrap() = window;
         if l.watching.swap(on, Ordering::SeqCst) || !on {
             return Ok(());
         }
@@ -2101,19 +2307,60 @@ impl Engine {
         tokio::spawn(async move {
             let mut last: Vec<u8> = vec![];
             while l.watching.load(Ordering::SeqCst) {
-                if let Some(s) = l.screen.get() {
-                    if let Ok(f) = s.frame(900_000.0).await {
-                        if f != last {
-                            use base64::Engine as _;
-                            me.emit(&l.id, Kind::ScreenFrame { data: base64::engine::general_purpose::STANDARD.encode(&f) });
-                            last = f;
-                        }
-                    }
+                let chosen = *l.view.lock().unwrap();
+                let mut frame = match l.screen.get().filter(|_| chosen.is_none()) {
+                    Some(s) => s.frame(900_000.0).await.ok(),
+                    None => None,
+                };
+                let one = chosen.or_else(|| l.windows.lock().unwrap().first().map(|w| w.id));
+                if let (None, Some(id)) = (&frame, one) {
+                    frame = tokio::task::spawn_blocking(move || ghost_screen::hidden_frame(id, 900_000.0)).await.ok().and_then(Result::ok);
+                }
+                if let Some(f) = frame.filter(|f| *f != last) {
+                    use base64::Engine as _;
+                    me.emit(&l.id, Kind::ScreenFrame { data: base64::engine::general_purpose::STANDARD.encode(&f) });
+                    last = f;
                 }
                 tokio::time::sleep(Duration::from_millis(110)).await;
             }
         });
         Ok(())
+    }
+
+    /// The windows on the hidden screen that belong to this session's programs, or to no session that is known.
+    pub async fn hidden_windows(&self, l: &Live) -> Vec<ghost_screen::WindowInfo> {
+        let all = tokio::task::spawn_blocking(ghost_screen::hidden_windows).await.unwrap_or_default();
+        if all.is_empty() {
+            return all;
+        }
+        let pids = |l: &Live| l.shells.pids().into_iter().chain(l.opened.lock().unwrap().iter().copied()).collect::<HashSet<u32>>();
+        let mine = pids(l);
+        let others: HashSet<u32> = self.live.lock().unwrap().values().filter(|o| o.id != l.id).flat_map(|o| pids(o)).collect();
+        all.into_iter().filter(|w| mine.contains(&w.pid) || !others.contains(&w.pid)).collect()
+    }
+
+    /// Keeps the interface informed about the hidden screen while something of this session can be there.
+    pub fn watch_hidden(self: &Arc<Self>, l: &Arc<Live>) {
+        if l.minded.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let (me, live) = (self.clone(), Arc::downgrade(l));
+        tokio::spawn(async move {
+            while let Some(l) = live.upgrade() {
+                let now = me.hidden_windows(&l).await;
+                let same = l.windows.lock().unwrap().iter().map(|w| (w.id, &w.title)).eq(now.iter().map(|w| (w.id, &w.title)));
+                if !same {
+                    *l.windows.lock().unwrap() = now.clone();
+                    me.emit(&l.id, Kind::Windows { list: now.clone() });
+                }
+                if now.is_empty() && !l.is_running() && !l.shells.all().iter().any(|p| p.busy()) {
+                    l.minded.store(false, Ordering::SeqCst);
+                    return;
+                }
+                drop(l);
+                tokio::time::sleep(Duration::from_millis(1000)).await;
+            }
+        });
     }
 
     pub async fn release_screen(&self, session: &str) -> anyhow::Result<()> {
@@ -2122,7 +2369,7 @@ impl Engine {
             s.release().await;
         }
         l.apps.lock().unwrap().clear();
-        self.emit(&l.id, Kind::Screen { app: String::new(), title: String::new() });
+        self.emit(&l.id, Kind::Screen { app: String::new(), title: String::new(), window: 0, hidden: false });
         Ok(())
     }
 

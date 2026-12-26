@@ -34,7 +34,7 @@ async function connect() {
     await sleep(150);
     try {
       const p = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((x) => x.type === 'page');
-      if (!p) continue;
+      if (!p || p.url === 'about:blank') continue; // A question to the page before the real one is lost.
       const s = new WebSocket(p.webSocketDebuggerUrl); await new Promise((ok, no) => { s.onopen = ok; s.onerror = no; });
       s.onmessage = ({ data }) => { const m = JSON.parse(data); if (m.id) wait.get(m.id)?.(m.result); };
       ws = s; await js('1'); return;
@@ -48,7 +48,7 @@ const until = async (what, ms = 30000) => { const end = Date.now() + ms; while (
 const click = (text) => js(`[...document.querySelectorAll('button')].find(b => b.textContent.includes(${JSON.stringify(text)}))?.click()`);
 const has = (text) => `document.body.textContent.includes(${JSON.stringify(text)})`;
 const shot = async (name) => { await sleep(250); writeFileSync(`${dir}/${name}.png`, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')); };
-const pids = () => execFileSync('powershell', ['-NoProfile', '-Command', `Get-Process ghost-app,Ghost_99* -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '${dir}\\*' } | ForEach-Object { $_.Id }; exit 0`], { encoding: 'utf8' }).split(/\s+/).filter(Boolean).map(Number);
+const pids = (names = 'ghost-app,Ghost_99*') => execFileSync('powershell', ['-NoProfile', '-Command', `Get-Process ${names} -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '${dir}\\*' } | ForEach-Object { $_.Id }; exit 0`], { encoding: 'utf8' }).split(/\s+/).filter(Boolean).map(Number);
 const fake = spawn('node', ['tests/fake-model.mjs', String(model)], { env: { ...process.env, FAKE_DELAY: '30' } });
 try {
   check('the first version installs', spawnSync(setup, ['/S'], { env }).status === 0);
@@ -63,21 +63,40 @@ try {
   digest = sha; slow = 60; await js("document.querySelector('.veil').click()"); await click('Settings'); await until("document.querySelector('[aria-label=Settings]')"); await click('Agent'); await click('Show it');
   await js("window.__TAURI_INTERNALS__.invoke('update_look')"); await click('Update now'); await until("document.querySelector('[role=progressbar]')"); await sleep(500); await shot('u4-loading');
   await click('Cancel'); await until("[...document.querySelectorAll('button')].some(b => b.textContent === 'Update now')"); check('the download can be cancelled', true);
-  // While work is running.
-  slow = 0; await js("document.querySelector('.veil').click()"); await js("document.querySelector('#prompt').focus()"); await send('Input.insertText', { text: '[jobs] Start the long build' });
-  await js("document.querySelector('.go[aria-label=Send]').click()"); await until("document.querySelector('.go[aria-label=Stop]')");
-  await click('Ghost 99.1.0 is out'); await until(has('Update when the work is done')); await shot('u5-busy'); await click('Update when the work is done'); await until(has('as soon as the work is done')); check('it waits for the work', pids().length === 1);
-  const first = pids()[0]; writeFileSync(`${app}\\skills\\INDEX.md`, 'old');
-  await js("window.__TAURI_INTERNALS__.invoke('update_cancel')"); await sleep(300);
-  await click('Stop and update now');
-  const end = Date.now() + 60000; let second;
-  while (Date.now() < end) { const p = pids(); second = p.find((x) => x !== first); if (!p.includes(first) && p.length === 1 && readFileSync(`${app}\\skills\\INDEX.md`, 'utf8') !== 'old') break; await sleep(300); }
-  check('the files were replaced', readFileSync(`${app}\\skills\\INDEX.md`, 'utf8') !== 'old');
-  await connect(); await until("document.querySelector('.shell')"); await until(has('Start the long build')); check('Ghost is back, with its session', true); await shot('u6-back');
+  // While work is running. It can be called off, and then the work goes on.
+  const prompt = async (text) => { await js("document.querySelector('.veil')?.click()"); await js("document.querySelector('#prompt').focus()"); await send('Input.insertText', { text }); await js("document.querySelector('.go[aria-label=Send]').click()"); await until("document.querySelector('.go[aria-label=Stop]')"); };
+  slow = 0; await prompt('[busy] Watch the harbour');
+  await click('Ghost 99.1.0 is out'); await until(has('Update, then carry on')); await shot('u5-busy'); await click('Update, then carry on'); await until(has('to a safe point first')); check('it waits for a safe point', pids().length === 1); await shot('u6-waiting');
+  await js("window.__TAURI_INTERNALS__.invoke('update_cancel')"); await until(has('Update, then carry on')); check('it can be called off', !(await js(has('to a safe point first'))));
+  await js("document.querySelector('.veil').click()"); await click('Stop'); await js("document.querySelector('.go[aria-label=Stop]')?.click()"); await until("document.querySelector('.go[aria-label=Send]')");
+  // One session works through the night, one doesn't. Both go on after the update.
+  await click('New session'); await prompt('[asleep] Wait for the sea'); await js("window.__TAURI_INTERNALS__.invoke('sessions').then(s => window.__TAURI_INTERNALS__.invoke('set_away', { id: s.find(x => x.running).id, limit: 0, goal: 'the tide is in' }))");
+  await click('New session'); await prompt('[update] Build a cart');
+  await click('Ghost 99.1.0 is out'); await until(has('Update, then carry on')); await shot('u7-night');
+  // While the installer swaps the files, one can be missing for a moment. It's over when Ghost itself runs again.
+  const text = (f) => { try { return readFileSync(`${app}\\${f}`, 'utf8'); } catch { return ''; } };
+  const replaced = async (start) => {
+    const first = pids()[0]; writeFileSync(`${app}\\skills\\INDEX.md`, 'old'); await start();
+    for (const end = Date.now() + 90000; Date.now() < end; await sleep(300)) { const p = pids('ghost-app'); if (p.length === 1 && p[0] !== first) break; }
+    const list = text('files.txt').split('\n').filter(Boolean); check(`the files were replaced, and all ${list.length} are there`, list.length > 100 && !['', 'old'].includes(text('skills\\INDEX.md')) && list.every((f) => existsSync(`${app}\\${f}`))); await connect(); await send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false }); await until("document.querySelector('.shell')");
+  };
+  await replaced(() => click('Update, then carry on'));
+  await until(has('Ghost was updated and carries on')); await shot('u8-back'); check('Ghost is back and carries on', true); check('it is noted only once', !existsSync(`${home}/paused.json`));
+  const logs = () => readdirSync(`${home}/sessions`).map((d) => readFileSync(`${home}/sessions/${d}/log.jsonl`, 'utf8')).join('\n');
+  for (const end = Date.now() + 60000; Date.now() < end && !(logs().includes('The wheels are painted.') && logs().includes('The tide is in.')); await sleep(300));
+  check('the work was finished', logs().includes('The wheels are painted.')); check('so was that of the night', logs().includes('The tide is in.'));
+  await sleep(1500); // The end of a turn is written after its last message.
+  const busy = readdirSync(`${home}/sessions`).map((d) => readFileSync(`${home}/sessions/${d}/log.jsonl`, 'utf8')).find((l) => l.includes('Watch the harbour'));
+  check('what was stopped stays stopped', !busy.includes('has just started again') && (await js("window.__TAURI_INTERNALS__.invoke('sessions').then(s => s.filter(x => x.running).length)")) === 0);
+  // Once more, with nothing running.
+  await until(has('Ghost 99.1.0 is out')); await click('Ghost 99.1.0 is out'); await until("[...document.querySelectorAll('button')].some(b => b.textContent === 'Update now')"); await replaced(() => click('Update now'));
+  await sleep(1500); check('and nothing starts by itself', (await js("window.__TAURI_INTERNALS__.invoke('sessions').then(s => s.filter(x => x.running).length)")) === 0);
+  const wrong = JSON.parse(await (await fetch(`http://127.0.0.1:${model}/problems`)).text()); check('the model saw what it should: ' + wrong.join(' / '), !wrong.length);
   tag = 'v0.0.1'; await js("window.__TAURI_INTERNALS__.invoke('update_look')"); await sleep(400); check('nothing newer, nothing shown', !(await js(has('is out'))));
 } catch (e) { check(e.message, false); }
 finally {
   for (const p of pids()) try { process.kill(p); } catch {}
+  for (let i = 0; i < 40 && pids('ghost-app,Ghost_99*,msedgewebview2').length; i++) await sleep(250);
   fake.kill(); hub.closeAllConnections(); hub.close();
   spawnSync('reg', ['delete', key, '/f'], { env });
   console.log(`${bad} problems`); process.exit(bad ? 1 : 0);

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/ghost-core", "crates/ghost-screen", "crates/ghost-browser", "crates/ghost-cli", "crates/ghost-setup", "app/src-tauri"]
 
 [workspace.package]
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 rust-version = "1.95"
 

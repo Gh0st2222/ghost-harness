@@ -22,6 +22,8 @@
   function said(text: string): { icon: string; text: string } {
     const jobs = [...text.matchAll(/^Background command "(.*)" \(sh_\w+\) (?:ended with exit code (-?\d+)|was stopped)/gm)];
     if (jobs.length) return { icon: 'terminal', text: jobs.map((j) => `“${j[1]}” ${j[2] === '0' ? 'finished' : j[2] ? `ended with exit code ${j[2]}` : 'was stopped'}`).join(', ') };
+    if (text.includes('The app was updated to')) return { icon: 'check', text: 'Ghost was updated and carries on' };
+    if (/The app started again, but|The update didn.t happen/.test(text)) return { icon: 'check', text: 'There was no update, so Ghost carries on' };
     const night = text.split('Ghost stopped working by itself: ')[1];
     if (night) return { icon: 'moon', text: `Ghost stopped working by itself: ${night.replace('</ghost>', '').trim()}` };
     if (text.includes('The user is asleep')) return { icon: 'moon', text: 'You’re asleep, so Ghost went on by itself' };
@@ -40,8 +42,8 @@
         t = undefined;
         now(e.id).user = e;
       } else if (e.type === 'user') {
-        // Each round while you sleep has its own time, cost and changes.
-        if (t?.end && e.text.includes('The user is asleep')) t = undefined;
+        // Each round while you sleep, and what follows an update, has its own time, cost and changes.
+        if (t?.end && /The user is asleep|^<ghost>\nThe (app|update) /.test(e.text)) t = undefined;
         now(e.id).parts.push({ k: 'note', id: e.id, ...said(e.text) });
       }
       else if (e.type === 'assistant') {

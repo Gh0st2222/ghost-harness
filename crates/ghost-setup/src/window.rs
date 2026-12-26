@@ -306,7 +306,8 @@ impl App {
                 let _ = InvalidateRect(Some(c), None, true);
             }
             let first = if act.is_empty() { OTHER } else { ACT };
-            if !(act.is_empty() && other.is_empty()) {
+            // In a test the focus would bring the window to the front, and what the user types would press its buttons.
+            if !(act.is_empty() && other.is_empty() || self.place.test && std::env::var_os("GHOST_QUIET").is_some()) {
                 let _ = SetFocus(Some(self.control(first)));
             }
             let _ = InvalidateRect(Some(self.window), None, false);

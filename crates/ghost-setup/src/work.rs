@@ -287,7 +287,7 @@ fn shift(from: &Path, to: &Path) -> anyhow::Result<()> {
     for i in 0.. {
         match std::fs::rename(from, to) {
             Ok(()) => return Ok(()),
-            Err(_) if i < 15 => std::thread::sleep(Duration::from_millis(200)),
+            Err(_) if i < 50 => std::thread::sleep(Duration::from_millis(200)),
             Err(_) => bail!("{} is in use. Close the program that has it open and try again", from.display()),
         }
     }
@@ -424,15 +424,25 @@ pub fn remove(place: &Place, dir: &Path, data: bool, step: &mut dyn FnMut(f32, &
     for i in 0.. {
         match std::fs::remove_file(&app) {
             Ok(()) => break,
-            Err(_) if i < 15 => std::thread::sleep(Duration::from_millis(200)),
+            Err(_) if i < 50 => std::thread::sleep(Duration::from_millis(200)),
             Err(_) => bail!("{} is in use. Close Ghost and try again", app.display()),
         }
     }
     let mut left = vec![];
+    // Patience for a virus scanner that still looks at a file, but not for each of many files.
+    let patient = std::time::Instant::now() + Duration::from_secs(10);
+    let gone = |p: &Path| loop {
+        match std::fs::remove_file(p) {
+            Ok(()) => break true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break true,
+            Err(_) if std::time::Instant::now() < patient => std::thread::sleep(Duration::from_millis(200)),
+            Err(_) => break false,
+        }
+    };
     for (i, n) in names.iter().enumerate() {
         step(i as f32 / names.len() as f32 * 0.8, n);
         let p = dir.join(n);
-        if p.exists() && std::fs::remove_file(&p).is_err() {
+        if !gone(&p) {
             left.push(*n);
         }
         // Folders go as soon as they are empty.

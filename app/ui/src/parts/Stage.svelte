@@ -21,7 +21,7 @@
     { id: 'changes', name: 'Changes', lit: false, n: changed },
     ...(git || app.stage === 'github' ? [{ id: 'github' as Stage, name: 'GitHub', lit: false }] : []),
     { id: 'browser', name: 'Browser', lit: using.has('browser') },
-    { id: 'screen', name: 'Window', lit: !!live.screen.app && live.running },
+    { id: 'screen', name: 'Window', lit: (!!live.screen.app && live.running) || live.windows.length > 0 },
     { id: 'terminal', name: 'Terminal', lit: false },
     ...(live.processes.length || app.stage === 'jobs' ? [{ id: 'jobs' as Stage, name: 'Background', lit: live.processes.some(busy) }] : []),
   ]);

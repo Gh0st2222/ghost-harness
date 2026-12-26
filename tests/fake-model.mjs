@@ -60,7 +60,7 @@ const scenarios = {
   ],
   window: [
     { calls: [call('screen', { action: 'apps' })] },
-    { calls: [call('screen', { action: 'launch', app: process.env.GHOST_TARGET ?? 'no-test-window-given', args: `"${process.env.GHOST_TARGET}.log"` })] },
+    { calls: [call('screen', { action: 'launch', on_screen: true, app: process.env.GHOST_TARGET ?? 'no-test-window-given', args: `"${process.env.GHOST_TARGET}.log"` })] },
     { expect: (r) => r.results[0].includes('field "Name"') && r.images === 1, calls: [call('screen', { action: 'type', element: 1, text: 'Ana' })] },
     { calls: [call('screen', { action: 'look' })] },
     { think: 'One more look.', calls: [call('screen', { action: 'drag', x: 60, y: 300, to_x: 500, to_y: 380 })] },
@@ -206,6 +206,42 @@ const scenarios = {
     { expect: (r) => r.results[0].includes('just went to sleep'), calls: [call('glob', { pattern: '*.txt' })] },
     { expect: (r) => r.results[0].includes('spending limit for this is reached'), calls: [call('glob', { pattern: '*.md' })] },
     { say: 'This must not be asked for.', expect: () => false },
+  ],
+  road: [
+    { calls: [call('plan', { stages: [{ text: 'Keep the time', status: 'doing' }, { text: 'Draw the face', status: 'todo' }, { text: 'Ring at noon', status: 'todo' }, { text: 'Ship it', status: 'todo' }], steps: [{ text: 'Count seconds', status: 'doing' }, { text: 'Count minutes', status: 'todo' }] })] },
+    { expect: (r) => r.results[0].includes('Noted. 2 left.') && r.results[0].includes('0 of 4 stages done. Left:') && r.results[0].includes('[doing] Keep the time'), calls: [call('shell', { command: 'Start-Sleep 3', about: 'Count seconds' })] },
+    { calls: [call('plan', { steps: [{ text: 'Count seconds', status: 'done' }, { text: 'Count minutes', status: 'done' }] })] },
+    { expect: (r) => r.results[0].includes('If the stage in progress is finished'), calls: [call('plan', { stages: [{ text: 'Keep the time', status: 'done' }, { text: 'Draw a round face', status: 'doing' }, { text: 'Ring at noon', status: 'todo' }, { text: 'Ship it', status: 'todo' }], steps: [{ text: 'Find a font', status: 'doing' }, { text: 'Draw the numbers', status: 'todo' }] })] },
+    { calls: [call('shell', { command: 'Start-Sleep 3', about: 'Find a font' })] },
+    { calls: [call('plan', { steps: [{ text: 'Find a font', status: 'done' }, { text: 'Draw the numbers', status: 'done' }] })] },
+    { say: 'The clock has a face.' },
+    { expect: (r) => r.last.includes('Automatic check') && r.last.includes("Your road map isn't finished: 1 of 4 stages done"), say: 'The clock keeps the time and has a face. The bell comes next.' },
+    { expect: (r) => r.last.startsWith('Go on') && r.last.includes('Your road map: 1 of 4 stages done') && r.last.includes('[doing] Draw a round face'), calls: [call('plan', { stages: ['Keep the time', 'Draw a round face', 'Ring at noon', 'Ship it'].map((text) => ({ text, status: 'done' })), steps: [{ text: 'Ring the bell', status: 'done' }] })] },
+    { say: 'The clock is shipped.' },
+  ],
+  desk: [
+    { calls: [call('shell', { command: '& $env:GHOST_TARGET "$env:GHOST_TARGET.1.log"; "opened"', about: 'Open the form' })] },
+    { expect: (r) => /opened/.test(r.results[0]) && /ghosttarget/i.test(r.results[0]), calls: [call('shell', { command: 'Start-Sleep 2', about: 'Wait for it' })] },
+    { calls: [call('screen', { action: 'apps' })] },
+    { expect: (r) => /\d+: ghosttarget "Ghost test target", on your hidden screen/.test(r.results[0]), calls: (r) => [call('screen', { action: 'attach', window: +(r.results[0].match(/(\d+): ghosttarget/) ?? [])[1] })] },
+    { expect: (r) => r.results[0].includes('field "Name"') && r.images === 1, calls: [call('screen', { action: 'type', element: 1, text: 'Ana' })] },
+    { calls: [call('screen', { action: 'launch', app: process.env.GHOST_TARGET ?? 'none', args: `"${process.env.GHOST_TARGET}.2.log" cover` })] },
+    { expect: (r) => r.results[0].includes('Ghost test cover') && r.images === 1, calls: [call('shell', { command: 'Start-Process https://example.com', about: 'Open a page' })] },
+    { expect: (r) => r.results[0].includes('on_screen: true'), say: 'Both windows are open.' },
+  ],
+  update: [
+    { calls: [call('plan', { steps: [{ text: 'Cut the wheels', status: 'doing' }, { text: 'Paint them', status: 'todo' }] }), call('shell', { command: 'Start-Sleep -Seconds 5; "cut"', about: 'Cut the wheels' })] },
+    { expect: (r) => r.results[1].includes('wants to update the app now'), say: 'The wheels are cut. Painting comes next.' },
+    { expect: (r) => r.last.includes('Paint them') && (r.last.includes('was updated to') || r.last.includes("update didn't")) && r.last.includes('Go on exactly where you stopped'), calls: [call('plan', { steps: [{ text: 'Cut the wheels', status: 'done' }, { text: 'Paint them', status: 'done' }] }), call('shell', { command: 'Start-Sleep -Seconds 3; "painted"', about: 'Paint the wheels' })] },
+    { expect: (r) => r.results[1].includes('painted'), say: 'The wheels are painted.' },
+  ],
+  asleep: [
+    { calls: [call('shell', { command: 'Start-Sleep -Seconds 5; "dreaming"', about: 'Dream of tides' })] },
+    { expect: (r) => r.results[0].includes('wants to update the app now'), say: 'Halfway there.' },
+    { expect: (r) => r.last.includes('The user is asleep') && r.last.includes('Their goal: the tide is in') && r.last.includes('has just started again'), calls: [call('shell', { command: 'Start-Sleep -Seconds 6; "awake"', about: 'Wait for the tide' })] },
+    { calls: [call('finish', { state: 'done', missing: [] })] },
+    { calls: [call('finish', { state: 'done', missing: [] })] },
+    { say: 'The tide is in.' },
   ],
   busy: [{ calls: [call('shell', { command: 'Start-Sleep -Seconds 22', about: 'Wait for the tide' })] }, { say: 'The tide is in.' }],
   gentle: [
@@ -408,7 +444,7 @@ http.createServer((req, res) => {
     // A picture counts by its size in pixels, not by the length of its data.
     const count = (s) => Math.round(s.replace(/data:image\/[^"]*/g, 'x'.repeat(4000)).length / 4);
     const size = count(body), old = before ? count(JSON.stringify(before.messages)) : 0;
-    res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: size, completion_tokens: 120, prompt_cache_hit_tokens: old } })}\n\n`);
+    res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: size, completion_tokens: 120, prompt_cache_hit_tokens: old, cost: 0 } })}\n\n`);
     res.end('data: [DONE]\n\n');
   });
 }).listen(port, '127.0.0.1', () => console.log('fake model ready on ' + port));

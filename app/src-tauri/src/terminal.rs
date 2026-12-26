@@ -27,7 +27,7 @@ impl Terminals {
             return self.resize(&id, cols, rows);
         }
         let pair = native_pty_system().openpty(size(cols, rows))?;
-        let shell = format!("{}.exe", ghost_core::shell::powershell());
+        let shell = ghost_core::shell::powershell().to_string_lossy().to_string();
         let mut cmd = CommandBuilder::new(shell);
         cmd.arg("-NoLogo");
         cmd.cwd(cwd);

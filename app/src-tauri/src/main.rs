@@ -66,6 +66,8 @@ fn main() {
                     tauri::async_runtime::spawn(notice::tell(h, e));
                 }
             }));
+            // After an update, the work goes on where it stopped for it.
+            tauri::async_runtime::block_on(async { engine.resume_paused() });
             let theme = engine.settings().theme;
             let e = engine.clone();
             tauri::async_runtime::spawn(async move {

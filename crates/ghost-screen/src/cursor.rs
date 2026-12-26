@@ -34,11 +34,18 @@ pub struct Cursor {
 }
 
 impl Cursor {
-    pub fn start() -> Self {
+    pub fn start(desk: Option<&'static crate::desk::Desk>) -> Self {
         let (tx, rx) = channel();
         let spot = Spot::default();
         let s = spot.clone();
-        std::thread::Builder::new().name("ghost-cursor".into()).spawn(move || run(rx, s)).ok();
+        std::thread::Builder::new()
+            .name("ghost-cursor".into())
+            .spawn(move || {
+                if desk.is_none_or(|d| d.enter()) {
+                    run(rx, s)
+                }
+            })
+            .ok();
         Self { tx, spot }
     }
     pub fn attach(&self, w: Win) {

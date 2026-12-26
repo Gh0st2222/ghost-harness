@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { forget } from './pictures';
-import type { Ask, Changes, Command, CopyState, Entry, Job, Meta, Mode, Model, Note, Service, Settings, Shot, Skill, Stage, Waiting, Update } from './types';
+import type { Ask, Changes, Command, CopyState, Entry, Job, Leg, Meta, Mode, Model, Note, Service, Settings, Shot, Skill, Stage, Waiting, Update, Win } from './types';
 
 /** What a session is doing right now. Kept for every session, so switching back shows it. */
 export const ESC_HINT = 'Press Esc again to stop the agent.';
@@ -22,7 +22,10 @@ export class Live {
   queue = $state<Waiting[]>([]);
   /** The waiting messages should be read right away. */
   processes = $state<Job[]>([]);
-  screen = $state({ app: '', title: '', frame: '' });
+  /** The window the agent uses. `hidden` when it is on Ghost's own screen. */
+  screen = $state({ app: '', title: '', window: 0, hidden: false, frame: '' });
+  /** What is open on Ghost's own screen. */
+  windows = $state<Win[]>([]);
   page = $state({ url: '', title: '', frame: '', width: 1280, height: 820, x: -1, y: -1, press: 0 });
 
   clear() {
@@ -139,6 +142,9 @@ class Store {
     this.loadExtras();
     this.loadModels();
     this.loadServices();
+    // After an update, the work goes on by itself, so show it.
+    const on = this.sessions.find((s) => s.running);
+    if (on) this.open(on.id);
   }
 
   look() {
@@ -197,6 +203,7 @@ class Store {
     l.queue = s.queue;
     l.processes = timed(s.processes);
     l.winding = s.winding;
+    l.windows = s.windows;
     this.stageTurn = null;
     this.back = '';
     this.loadExtras();
@@ -336,10 +343,10 @@ class Store {
   }
 
   async rewind(entry: string, files: { from: string; now: string; paths: string[] } | null) {
-    const r = await this.do<{ text: string; images: string[]; restored: string[]; kept: string[] }>('rewind', { id: this.meta!.id, entry, from: files?.from ?? '', now: files?.now ?? '', paths: files?.paths ?? null });
+    const r = await this.do<{ text: string; images: string[]; stages: Leg[]; restored: string[]; kept: string[] }>('rewind', { id: this.meta!.id, entry, from: files?.from ?? '', now: files?.now ?? '', paths: files?.paths ?? null });
     if (!r) return false;
     this.entries = this.entries.slice(0, this.entries.findIndex((e) => e.id === entry));
-    if (this.meta) this.meta.plan = [];
+    if (this.meta) ((this.meta.plan = []), (this.meta.stages = r.stages));
     this.draft = { text: r.text, images: await this.#shots(r.images) };
     this.say(files ? `Went back and restored ${count(r.restored)}.${kept(r.kept)}` : 'Went back. Files were left as they are.');
     return true;
@@ -421,7 +428,7 @@ class Store {
         l.helpers[e.call] = [...(l.helpers[e.call] ?? []), e.text].slice(-40);
         break;
       case 'plan':
-        if (here) this.meta!.plan = e.steps;
+        if (here) ((this.meta!.plan = e.steps), (this.meta!.stages = e.stages));
         break;
       case 'ask':
         l.asks = [...l.asks, e.ask];
@@ -447,8 +454,12 @@ class Store {
         l.winding = e.on;
         break;
       case 'screen':
-        l.screen = { app: e.app, title: e.title, frame: '' };
+        l.screen = { app: e.app, title: e.title, window: e.window, hidden: e.hidden, frame: '' };
         if (e.app) this.#follow(e.session, 'screen');
+        break;
+      case 'windows':
+        if (!l.windows.length && l.running) this.#follow(e.session, 'screen');
+        l.windows = e.list;
         break;
       case 'screen_frame':
         l.screen.frame = 'data:image/jpeg;base64,' + e.data;

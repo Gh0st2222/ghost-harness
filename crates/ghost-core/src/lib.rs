@@ -14,6 +14,7 @@ pub mod mcp;
 pub mod models;
 pub mod perm;
 pub mod provider;
+pub mod road;
 pub mod search;
 pub mod secrets;
 pub mod services;

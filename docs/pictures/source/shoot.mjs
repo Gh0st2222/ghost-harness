@@ -1,8 +1,10 @@
 // Takes the README pictures from the real app. Usage, from the project folder:
 //   FAKE_SCENES=file:///<project>/docs/pictures/source/scenes.mjs GHOST_LOG=<HarbourLog.exe> FAKE_DELAY=14
-//   node tests/app.mjs <ghost-app.exe> <scratch folder> <project>/docs/pictures/source/shoot.mjs
+//   node tests/app.mjs <ghost-app.exe> target/demo <project>/docs/pictures/source/shoot.mjs
+// The folder shows in the address bar, so not one with your name in it.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { legs, night } from './scenes.mjs';
 export default async (t) => {
   const view = (width, height) => t.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false });
   const theme = (n) => t.js(`document.documentElement.dataset.theme = '${n}'`);
@@ -42,6 +44,14 @@ export default async (t) => {
   await t.click('A cello bow'); await t.until("document.querySelector('.chat').textContent.includes('The bow it is')");
 
   await ask('Add the morning arrivals to the harbour log');
-  await t.until("document.querySelector('.card')"); await t.click('Allow once');
+  // It opens on Ghost's own screen, where a program from the project or the temp folder needs no permission.
   await t.until("[...document.querySelectorAll('.step')].some(e => e.textContent.includes('Clicked'))", 40000); await t.sleep(1200); await both('window');
+
+  // Work of hours, while the user sleeps.
+  await ask('Turn the clock into a display for the harbour office. It has to run day and night');
+  await t.js("window.__TAURI_INTERNALS__.invoke('sessions').then(s => window.__TAURI_INTERNALS__.invoke('set_away', { id: s.find(x => x.title === 'Harbour display' || x.running).id, limit: 5, goal: 'all is done' }))");
+  await t.until("[...document.querySelectorAll('.step')].some(e => e.textContent.includes('Opened'))", 40000); await t.until("document.querySelector('.road')"); await t.sleep(900);
+  const id = await t.js("window.__TAURI_INTERNALS__.invoke('sessions').then(s => s.find(x => x.title === 'Harbour display').id)");
+  await t.js(`window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'ghost', payload: { session: '${id}', kind: 'plan', steps: ${JSON.stringify(night(1))}, stages: ${JSON.stringify(legs.map((l) => ({ ...l, since: 0, late: 0 })))} } })`);
+  await t.sleep(400); await both('road');
 };

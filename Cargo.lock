@@ -1659,7 +1659,7 @@ dependencies = [
 
 [[package]]
 name = "ghost-app"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1682,7 +1682,7 @@ dependencies = [
 
 [[package]]
 name = "ghost-browser"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1696,7 +1696,7 @@ dependencies = [
 
 [[package]]
 name = "ghost-cli"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "ghost-core",
@@ -1706,7 +1706,7 @@ dependencies = [
 
 [[package]]
 name = "ghost-core"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1756,7 +1756,7 @@ dependencies = [
 
 [[package]]
 name = "ghost-screen"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "fastrand",
@@ -1770,7 +1770,7 @@ dependencies = [
 
 [[package]]
 name = "ghost-setup"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "embed-resource",

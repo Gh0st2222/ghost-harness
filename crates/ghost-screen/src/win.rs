@@ -1,7 +1,8 @@
 //! Finding windows, and the few things Ghost may do to them without disturbing the user.
 
 use serde::Serialize;
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use windows::core::{BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
@@ -23,6 +24,12 @@ impl Win {
 impl From<HWND> for Win {
     fn from(h: HWND) -> Self {
         Win(h.0 as isize)
+    }
+}
+
+pub fn ask_to_close(w: Win) {
+    unsafe {
+        let _ = PostMessageW(Some(w.h()), WM_CLOSE, WPARAM(0), LPARAM(0));
     }
 }
 
@@ -91,16 +98,18 @@ pub fn thread_pid(w: Win) -> (u32, u32) {
 }
 
 pub fn exe(pid: u32) -> String {
+    program(pid).file_stem().unwrap_or_default().to_string_lossy().to_lowercase()
+}
+
+/// The file a process runs. Empty when it can't be found out.
+pub fn program(pid: u32) -> PathBuf {
     unsafe {
-        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return PathBuf::new() };
         let mut buf = [0u16; 1024];
         let mut n = buf.len() as u32;
         let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
         let _ = CloseHandle(p);
-        if !ok {
-            return String::new();
-        }
-        Path::new(&String::from_utf16_lossy(&buf[..n as usize])).file_stem().unwrap_or_default().to_string_lossy().to_lowercase()
+        if ok { String::from_utf16_lossy(&buf[..n as usize]).into() } else { PathBuf::new() }
     }
 }
 
@@ -298,7 +307,6 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 
-/// Starts a program without letting it take the focus, and returns its window.
 /// Chrome, Edge and Electron programs carry their resources in .pak files next to the program or in a version folder.
 fn is_chromium(target: &str) -> bool {
     let p = Path::new(target);
@@ -336,8 +344,9 @@ pub fn covered(w: Win) -> bool {
     }
 }
 
-pub fn launch(target: &str, args: &str, guard: &crate::guard::Guard) -> anyhow::Result<Win> {
-    let before: std::collections::HashSet<isize> = top_level().iter().filter(|w| visible(**w)).map(|w| w.0).collect();
+/// Starts a program without letting it take the focus, and returns its window.
+pub fn launch(target: &str, args: &str, guard: &crate::guard::Guard) -> anyhow::Result<WindowInfo> {
+    let before = shown();
     guard.launching(Some(before.clone()));
     let result = start(target, args, &before);
     // Programs like to come forward again once they finish loading.
@@ -349,16 +358,23 @@ pub fn launch(target: &str, args: &str, guard: &crate::guard::Guard) -> anyhow::
     result
 }
 
-fn start(target: &str, args: &str, before: &std::collections::HashSet<isize>) -> anyhow::Result<Win> {
-    let mut args = args.to_string();
-    if is_chromium(target) {
-        // These stop drawing when another window covers them. The agent's windows usually are covered.
-        // Only the last --disable-features counts, so join an existing one.
-        const KEEP_DRAWING: &str = "--disable-features=CalculateNativeWinOcclusion";
-        args = if args.contains("--disable-features=") { args.replace("--disable-features=", &format!("{KEEP_DRAWING},")) } else { format!("{KEEP_DRAWING} {args}") };
-        args = format!("--force-renderer-accessibility --disable-backgrounding-occluded-windows --disable-renderer-backgrounding {args}");
+fn shown() -> HashSet<isize> {
+    top_level().iter().filter(|w| visible(**w)).map(|w| w.0).collect()
+}
+
+/// Chromium stops drawing when another window covers it. The agent's windows usually are covered.
+fn keep_drawing(target: &str, args: &str) -> String {
+    if !is_chromium(target) {
+        return args.into();
     }
-    let (file, params) = (wide(target), wide(&args));
+    // Only the last --disable-features counts, so join an existing one.
+    const KEEP: &str = "--disable-features=CalculateNativeWinOcclusion";
+    let args = if args.contains("--disable-features=") { args.replace("--disable-features=", &format!("{KEEP},")) } else { format!("{KEEP} {args}") };
+    format!("--force-renderer-accessibility --disable-backgrounding-occluded-windows --disable-renderer-backgrounding {args}")
+}
+
+fn start(target: &str, args: &str, before: &HashSet<isize>) -> anyhow::Result<WindowInfo> {
+    let (file, params) = (wide(target), wide(&keep_drawing(target, args)));
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI,
@@ -375,23 +391,43 @@ fn start(target: &str, args: &str, before: &std::collections::HashSet<isize>) ->
         }
         p
     };
+    let w = first_window(target, pid, || (windows().into_iter().filter(|w| !before.contains(&w.id)).collect(), true))?;
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    put_behind(Win(w.id));
+    Ok(w)
+}
+
+/// Waits for the window of a program that was just started. `new` returns the windows that weren't there before,
+/// and whether any of them will do after a while.
+fn first_window(target: &str, pid: u32, new: impl Fn() -> (Vec<WindowInfo>, bool)) -> anyhow::Result<WindowInfo> {
     let stem = Path::new(target).file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
     let start = std::time::Instant::now();
-    let mut found = None;
     while start.elapsed().as_secs() < 20 {
         std::thread::sleep(std::time::Duration::from_millis(80));
-        let new: Vec<WindowInfo> = windows().into_iter().filter(|w| !before.contains(&w.id)).collect();
+        let (mut new, any) = new();
         // The app that started is best. After two seconds, any new window will do, since many programs hand over to another process.
-        let pick = new.iter().find(|w| w.pid == pid || w.app.contains(&stem) || stem.contains(&w.app)).or_else(|| new.first().filter(|_| start.elapsed().as_millis() > 2000));
-        if let Some(w) = pick {
-            found = Some(Win(w.id));
-            break;
+        let pick = new.iter().position(|w| w.pid == pid || w.app.contains(&stem) || stem.contains(&w.app)).or_else(|| (any && !new.is_empty() && start.elapsed().as_millis() > 2000).then_some(0));
+        if let Some(i) = pick {
+            return Ok(new.swap_remove(i));
         }
     }
-    let Some(w) = found else { anyhow::bail!("\"{target}\" started but showed no new window. It may already be open: list the windows.") };
-    std::thread::sleep(std::time::Duration::from_millis(250));
-    put_behind(w);
-    Ok(w)
+    anyhow::bail!("\"{target}\" started but showed no new window. It may already be open: list the windows.")
+}
+
+/// Starts a program on the hidden desktop. The calling thread has to be there already.
+pub fn launch_hidden(target: &str, args: &str, desk: &'static crate::desk::Desk) -> anyhow::Result<WindowInfo> {
+    let others = || std::thread::scope(|s| s.spawn(windows).join().unwrap_or_default());
+    let (before, outside) = (shown(), others().iter().map(|w| w.id).collect::<HashSet<_>>());
+    let pid = desk.open(target, &keep_drawing(target, args))?;
+    let stem = Path::new(target).file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
+    first_window(target, pid, || {
+        let here: Vec<WindowInfo> = windows().into_iter().filter(|w| !before.contains(&w.id)).collect();
+        if !here.is_empty() {
+            return (here, true);
+        }
+        // Windows opens apps from the Store on the user's desktop, whoever asks. What else opens there now is the user's own.
+        (others().into_iter().filter(|w| !outside.contains(&w.id) && (w.pid == pid || w.app.contains(&stem) || stem.contains(&w.app))).collect(), false)
+    })
 }
 
 pub fn put_directly_behind(w: Win, front: Win) {

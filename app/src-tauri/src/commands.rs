@@ -35,7 +35,7 @@ fn e(x: impl std::fmt::Display) -> String {
 pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         boot, sessions, open_session, create_session, delete_session, fork_session, export_session, search_sessions, spent, change_session, send, set_away, wind_down, stop, clear_queue, take_back, show_picture, job_output, stop_job, clear_jobs, set_aside, answer, compact, rewind, changes, restore, repo, folder_repo, commit, push, suggest_commit, merge_copy, github, github_lists, create_pull, suggest_pull, pull, publish, copy_state, save_settings, services, connect, disconnect, models, mcp_status, extras, files,
-        read_image, load_image, watch_screen, release_screen, browser_input, browser_open, browser_window, browser_size, browser_console, local_pages, open_term, write_term, resize_term, close_term, open_path, open_link, try_notice, update_now, update_look, update_go, update_cancel, memory, save_memory, ready, quit
+        read_image, load_image, watch_screen, close_hidden, release_screen, browser_input, browser_open, browser_window, browser_size, browser_console, local_pages, open_term, write_term, resize_term, close_term, open_path, open_link, try_notice, update_now, update_look, update_go, update_cancel, memory, save_memory, ready, quit
     ]
 }
 
@@ -422,8 +422,13 @@ async fn show_picture(app: State<'_, App>, id: String, path: String) -> Res<Valu
 }
 
 #[tauri::command]
-async fn watch_screen(app: State<'_, App>, id: String, on: bool) -> Res<()> {
-    app.engine.watch_screen(&id, on).map_err(e)
+async fn watch_screen(app: State<'_, App>, id: String, on: bool, window: Option<isize>) -> Res<()> {
+    app.engine.watch_screen(&id, on, window).map_err(e)
+}
+
+#[tauri::command]
+async fn close_hidden(window: isize) -> Res<()> {
+    tauri::async_runtime::spawn_blocking(move || ghost_core::engine::close_hidden(window)).await.map_err(|x| x.to_string())
 }
 
 #[tauri::command]

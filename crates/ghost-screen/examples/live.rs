@@ -1,5 +1,5 @@
 //! Drives throwaway windows in the background and checks that the person's pointer and focus never move.
-//! Usage: live <target.exe> <log file> <picture folder> [edge.exe page.html]
+//! Usage: live <target.exe> <log file> <picture folder> [edge.exe page.html]. With HIDDEN=1 it all happens on the hidden desktop.
 use ghost_screen::*;
 use std::time::Instant;
 
@@ -14,7 +14,8 @@ async fn main() -> anyhow::Result<()> {
     let a: Vec<String> = std::env::args().collect();
     let log = || std::fs::read_to_string(&a[2]).unwrap_or_default();
     let _ = std::fs::remove_file(&a[2]);
-    let s = Screen::new();
+    let hidden = std::env::var_os("HIDDEN").is_some();
+    let s = Screen::default();
     let front = win::foreground();
     // Samples the desktop focus and the pointer all the time, not only at the end.
     let ours = std::sync::Arc::new(std::sync::Mutex::new((Vec::<isize>::new(), 0u32, 0u32)));
@@ -40,12 +41,17 @@ async fn main() -> anyhow::Result<()> {
         bad += !ok as i32;
     };
 
-    let t = s.launch(a[1].clone(), format!("\"{}\"", a[2])).await?;
-    let cover = s.launch(a[1].clone(), format!("\"{}.cover\" cover", a[2])).await?;
+    let t = s.launch(a[1].clone(), format!("\"{}\"", a[2]), hidden).await?;
+    let cover = s.launch(a[1].clone(), format!("\"{}.cover\" cover", a[2]), hidden).await?;
     ours.lock().unwrap().0 = vec![t.id, cover.id];
     unsafe {
         use windows::Win32::UI::WindowsAndMessaging::*;
         let _ = SetWindowPos(win::Win(t.id).h(), Some(win::Win(cover.id).h()), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+    if hidden {
+        let there: Vec<isize> = hidden_windows().iter().map(|w| w.id).collect();
+        check("on the hidden desktop only", there.contains(&t.id) && there.contains(&cover.id) && all_windows().iter().all(|w| w.id != t.id && w.id != cover.id));
+        check("a picture without holding it", hidden_frame(t.id, 900_000.0).is_ok_and(|j| j.len() > 3000));
     }
     let find = |v: &View, what: &str| -> Target { Target::Element(v.elements.lines().find(|l| l.contains(what)).and_then(|l| l.split(['[', ']']).nth(1)?.parse().ok()).unwrap_or(999)) };
     let only_web = std::env::var_os("ONLY_WEB").is_some();
@@ -88,7 +94,7 @@ async fn main() -> anyhow::Result<()> {
 
     }
     if a.len() > 5 {
-        let w = s.launch(a[4].clone(), format!("--app=\"file:///{}\" --user-data-dir=\"{}\\edge-{}\" --no-first-run --disable-sync --allow-browser-signin=false --disable-features=msImplicitSignin --window-size=900,600", a[5].replace('\\', "/"), a[3], std::process::id())).await?;
+        let w = s.launch(a[4].clone(), format!("--app=\"file:///{}\" --user-data-dir=\"{}\\edge-{}\" --no-first-run --disable-sync --allow-browser-signin=false --disable-features=msImplicitSignin --window-size=900,600", a[5].replace('\\', "/"), a[3], std::process::id()), hidden).await?;
         ours.lock().unwrap().0.push(w.id);
         let mut v = s.attach(w.id).await?;
         for _ in 0..6 {

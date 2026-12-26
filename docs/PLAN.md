@@ -53,11 +53,13 @@ app/ui                 interface (Svelte 5, TypeScript)
 The rule: the agent works in **one window you allowed**, and everything else doesn't exist for it.
 
 1. **Seeing.** Only the attached window is captured (`PrintWindow`, then Windows Graphics Capture if the result is blank), so it works while other windows cover it. There is no full-screen capture at all. In the window list, titles of windows you haven't allowed are hidden, so "YouTube" never reaches the model.
-2. **Allowing.** Attaching asks you, for once, for the session, or always for that app. Apps the agent starts itself are allowed. Ghost's own window, password managers and security dialogs are never available.
+2. **Allowing.** Attaching asks you, for once, for the session, or always for that app. On the hidden screen, programs from the project are allowed. An installed app still asks, because starting a mail program doesn't mean that Ghost may read the mail. Ghost's own window, password managers and security dialogs are never available.
 3. **Acting.** UI Automation first, then messages posted to the window. Neither moves your pointer. A window that jumps forward, which mostly happens while an app starts, is put back and your focus returned. If an app needs real input, the agent has to ask, and Ghost waits for a pause in your typing, acts, and gives focus and pointer back.
 4. **Knowing it worked.** Ghost compares the window before and after each action and tells the model when nothing changed.
 5. **Staying out of the way.** If you use the attached window yourself, the agent waits. Ctrl+Alt+Esc stops it from anywhere.
 6. **The cursor.** A small overlay window that sits just above the attached window in stacking order, so it never floats over your video. It moves on a curved path with natural speed, leans into the movement, leaves two fading afterimages, and pulses on a click.
+
+**The hidden screen.** What the agent starts runs on a Windows desktop of its own (`desk.rs`), so it can't disturb the user at all. A thread sees one desktop only, so there is one pair of hands for each. Windows Graphics Capture doesn't work there, only `PrintWindow`, which leaves some graphics-heavy programs empty.
 
 Web pages go through the private browser instead, where input is complete and nothing touches your screen.
 
@@ -136,3 +138,8 @@ A run against the real model needs your API key, which only you should enter.
 - Windows only removes a notification again when it has a group as well as a tag.
 - A notification may hold **Allow once** only if the whole request is readable in it. Otherwise someone allows a command whose end they never saw.
 - The update compares the checksum GitHub publishes for the file. That finds a broken download, not a stolen GitHub account. That would need a signing key kept outside GitHub.
+- With Windows Terminal as the standard terminal, a console that opens in a window of its own goes there, whatever desktop it was started on. Commands on the hidden screen therefore run without a console window, and `Start-Process` is wrapped so that console programs share it (`start-process.ps1`).
+- OpenCode Go names a price of 0 for every reply, because the subscription covers it. Taken at its word, no limit ever counted. A price of nothing now means the list price.
+- A run that takes days gets lost in one stage more easily than in one step. The road map (`road.rs`) books the time for each stage and speaks up at three times what the finished ones took.
+- The system prompt and tools stay fixed in a session for the cache, but a new version of Ghost replaces them once (`Meta.made`). Otherwise long sessions would never learn of new tools.
+- Before an update, the sessions that work are written to `paused.json`, right before the installer starts. The next start reads and deletes it. A Ghost that was simply closed leaves no such file, so nothing starts by itself.

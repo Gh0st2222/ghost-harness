@@ -43,6 +43,8 @@ Ghost takes a snapshot around every turn that changes something. The Changes tab
 
 For longer work Ghost keeps a task list above the message box. It isn't fixed: Ghost adds, rewords and drops tasks as the work changes, and what you add in a message goes into the list. Changed tasks light up for a moment. A finished list goes away with your next message, and new work gets a new one. Click the head of the list to fold it.
 
+For a goal that takes many task lists, such as a product built in stages, Ghost also keeps a **road map**: all stages up to the goal, the tasks of the one in progress, and how long it worked on each. If a stage drags on, its time turns yellow and Ghost is told to finish it and move on. It is reminded of open stages before it stops, and while you sleep it can't say it is finished before the last one is done. Ghost starts a road map itself when the work is large enough. You can also ask for one, or tell it to change it.
+
 You can talk to Ghost while it works: just send a message. Ghost finishes its thought and what it is writing, and still makes the file changes it had decided on. Then it reads you before it runs anything else, and goes on with the work. If a command is running, Ghost gives it five more seconds and then lets it go on in the background. To break Ghost off at once, press Esc twice.
 
 Waiting messages are listed above the box. The pencil takes one back so you can change it, the cross drops it.
@@ -72,7 +74,7 @@ Ctrl+J opens it. Each tab can hand what it shows to Ghost, as text or as a pictu
 - **Changes** has the sum of all changes, a search, and folders when there are many files. Inside a changed line, the words that differ are marked. Tick a file off when you've looked at it: it closes, and the tab counts what is left. If Ghost changes the file again, the tick goes away. Point at a file for its other buttons.
 - **GitHub** appears when the project is a Git repository. See below.
 - **Browser** shows the page Ghost works on. You can click and type in it. The menu with the dots shows the page as on a phone, tablet or large screen, in light or dark colours, and opens its console. While no page is open, it lists the development servers that run on your computer.
-- **Window** shows the app that Ghost uses.
+- **Window** shows the app that Ghost uses, and every program on its own screen. See below.
 - **Terminal** is yours. The plus opens another one.
 - **Background** has the commands that keep running.
 
@@ -116,9 +118,21 @@ Except with full access, Ghost asks before a file that usually holds secrets, su
 
 Ask for something in an app, for example "open Notepad and write the shopping list". Ghost asks which window it may use, then sees and controls only that one. It has its own cursor, so your mouse and keyboard stay yours, and the window can sit behind others. The Window tab shows what it sees.
 
+### Its own screen
+
+Programs that Ghost starts, for example to test what it built, open on a second Windows desktop that you don't see. They can't cover your work, take your keyboard focus or catch your mouse. Ghost still sees and uses them. The Window tab shows them live, with a button to close each one, and **I want to use it** asks Ghost to open the program on your screen instead.
+
+- Programs from your project need no permission there. An installed app, such as your mail program, still does before Ghost looks at it.
+- The clipboard and the sound are shared with your desktop.
+- Apps from the Microsoft Store, such as Notepad, open on your screen all the same. Some programs that draw with the graphics card, such as Blender, show Ghost an empty picture there, so it has to open them on your screen.
+- A console program that a script or another program opens in a window of its own can still appear in your Windows Terminal.
+- What is open there ends with Ghost.
+
+Switch it off in Settings, under Agent: **A screen of its own**.
+
 Good to know:
 
-- When an app starts, it can come to the front for a brief moment before Ghost gives the focus back.
+- When an app starts on your screen, it can come to the front for a brief moment before Ghost gives the focus back.
 - Some apps, mostly games and a few that draw their own controls, ignore input from the background. Ghost then asks to borrow the real mouse for a moment.
 - Apps that run as administrator are out of reach, and password managers are always off limits.
 - **Ctrl+Alt+Esc stops every agent, from any app.**
@@ -131,7 +145,7 @@ Click **I'm sleeping** below the message box. If you like, say what should be re
 
 - Switch it on or off whenever you like, also while Ghost works. Nothing is interrupted: Ghost hears of it with its next step. After **I'm back** it finishes what it's doing and stops as usual. You can also write to it as always.
 - **Your permissions stay as they are.** What needs your OK waits a minute and a half in case you're still there. After that Ghost leaves it undone, goes on with the rest and names it in the report. Questions it answers itself where the choice can be changed later.
-- It can't say it is finished while its task list has open steps, and it has to name what is missing.
+- It can't say it is finished while its task list or road map has open steps, and it has to name what is missing.
 - Every few hours it steps back and looks at the whole: whether it still works on what you asked for, and whether it got lost in details.
 - **Stop when safe** lets it finish the step it is in, so nothing is left half done, and then stops it with a report. It also works without the mode, from its button below the message box.
 - It stops by itself at your spending limit, or when it stopped three times in a row without doing anything new. The limit goes by Ghost's own estimate of the cost. With a monthly plan it is only a measure of how much was used.
@@ -182,7 +196,7 @@ When the window isn't in front, a Windows notification says that work is finishe
 
 ## New versions
 
-Ghost asks its page on GitHub for a new version when it starts and twice a day. Nothing about you is sent. When there is one, a line above Settings says so and shows what's new. **Update now** downloads the installer, compares it with the checksum on GitHub, closes Ghost, and opens the new version. While work is running, you can let it end first. If the update fails, the version you had stays.
+Ghost asks its page on GitHub for a new version when it starts and twice a day. Nothing about you is sent. When there is one, a line above Settings says so and shows what's new. **Update now** downloads the installer, compares it with the checksum on GitHub, closes Ghost, and opens the new version. While work is running, choose **Update, then carry on**: Ghost brings every session to a safe point, updates, and goes on where it stopped, also while you sleep. Background commands and open programs end, and Ghost starts again what it needs. You can call it off until Ghost closes. If the update fails, the version you had stays.
 
 Switch this off or look by hand in Settings, under Agent. A copy you built yourself only links to the page.
 

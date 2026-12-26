@@ -101,7 +101,7 @@
     {#if archived && !find}<button class="row arch" aria-expanded={old} onclick={() => (old = !old)}><Icon name="archive" size={14} />{old ? 'Hide archived' : `Archived (${archived})`}</button>{/if}
   </div>
   {#if app.update.found}{@const u = app.update}
-    <button class="row foot new" onclick={() => (app.dialog = 'update')}><i></i><span class="grow">{u.doing === 'loading' ? `Downloading ${u.found!.version}` : u.doing === 'waiting' ? 'Updates when the work is done' : u.error ? 'The update didn’t work' : `Ghost ${u.found!.version} is out`}</span>{#if u.doing === 'loading'}<small>{Math.round((u.done / u.found!.size) * 100)}%</small>{/if}</button>
+    <button class="row foot new" onclick={() => (app.dialog = 'update')}><i></i><span class="grow">{u.doing === 'loading' ? `Downloading ${u.found!.version}` : u.doing === 'waiting' ? 'Updates at a safe point' : u.error ? 'The update didn’t work' : `Ghost ${u.found!.version} is out`}</span>{#if u.doing === 'loading'}<small>{Math.round((u.done / u.found!.size) * 100)}%</small>{/if}</button>
   {/if}
   <button class="row foot" onclick={() => (app.dialog = 'settings')}><Icon name="gear" /><span class="grow">Settings</span><kbd>Ctrl ,</kbd></button>
 </nav>

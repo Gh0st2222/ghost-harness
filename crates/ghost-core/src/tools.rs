@@ -2,11 +2,10 @@
 
 use crate::config::Mode;
 use crate::engine::{Ask, Engine, Kind, Live};
-use crate::history::PlanItem;
 use crate::perm::{self, Verdict};
 use crate::util::{clip, is_inside, resolve, show};
 use crate::search::Question;
-use crate::{check, document, instructions, secrets, shell, web};
+use crate::{check, document, instructions, road, secrets, shell, web};
 use ghost_browser::Spot;
 use ghost_screen::{Act, Button, Target};
 use serde_json::{json, Value};
@@ -77,9 +76,9 @@ pub fn definitions(vision: bool, web_search: bool) -> Vec<Value> {
         tool("glob", "Find files by name pattern, newest first.", json!({"pattern": s("Such as **/*.tsx or *config*"), "path": s("Folder to search. Default: the project")}), &["pattern"]),
         tool("edit", "Change parts of a file. Each edit replaces `old` with `new`. `old` must be copied exactly from the file, without line numbers, with enough lines around it to appear only once. All edits apply together or not at all.", json!({"path": s("File to change"), "edits": {"type": "array", "items": {"type": "object", "properties": {"old": s("Exact text to replace"), "new": s("Replacement"), "all": b("Replace every occurrence")}, "required": ["old", "new"]}}}), &["path", "edits"]),
         tool("write", "Create a file, or replace a whole file you have read. Prefer edit for changes to an existing file.", json!({"path": s("File to write"), "content": s("The complete content")}), &["path", "content"]),
-        tool("shell", "Run a PowerShell command in the project folder and return its output and exit code. Each call starts fresh.", json!({"command": s("The PowerShell command or script"), "about": s("What it does, in 3 to 8 plain words for the user"), "cwd": s("Other folder to run in"), "timeout": n("Seconds before it is stopped. Default 120, at most 1800"), "background": b("Keep it running and return at once. For servers, watchers and long jobs. You are told when it ends, also after your answer")}), &["command", "about"]),
+        tool("shell", "Run a PowerShell command in the project folder and return its output and exit code. Each call starts fresh.", json!({"command": s("The PowerShell command or script"), "about": s("What it does, in 3 to 8 plain words for the user"), "cwd": s("Other folder to run in"), "timeout": n("Seconds before it is stopped. Default 120, at most 1800"), "background": b("Keep it running and return at once. For servers, watchers and long jobs. You are told when it ends, also after your answer"), "on_screen": b("Open windows on the user's screen instead of your hidden one. Only when the user wants to see or use the program or page themselves")}), &["command", "about"]),
         tool("process", "Read new output from a background command, or stop it. No need to wait for its end: you are told.", json!({"action": {"type": "string", "enum": ["read", "stop", "list"]}, "id": s("The id that shell returned"), "wait": n("Seconds to wait for new output, at most 60")}), &["action"]),
-        tool("plan", "Show the user your task list and keep it true. Send the whole list each time; it replaces the old one. Add, reword, reorder or drop steps whenever you learn something new or the user asks for more. Keep exactly one step in progress while you work.", json!({"steps": {"type": "array", "items": {"type": "object", "properties": {"text": s("The step, in a few words"), "status": {"type": "string", "enum": ["todo", "doing", "done"]}}, "required": ["text", "status"]}}}), &["steps"]),
+        tool("plan", "Show the user your task list and keep it true. Send the whole list each time; it replaces the old one. Add, reword, reorder or drop steps whenever you learn something new or the user asks for more. Keep exactly one step in progress while you work.\nWhen the goal takes several task lists, such as a product built in milestones, also send `stages`: the whole road to the goal in order, with one stage in progress. `steps` are then the tasks of that stage only. The app keeps the stages until you send them again, so send them at the start and whenever one is finished or the road changes. A stage is done when what comes after it can build on it. Improvements that nothing waits for belong at the end of the road.", json!({"steps": {"type": "array", "items": {"type": "object", "properties": {"text": s("The step, in a few words"), "status": {"type": "string", "enum": ["todo", "doing", "done"]}}, "required": ["text", "status"]}}, "stages": {"type": "array", "items": {"type": "object", "properties": {"text": s("The stage, in a few words"), "status": {"type": "string", "enum": ["todo", "doing", "done"]}}, "required": ["text", "status"]}, "description": "Only for work of several task lists: the whole road map"}}), &[]),
         tool("ask", "Ask the user to decide something you can't find out yourself. They can also answer in their own words.", json!({"question": s("One clear question that makes sense on its own"), "options": {"type": "array", "items": {"type": "object", "properties": {"label": s("Short choice. Put the one you recommend first"), "detail": s("What it means or costs")}, "required": ["label"]}}, "multiple": b("Allow several choices")}), &["question", "options"]),
         tool("agent", "Give a self-contained job to a helper with its own context. It knows nothing about this conversation, so include paths, facts, limits and what to report. Several calls in one message run at the same time.", json!({"title": s("3 to 6 words for the user"), "prompt": s("The complete job"), "kind": {"type": "string", "enum": ["explore", "work"], "description": "explore only looks and is safe to run in parallel. work may change files."}}), &["title", "prompt", "kind"]),
         tool("skill", "Load one guide by name, or look for guides first. search and category return names with a one-line description, not the guides themselves.", json!({"name": s("Guide to load in full"), "search": s("Words describing the task"), "category": s("List the guides of one category")}), &[]),
@@ -90,8 +89,8 @@ pub fn definitions(vision: bool, web_search: bool) -> Vec<Value> {
             json!({"action": {"type": "string", "enum": ["open", "look", "click", "hover", "type", "key", "scroll", "drag", "back", "forward", "reload", "resize", "script", "console"]}, "url": s(""), "element": n(""), "x": n(""), "y": n(""), "to_element": n(""), "to_x": n(""), "to_y": n(""), "text": s("Text to type. For a dropdown, the option to choose"), "clear": b("Replace what the field contains. Default true"), "submit": b("Press Enter afterwards"), "keys": s(""), "dx": n(""), "dy": n(""), "double": b(""), "right": b(""), "full": b("Picture of the whole page"), "width": n(""), "height": n(""), "dark": b(""), "code": s("")}), &["action"]),
     ];
     if vision {
-        all.push(tool("screen", "Use one desktop app window in the background, while the user keeps working. Start with apps to list windows, then attach to one (the user is asked), or launch a program. Each action returns numbered controls with their position, and a picture of that window only. Prefer `element` over `x` and `y`.\napps attach(window) launch(app, args) look click(element|x,y, double, right) type(element, text: adds at the end) set(element, text: replaces a field's value, or chooses in a dropdown) key(keys, such as \"ctrl+s\"; several separated by spaces) scroll(dy: notches, positive is down) drag(element|x,y to to_element|to_x,to_y) wait(ms) release(when finished)",
-            json!({"action": {"type": "string", "enum": ["apps", "attach", "launch", "look", "click", "type", "set", "key", "scroll", "drag", "wait", "release"]}, "window": n("Window id from apps"), "app": s("Program name or path"), "args": s("Arguments for the program"), "element": n(""), "x": n(""), "y": n(""), "to_element": n(""), "to_x": n(""), "to_y": n(""), "text": s(""), "keys": s(""), "dx": n(""), "dy": n(""), "double": b(""), "right": b(""), "ms": n(""), "real": b("Last resort when background input has no effect: borrows the real mouse and keyboard for a moment. The user is asked.")}), &["action"]));
+        all.push(tool("screen", "Use one desktop app window in the background, while the user keeps working. Start with apps to list windows, then attach to one (the user is asked), or launch a program. Each action returns numbered controls with their position, and a picture of that window only. Prefer `element` over `x` and `y`.\napps attach(window) launch(app, args) look click(element|x,y, double, right) type(element, text: adds at the end) set(element, text: replaces a field's value, or chooses in a dropdown) key(keys, such as \"ctrl+s\"; several separated by spaces) scroll(dy: notches, positive is down) drag(element|x,y to to_element|to_x,to_y) wait(ms) release(when finished)\nPrograms you start open on your own hidden screen. Nothing disturbs the user there, and programs that belong to your work need no permission.",
+            json!({"action": {"type": "string", "enum": ["apps", "attach", "launch", "look", "click", "type", "set", "key", "scroll", "drag", "wait", "release"]}, "window": n("Window id from apps"), "app": s("Program name or path"), "args": s("Arguments for the program"), "on_screen": b("With launch: open it on the user's screen. Only when they want to see or use it themselves, or when it doesn't work on the hidden one"), "element": n(""), "x": n(""), "y": n(""), "to_element": n(""), "to_x": n(""), "to_y": n(""), "text": s(""), "keys": s(""), "dx": n(""), "dy": n(""), "double": b(""), "right": b(""), "ms": n(""), "real": b("Last resort when background input has no effect: borrows the real mouse and keyboard for a moment. The user is asked.")}), &["action"]));
     }
     if web_search {
         all.push(tool("search", "Search the web. It asks several sources, reads the best pages and returns the passages that answer the query, with address and date. Use it for anything you don't know for certain or that may have changed: versions, APIs, error messages, facts, news. One question at a time. For a page you already know, use fetch.", json!({
@@ -630,8 +629,12 @@ async fn shell_run(c: &Ctx, a: &Value) -> Out {
         }
     });
     let about = a["about"].as_str().unwrap_or("");
+    let hidden = c.engine.settings().hidden_screen && !flag(a, "on_screen");
+    if hidden && !looks {
+        c.engine.watch_hidden(&c.live);
+    }
     if flag(a, "background") {
-        let p = c.live.shells.spawn(cmd, about, &cwd, on)?;
+        let p = c.live.shells.spawn(cmd, about, &cwd, hidden, on)?;
         tokio::time::sleep(Duration::from_millis(1500)).await;
         quiet.store(false, SeqCst);
         let (first, up) = (shell::strip_ansi(&p.fresh()), p.running());
@@ -645,7 +648,7 @@ async fn shell_run(c: &Ctx, a: &Value) -> Out {
     let aside = CancellationToken::new();
     c.live.asides.lock().unwrap().insert(c.call.clone(), aside.clone());
     let r = {
-        let run = c.live.shells.run(cmd, about, &cwd, Duration::from_secs(limit), &c.cancel, &aside, on);
+        let run = c.live.shells.run(cmd, about, &cwd, hidden, Duration::from_secs(limit), &c.cancel, &aside, on);
         tokio::pin!(run);
         // A message from the user doesn't wait for a long command. A short one gets the time to finish.
         let mail = async {
@@ -725,19 +728,39 @@ async fn process(c: &Ctx, a: &Value) -> Out {
 // ---- talking to the user
 
 async fn plan(c: &Ctx, a: &Value) -> Out {
-    let steps: Vec<PlanItem> = a["steps"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|s| Some(PlanItem { text: s["text"].as_str().or(s.as_str())?.to_string(), status: match s["status"].as_str() { Some("done" | "completed") => "done", Some("doing" | "in_progress") => "doing", _ => "todo" }.into() }))
-        .collect();
-    if steps.is_empty() {
+    let (steps, stages) = (road::items(&a["steps"]), road::items(&a["stages"]));
+    if steps.is_empty() && stages.is_empty() {
         return Err(Output::fail("`steps` is empty."));
     }
+    let (steps, stages, lists) = c.live.with(|s| {
+        let m = &mut s.meta;
+        road::tick(&mut m.stages, false);
+        if !stages.is_empty() {
+            m.stages = road::merge(&m.stages, stages);
+        }
+        road::tick(&mut m.stages, true);
+        if !steps.is_empty() {
+            // The one before is finished, or shares nothing with this one.
+            let new = m.plan.iter().all(|p| p.status == "done") || steps.iter().all(|s| m.plan.iter().all(|p| p.text != s.text));
+            m.lists += (new && m.stages.is_empty()) as u32;
+            m.plan = steps;
+        }
+        (m.plan.clone(), m.stages.clone(), m.lists)
+    });
     let left = steps.iter().filter(|s| s.status != "done").count();
-    c.live.with(|s| s.meta.plan = steps.clone());
-    c.engine.emit(&c.live.id, Kind::Plan { steps });
-    Ok(Output::ok(if left == 0 { "All steps are done.".into() } else { format!("Noted. {left} left.") }))
+    let mut out = if left == 0 { "All steps are done.".to_string() } else { format!("Noted. {left} left.") };
+    if !stages.is_empty() {
+        out.push_str(&format!("\nRoad map: {}", road::lines(&stages)));
+        if left == 0 && road::open(&stages) {
+            out.push_str("\nIf the stage in progress is finished, send `stages` with it set to done and the next one in progress, together with the steps of that one.");
+        }
+    } else if lists == 3 && left > 0 {
+        // Asked once. Most work of this size is one goal in parts.
+        c.live.with(|s| s.meta.lists += 1);
+        out.push_str("\nThis is your third task list. If they are parts of one larger goal, send `stages` too, so that you and the user see the whole road and what is left of it.");
+    }
+    c.engine.emit(&c.live.id, Kind::Plan { steps, stages });
+    Ok(Output::ok(out))
 }
 
 async fn ask(c: &Ctx, a: &Value) -> Out {
@@ -961,6 +984,16 @@ fn window(v: ghost_screen::View) -> Output {
     Output { images: if v.jpeg.is_empty() { vec![] } else { vec![v.jpeg] }, ..Output::ok(text) }.view(json!({"title": v.title}))
 }
 
+/// They hold nothing of the user's and only run what they are given.
+const RUNNERS: [&str; 9] = ["python", "pythonw", "java", "javaw", "node", "electron", "dotnet", "qemu-system-x86_64", "godot"];
+
+/// Whether a program is part of the work, so it can be used on the hidden screen without asking. An installed app can hold the
+/// user's mail or passwords, and starting it doesn't mean that Ghost may look inside.
+fn is_work(c: &Ctx, file: &Path) -> bool {
+    let name = file.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
+    RUNNERS.contains(&&*name) || [&c.project, &c.home, &std::env::temp_dir()].iter().any(|d| is_inside(file, d))
+}
+
 async fn screen(c: &Ctx, a: &Value) -> Out {
     let act = text(a, "action")?;
     if (c.live.mode() == Mode::Plan || c.looks_only) && !matches!(act, "apps" | "attach" | "look" | "wait" | "release") {
@@ -968,23 +1001,25 @@ async fn screen(c: &Ctx, a: &Value) -> Out {
     }
     let s = &c.live.screen();
     let allowed = |w: &ghost_screen::WindowInfo| c.engine.settings().allowed_apps.contains(&w.app) || c.live.apps.lock().unwrap().contains(&w.id);
+    let ours = |w: &ghost_screen::WindowInfo| allowed(w) || c.live.opened.lock().unwrap().contains(&w.pid) || is_work(c, &ghost_screen::program(w.pid));
     match act {
         "apps" => {
             let all = tokio::task::spawn_blocking(ghost_screen::all_windows).await.map_err(anyhow::Error::from)?;
-            let lines: Vec<String> = all
-                .iter()
-                .filter(|w| !ghost_screen::is_forbidden(&w.app))
-                .map(|w| if allowed(w) { format!("{}: {} \"{}\"", w.id, w.app, w.title) } else { format!("{}: {} (title hidden until the user allows it)", w.id, w.app) })
-                .collect();
+            let own = c.engine.hidden_windows(&c.live).await;
+            let name = |w: &ghost_screen::WindowInfo, known: bool| if known { format!("{}: {} \"{}\"", w.id, w.app, w.title) } else { format!("{}: {} (title hidden until the user allows it)", w.id, w.app) };
+            let hidden = own.iter().filter(|w| !ghost_screen::is_forbidden(&w.app)).map(|w| format!("{}, on your hidden screen", name(w, ours(w))));
+            let lines: Vec<String> = hidden.chain(all.iter().filter(|w| !ghost_screen::is_forbidden(&w.app)).map(|w| name(w, allowed(w)))).collect();
             return Ok(Output::ok(if lines.is_empty() { "No windows are open.".into() } else { lines.join("\n") }));
         }
         "attach" => {
             let id = int(a, "window").ok_or_else(|| Output::fail("`window` is missing. Use apps to list them."))? as isize;
-            let w = ghost_screen::all_windows().into_iter().find(|w| w.id == id).ok_or_else(|| Output::fail("That window is gone. List them again."))?;
+            let own = c.engine.hidden_windows(&c.live).await.into_iter().find(|w| w.id == id);
+            let hidden = own.is_some();
+            let w = own.or_else(|| ghost_screen::all_windows().into_iter().find(|w| w.id == id)).ok_or_else(|| Output::fail("That window is gone. List them again."))?;
             if ghost_screen::is_forbidden(&w.app) {
                 return Err(Output::fail("This app is off limits."));
             }
-            if !allowed(&w) {
+            if !(allowed(&w) || hidden && ours(&w)) {
                 let mut q = Ask::new("window", format!("Use {}", w.app), w.title.clone());
                 q.always = format!("Always allow {}", w.app);
                 if permit(c, Verdict::Ask("Ghost will see and use this window only".into()), q).await? {
@@ -993,7 +1028,7 @@ async fn screen(c: &Ctx, a: &Value) -> Out {
                 c.live.apps.lock().unwrap().insert(id);
             }
             let v = s.attach(id).await?;
-            c.engine.emit(&c.live.id, Kind::Screen { app: w.app, title: v.title.clone() });
+            c.engine.emit(&c.live.id, Kind::Screen { app: w.app, title: v.title.clone(), window: w.id, hidden: s.is_hidden() });
             return Ok(window(v));
         }
         "launch" => {
@@ -1007,17 +1042,25 @@ async fn screen(c: &Ctx, a: &Value) -> Out {
             if secrets::in_command(&format!("type {args}"), &c.project).is_some() {
                 permit_secret(c, "It opens a file that usually holds secrets", Ask::new("window", format!("Open {app}"), args)).await?;
             }
-            let v = if mode == Mode::Full || known { Verdict::Allow } else { Verdict::Ask("Starts a program in the background".into()) };
+            let hidden = c.engine.settings().hidden_screen && !flag(a, "on_screen");
+            let v = if mode == Mode::Full || known || mode == Mode::Auto && hidden && is_work(c, &Some(resolve(&c.project, app)).filter(|p| p.is_file()).unwrap_or_else(|| app.into())) { Verdict::Allow } else { Verdict::Ask("Starts a program in the background".into()) };
             permit(c, v, Ask::new("window", format!("Open {}", Path::new(app).file_stem().unwrap_or_default().to_string_lossy()), format!("{app} {}", a["args"].as_str().unwrap_or("")).trim())).await?;
-            let w = s.launch(app.into(), a["args"].as_str().unwrap_or("").into()).await?;
+            let w = s.launch(app.into(), a["args"].as_str().unwrap_or("").into(), hidden).await?;
             c.live.apps.lock().unwrap().insert(w.id);
-            let v = s.attach(w.id).await?;
-            c.engine.emit(&c.live.id, Kind::Screen { app: w.app, title: v.title.clone() });
+            if hidden {
+                c.live.opened.lock().unwrap().insert(w.pid);
+                c.engine.watch_hidden(&c.live);
+            }
+            let mut v = s.attach(w.id).await?;
+            if hidden && !s.is_hidden() {
+                v.note.push_str(" Windows opened this app on the user's screen, as it does with apps from the Store. Close it when you're done.");
+            }
+            c.engine.emit(&c.live.id, Kind::Screen { app: w.app, title: v.title.clone(), window: w.id, hidden: s.is_hidden() });
             return Ok(window(v));
         }
         "release" => {
             s.release().await;
-            c.engine.emit(&c.live.id, Kind::Screen { app: String::new(), title: String::new() });
+            c.engine.emit(&c.live.id, Kind::Screen { app: String::new(), title: String::new(), window: 0, hidden: false });
             return Ok(Output::ok("Let go of the window."));
         }
         _ => {}
