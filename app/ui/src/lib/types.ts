@@ -29,7 +29,7 @@ export type Entry =
   | { type: 'user'; id: string; ts: number; text: string; images: string[]; files?: string[]; auto: boolean }
   | { type: 'assistant'; id: string; ts: number; reasoning: string; text: string; calls: Call[]; usage: Usage; stopped: boolean; think_ms: number }
   | ToolEntry
-  | { type: 'summary'; id: string; ts: number; text: string }
+  | { type: 'summary'; id: string; ts: number; text: string; /** Files that stayed open. */ kept?: string[] }
   | { type: 'turn'; id: string; ts: number; ms: number; before: string | null; after: string | null; files: FileStat[]; cost: number; no_undo?: string | null }
   | { type: 'error'; id: string; ts: number; text: string };
 export interface ToolEntry { type: 'tool'; id: string; ts: number; call_id: string; name: string; ok: boolean; output: string; images: string[]; view: any; ms: number }
@@ -53,6 +53,6 @@ export interface Pull { number: number; title: string; url: string; state: 'open
 export interface Issue { number: number; title: string; url: string; author: string; labels: string[]; updated: string }
 /** How a project stands on GitHub. */
 export interface Hub { installed: boolean; user: string | null; name: string | null; remote: boolean; branch: string; base: string; private: boolean; trouble: string | null; here: Pull | null }
-export type Stage = 'changes' | 'github' | 'browser' | 'screen' | 'terminal' | 'jobs';
+export type Stage = 'changes' | 'github' | 'browser' | 'screen' | 'terminal' | 'jobs' | 'gallery';
 /** A new version of Ghost, and what is being done about it. */
 export interface Update { doing: '' | 'looking' | 'loading' | 'waiting' | 'leaving'; found: { version: string; notes: string; page: string; size: number } | null; done: number; error: string; looked: number; installed: boolean }

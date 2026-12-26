@@ -100,7 +100,7 @@ pub enum Entry {
         #[serde(default)]
         ms: u64,
     },
-    Summary { id: String, ts: i64, text: String },
+    Summary { id: String, ts: i64, text: String, /** The files whose content it holds, for the interface. */ #[serde(default)] kept: Vec<String> },
     /// Marks the end of a turn, for the review pane and undo.
     Turn { id: String, ts: i64, ms: u64, before: Option<String>, after: Option<String>, files: Vec<FileStat>, #[serde(default)] cost: f64, /** Why this turn can't be undone, if it may have changed files. */ #[serde(default)] no_undo: Option<String> },
     Error { id: String, ts: i64, text: String },
@@ -154,6 +154,8 @@ pub struct Meta {
     /// Fixed at the start so the cached prefix never changes.
     pub system: String,
     pub tools: Vec<Value>,
+    /// The working notes the model knows, as a number that changes with them.
+    pub noted: u64,
     /// The version of Ghost those two are from.
     pub made: String,
     /// The model has seen something secret, so sites need the user's OK from then on.
@@ -489,7 +491,7 @@ mod tests {
 
     #[test]
     fn a_summary_replaces_what_came_before() {
-        let e = vec![user("old"), Entry::Summary { id: "s".into(), ts: 0, text: "notes".into() }, user("new")];
+        let e = vec![user("old"), Entry::Summary { id: "s".into(), ts: 0, text: "notes".into(), kept: vec![] }, user("new")];
         let m = to_messages("sys", &e, Pictures::InTool);
         assert_eq!(m.len(), 3);
         assert!(m[1]["content"].as_str().unwrap().contains("notes"));

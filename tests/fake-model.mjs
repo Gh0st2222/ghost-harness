@@ -24,6 +24,29 @@ const scenarios = {
     { expect: (r) => r.results[0].includes('High water') && r.images > 0, calls: [call('browser', { action: 'click', element: 1 }), call('plan', { steps: [{ text: 'Look around', status: 'done' }, { text: 'Build the page', status: 'done' }, { text: 'Look at it', status: 'done' }] })] },
     { expect: (r) => r.results[0].includes('Clicked'), think: 'All good.', say: 'The page is in **clock.html**. I opened it, pressed the button and it reacted.\n\n```js\nconst high = "14:20";\n```\n\n| Check | Result |\n|---|---|\n| Opens | yes |\n| Button | works |' },
   ],
+  notes: [
+    { expect: (r) => !r.system.includes('# Your working notes') && r.system.includes('`remember` looks after'), think: 'They correct me, so I note it.', calls: [call('remember', { action: 'add', note: 'Never use the user\'s mouse or keyboard for tests', why: 'they work on this computer meanwhile', about: 'user', from: 'user' }), call('read', { path: 'big.rs', offset: 100, limit: 40 }), call('grep', { pattern: 'dial 7' }), call('glob', { pattern: '*.rs' }), call('grep', { pattern: 'dial 8' }), call('remember', { action: 'add', note: 'The build takes 40 seconds', why: 'it looks stuck before', about: 'project', from: 'work' }), call('grep', { pattern: 'dial 9' })] },
+    { expect: (r) => r.results[0].startsWith('Noted. That makes one note about the user') && r.results[5].includes('about this project'), calls: [call('remember', { action: 'remove', old: '40 seconds', why: 'it only takes 5 now' })] },
+    { expect: (r) => r.results[0] === 'Removed.', say: 'I leave your mouse alone from now on.' },
+    { expect: (r) => r.last.includes('News: your working notes were all removed') && r.last.includes('note it with remember'), calls: [call('remember', { action: 'add', note: 'The user likes round dials', why: 'they said so', about: 'user', from: 'user' })] },
+    { say: 'Round it is.' },
+    { calls: [call('read', { path: 'big.rs', offset: 1, limit: 1500 })] },
+    { calls: [call('read', { path: 'big.rs', offset: 1700, limit: 200 })] },
+    { expect: (r) => r.results[0].includes('will soon be condensed') && r.results[0].includes('use remember'), calls: [call('grep', { pattern: 'dial 1234' })] },
+  ],
+  'notes condensed': [
+    { expect: (r) => r.last.includes('## Keep open') && r.last.includes('lines fit in all'), say: '## Goal\nA round dial for the clock, and never the mouse.\n\n## Next step\nChange line 110.\n\n## Keep open\n- `big.rs` 100-139 the round dial\n- nothing.rs 1-20' },
+  ],
+  'notes anew': [
+    { expect: (r) => r.last.includes('## Files you have open') && r.last.includes('\n110\tlet dial_110') && !r.last.includes('## Keep open') && r.last.includes('These count instead:') && r.last.includes('round dials') && !r.last.includes('nothing.rs'), calls: [call('edit', { path: 'big.rs', edits: [{ old: 'let dial_110 =', new: 'let round_110 =' }] })] },
+    { expect: (r) => r.results[0].startsWith('Changed big.rs'), say: 'The dial is round, without another look.' },
+    { expect: (r) => r.last.includes('Automatic check'), say: 'Nothing else is needed.' },
+  ],
+  gallery: [
+    { calls: Array.from({ length: 33 }, (_, i) => call('read', { path: `pictures/p${i + 1}.png` })) },
+    { expect: (r) => r.images === 33, calls: [call('browser', { action: 'open', url: 'clock.html' })] },
+    { say: 'I looked at all of them.' },
+  ],
   loop: Array(9).fill({ think: 'Search again.', calls: [call('grep', { pattern: 'nothing-like-this' })] }),
   skills: [
     { calls: [call('skill', { search: 'logo and colours' })] },
@@ -397,7 +420,9 @@ http.createServer((req, res) => {
     }
     // What this service thought itself has to come back with its signature.
     if (service === 'anthropic' || service === 'openai') for (const [i, x] of m.entries()) if (x.role === 'assistant' && mine.has(service + x.content + (x.tool_calls?.[0]?.id ?? '')) && !x.signed && !(m[i - 1]?.signed)) complain(`${name}: ${service} didn't get its thoughts back in message ${i}`);
-    const before = seen.get(session);
+    // Condensed notes begin a new conversation, with its own scene.
+    const anew = first.startsWith('The conversation so far was condensed');
+    const before = anew && !text(seen.get(session)?.messages.find((x) => x.role === 'user')?.content).startsWith('The conversation so far was condensed') ? undefined : seen.get(session);
     if (before) {
       if (JSON.stringify(before.tools) !== JSON.stringify(q.tools)) complain(`${name}: the tool list changed`);
       const same = before.messages.findIndex((x, i) => JSON.stringify(x) !== JSON.stringify(m[i]));
@@ -423,7 +448,8 @@ http.createServer((req, res) => {
       reply = { say: 'Add the tide times\n\nThey are needed by the clock.' };
     } else {
       const step = m.filter((x) => x.role === 'assistant').length;
-      reply = scenarios[name][Math.min(step, scenarios[name].length - 1)];
+      const scene = scenarios[text(m.at(-1).content).includes('will be replaced by notes') ? name + ' condensed' : anew ? name + ' anew' : name];
+      reply = scene[Math.min(step, scene.length - 1)];
       const at = m.findLastIndex((x) => x.role === 'assistant');
       const fresh = m.slice(at + 1), results = fresh.filter((x) => x.role === 'tool').map((x) => text(x.content));
       const images = fresh.flatMap((x) => Array.isArray(x.content) ? x.content : []).filter((p) => p.type === 'image_url').length;

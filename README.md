@@ -65,12 +65,14 @@ You choose how much it may do alone, and switch at any time with Shift+Tab.
 - **GitHub.** Open a pull request, let Ghost fix its failed checks, or hand it an issue.
 - **Talk to it while it works.** Just send a message. It finishes its thought, reads you before its next step, and goes on from there.
 - **Background commands.** Servers and long builds keep running, and Ghost picks the work up again when one ends.
+- **It learns how you work.** Ghost keeps short notes for itself, for example after you correct it, and changes or drops them when they no longer hold. You see each one and can take it back.
+- **Long work without losing the thread.** When a conversation gets too long, Ghost keeps its notes and the parts of files it is working on.
 - **A report when you wake up.** After a night of work it says what is done, what it decided for you, and what is left.
 - **Its own web search,** free and without another key. It asks several sources, reads the best pages and quotes the parts that matter, with address and date.
 - **Tells you when it's done.** A Windows notification comes when work is finished or something needs you. Short questions can be answered right there.
 - **Review without losing your place.** Changed words stand out inside a line, and you tick off the files you've looked at.
 - **Several sessions at once,** each in its own copy of the project if you like.
-- **Pictures and documents.** Paste a screenshot, or give it PDF, Word, Excel and PowerPoint files.
+- **Pictures and documents.** Paste a screenshot, or give it PDF, Word, Excel and PowerPoint files. The Gallery shows the last 30 pictures Ghost looked at.
 - **145 skills** for code, testing, data, security, design and writing. It loads only the one a task needs.
 - **MCP servers, a terminal version, and three themes.**
 
@@ -78,7 +80,7 @@ You choose how much it may do alone, and switch at any time with Shift+Tab.
 
 ## Install
 
-1. Download `Ghost_0.1.4_x64-setup.exe` from the [latest release](https://github.com/Gh0st2222/ghost-harness/releases/latest) and run it. It installs for your user only. The installer isn't signed, so Windows may warn about an unknown publisher. After that, Ghost tells you about new versions and updates itself with one click.
+1. Download `Ghost_0.1.5_x64-setup.exe` from the [latest release](https://github.com/Gh0st2222/ghost-harness/releases/latest) and run it. It installs for your user only. The installer isn't signed, so Windows may warn about an unknown publisher. After that, Ghost tells you about new versions and updates itself with one click.
 2. Choose where your models come from and paste your key. For OpenCode you create one in its Console, under API keys. Ghost keeps it in Windows Credential Manager.
 3. If DeepSeek is refused on OpenCode, switch on the Global region in the Console, under Settings, Privacy.
 4. Choose a project folder and say what you want.

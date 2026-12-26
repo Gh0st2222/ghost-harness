@@ -35,7 +35,7 @@
     {#if v?.background}<span class="note" class:plain={!job || job.running || job.stopped || job.exit === 0}>{!job || job.running ? 'in the background' : job.stopped ? 'stopped' : job.exit === 0 ? 'finished in the background' : `exit code ${job.exit}`}</span>{/if}
     {#if result && result.ms > 2000}<span class="ms">{span(result.ms)}</span>{/if}
     <span class="chev" class:open><Icon name="right" size={13} /></span>
-  </button>{#if running && call.name === 'shell' && !a.background}<button class="btn small quiet aside" title="The command keeps running, and Ghost goes on with something else" onclick={() => app.do('set_aside', { id: app.meta!.id, call: call.id })}>Move to background</button>{:else if job}<button class="btn small quiet" onclick={() => ((app.job = job.id), app.showStage('jobs'))}>Output</button>{/if}</div>
+  </button>{#if running && call.name === 'shell' && !a.background}<button class="btn small quiet aside" title="The command keeps running, and Ghost goes on with something else" onclick={() => app.do('set_aside', { id: app.meta!.id, call: call.id })}>Move to background</button>{:else if call.name === 'remember' && result?.ok && v?.note}{#if app.undone[result.id]}<span class="note plain">undone</span>{:else}<button class="btn small quiet" title="Takes this change to the notes back. Ghost is told" onclick={async () => { if ((await app.do('undo_note', { id: app.meta!.id, entry: result!.id })) !== undefined) app.undone[result!.id] = true; }}>Undo</button>{/if}{:else if job}<button class="btn small quiet" onclick={() => ((app.job = job.id), app.showStage('jobs'))}>Output</button>{/if}</div>
   {#if showLive && !open}
     <pre class="tail select" bind:this={tail}>{helpers.length ? helpers.slice(-4).join('\n') : out.slice(-1600)}</pre>
   {/if}
@@ -51,6 +51,12 @@
         <div class="pad"><p class="ask">{a.prompt}</p>{#if result}<div class="md">{@html render(out)}</div>{:else}<pre class="select out">{helpers.join('\n')}</pre>{/if}</div>
       {:else if call.name === 'search' && v?.results}
         <ul class="pad found">{#each v.results as r}<li><button class="link" onclick={() => app.do('open_link', { url: r.url })}>{r.title || r.url}</button><small class="cut">{r.url.replace(/^https?:\/\/(www\.)?/, '')}{r.date ? `, ${r.date}` : ''}{r.read === false ? ', not opened' : ''}</small></li>{/each}</ul>
+      {:else if call.name === 'remember' && result?.ok && v?.note}
+        <dl class="pad select">
+          {#if v.before}<dt>Before</dt><dd class:gone={!v.after}>{v.before.replace(/^- /, '')}</dd>{/if}
+          {#if v.after}<dt>{v.before ? 'Now' : 'Note'}</dt><dd>{v.after.replace(/^- /, '')}</dd>{:else}<dt>Why</dt><dd>{v.why}</dd>{/if}
+          <dt>For</dt><dd>{v.list === 'user' ? 'every project' : 'this project'}. <button class="link" onclick={() => ((app.section = 'memory'), (app.dialog = 'settings'))}>See all notes</button></dd>
+        </dl>
       {:else}
         {#if !result && call.name !== 'plan'}<pre class="select out">{JSON.stringify(a, null, 2)}</pre>{/if}
         {#if result?.images.length}<div class="pad pics">{#each result.images as p}<Pic path={p} wide />{/each}</div>{/if}
@@ -94,4 +100,5 @@
   code { display: block; font: 0.84em/1.5 var(--mono); color: var(--faint); overflow-wrap: anywhere; }
   small { color: var(--faint); overflow-wrap: anywhere; }
   .link:hover { text-decoration: underline; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 14px; } dt { color: var(--faint); } dd { margin: 0; overflow-wrap: anywhere; } .gone { text-decoration: line-through; color: var(--soft); }
 </style>

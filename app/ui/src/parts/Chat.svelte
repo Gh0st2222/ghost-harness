@@ -15,6 +15,8 @@
   import Steps from './Steps.svelte';
   import Thought from './Thought.svelte';
 
+  /** The files that stayed open when the conversation was condensed. */
+  const kept = (f: string[] = []) => (f.length ? `. Still open: ${f.slice(0, 3).map((p) => p.split('/').pop()).join(', ')}${f.length > 3 ? ` and ${f.length - 3} more` : ''}` : '');
   type Part = { k: 'text'; id: string; text: string } | { k: 'steps'; id: string; calls: { call: Call; result?: ToolEntry; seen?: string }[] } | { k: 'thought'; id: string; text: string; ms: number } | { k: 'note'; id: string; text: string; icon: string } | { k: 'error'; id: string; text: string };
   type Turn = { id: string; user?: Extract<Entry, { type: 'user' }>; parts: Part[]; end?: Extract<Entry, { type: 'turn' }>; stopped: boolean };
 
@@ -69,7 +71,7 @@
             p.splice(i + 1);
           } else p.push({ k: 'steps', id: e.id + 's', calls });
         }
-      } else if (e.type === 'summary') now(e.id).parts.push({ k: 'note', id: e.id, icon: 'book', text: 'Condensed the conversation so far to make room' });
+      } else if (e.type === 'summary') now(e.id).parts.push({ k: 'note', id: e.id, icon: 'book', text: 'Condensed the conversation so far to make room' + kept(e.kept) });
       else if (e.type === 'error') now(e.id).parts.push({ k: 'error', id: e.id, text: e.text });
       else if (e.type === 'turn') {
         now(e.id).end = e;

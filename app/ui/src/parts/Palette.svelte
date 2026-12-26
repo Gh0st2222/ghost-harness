@@ -14,6 +14,7 @@
       { icon: 'branch', name: 'Show GitHub', about: '', run: () => app.showStage('github') },
       { icon: 'globe', name: 'Show the browser', about: '', run: () => app.showStage('browser') },
       { icon: 'cursor', name: 'Show the window it uses', about: '', run: () => app.showStage('screen') },
+      { icon: 'image', name: 'Show the gallery', about: '', run: () => app.showStage('gallery') },
       { icon: 'terminal', name: 'Open a terminal here', about: '', run: () => app.showStage('terminal') },
       ...(app.now.processes.length ? [{ icon: 'terminal', name: 'Show background commands', about: '', run: () => app.showStage('jobs') }] : []),
       { icon: 'file', name: 'Save this conversation as Markdown', about: '', run: () => app.export(app.meta!) },

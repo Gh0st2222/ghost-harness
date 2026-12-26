@@ -8,7 +8,7 @@ Needs Rust 1.95 or newer, Node and the Visual Studio C++ build tools.
 
 The installer is Ghost's own program, in `crates/ghost-setup`. It lands in `target\release\installer`. Without a window: `/S` installs, `/D=C:\folder` chooses the folder, `--no-desktop` leaves out the shortcut. The uninstaller takes `--quiet`, and `--data` to remove sessions, settings and keys as well.
 
-A release needs a tag such as `v0.1.4` and the installer under its original name. Ghost finds it by that name and compares the checksum GitHub makes.
+A release needs a tag such as `v0.1.5` and the installer under its original name. Ghost finds it by that name and compares the checksum GitHub makes.
 
 | Check | Command |
 |---|---|

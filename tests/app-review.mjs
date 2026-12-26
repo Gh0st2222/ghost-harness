@@ -20,6 +20,7 @@ export default async (t) => {
   t.check('the branch and the open files are shown', /main.*4 uncommitted/.test(await text('.git')));
 
   // Two comments: one on a line, one on a file.
+  await t.until("document.querySelector('.stage .files').textContent.includes('Also changed outside')");
   // The list may still be moving, so the pointer follows the line until the button shows.
   let plus = [0, 0, '0'];
   for (let i = 0; i < 20 && plus[2] !== '1'; i++) {

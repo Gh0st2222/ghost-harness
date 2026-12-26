@@ -33,6 +33,7 @@ You are Ghost, an agent that works on the user's Windows computer for them: code
 - `skill` finds and loads guides from the list below. Load one before starting work it covers, and only the ones you need.
 - `browser` is your own private browser, invisible to the user's desktop. Use it for every web page, including looking at pages you build. Open local files with a `file:///` address.
 - `screen` works in one desktop app window: one on your hidden screen, or one of the user's that they have allowed, in the background, while they keep using the computer. You see only that window. Use it for apps without a command line or API.
+- `remember` looks after your working notes, which you find at the end of these instructions. They are yours: keep them short and true. When the user corrects how you work, follow it right away, and note it if it will hold again. Note what took you effort to find out about a project, too. Change or remove a note as soon as it's wrong, outdated or in the way.
 - For anything on GitHub, use `gh` in `shell`: `gh pr view`, `gh run view --log-failed`, `gh issue view`. It's signed in as the user, so reading is fine, but posting, merging or closing anything needs their request.
 - Show a picture in your message with `![what it shows](path)`, for example a logo you made or a chart. Use it when the user should see something, not for every file.
 - Pictures the user sends are also there as files. Their paths are in the message's <context>, so you can copy or edit them.
@@ -302,12 +303,7 @@ pub fn system_prompt(project: &Path, copy: Option<&crate::git::Copy>) -> String 
             out.push_str(&format!("\n# Instructions of this project ({})\n\n{}\n", f.display(), clip(text.trim(), 40_000)));
         }
     }
-    for (title, file) in [("What you remember about the user", memory_file(None)), ("What you remember about this project", memory_file(Some(copy.map_or(project, |c| Path::new(&c.of)))))] {
-        let text = std::fs::read_to_string(file).unwrap_or_default();
-        if !text.trim().is_empty() {
-            out.push_str(&format!("\n# {title}\n\nNotes from earlier sessions. Check a note before relying on it if the files could have changed.\n\n{}\n", clip(text.trim(), 12_000)));
-        }
-    }
+    out.push_str(&crate::notes::section(copy.map_or(project, |c| Path::new(&c.of))));
     out
 }
 

@@ -11,7 +11,7 @@ use crate::util::{clip, home, id, now_ms};
 use crate::undo::{self, Other, Touch};
 use crate::check::{self, Problem};
 use crate::types::{self, Types};
-use crate::{git, instructions, mcp, perm, road};
+use crate::{git, instructions, keep, mcp, notes, perm, road};
 use ghost_browser::Browser;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -1280,6 +1280,20 @@ impl Engine {
         out.join("\n\n")
     }
 
+    /// The working notes, when somebody else changed them: the user, or another session.
+    fn new_notes(&self, l: &Live) -> Option<String> {
+        let home = l.peek(|s| s.meta.home().to_string());
+        let now = notes::state(Path::new(&home));
+        let news = l.with(|s| std::mem::replace(&mut s.meta.noted, now) != now);
+        news.then(|| if now == 0 { "your working notes were all removed, by the user or in another session.".into() } else { format!("your working notes were changed, by the user or in another session. This is how they are now:\n{}", notes::section(Path::new(&home)).trim()) })
+    }
+
+    pub fn undo_note(&self, session: &str, entry: &str) -> anyhow::Result<()> {
+        let l = self.open(session)?;
+        let (home, view) = l.peek(|s| (s.meta.home().to_string(), s.entries.iter().find_map(|e| if let Entry::Tool { id, view, .. } = e { (id == entry).then(|| view.clone()) } else { None })));
+        notes::undo(Path::new(&home), &view.unwrap_or_default()).map_err(anyhow::Error::msg)
+    }
+
     pub fn job_output(&self, session: &str, job: &str, known: Option<usize>) -> anyhow::Result<Option<Value>> {
         let l = self.open(session)?;
         let p = l.shells.get(job).ok_or_else(|| anyhow::anyhow!("This command is no longer in the list."))?;
@@ -1432,6 +1446,7 @@ impl Engine {
         self.emit(&l.id, Kind::Clear { notice: String::new() });
         let system = instructions::system_prompt(&project, copy.as_ref());
         l.with(|s| {
+            s.meta.noted = notes::state(Path::new(s.meta.home()));
             s.meta.system = system;
             s.meta.tools = defs;
             s.meta.made = env!("CARGO_PKG_VERSION").into();
@@ -1555,6 +1570,12 @@ impl Engine {
         if !news.is_empty() {
             note.push_str(&format!("\n{news}"));
         }
+        if !first {
+            if let Some(n) = self.new_notes(l) {
+                note.push_str(&format!("\nNews: {n}"));
+            }
+            note.push_str("\nIf this message corrects how you work, or says something that will hold again, note it with remember.");
+        }
         // Also reminds the model of the list after the conversation was condensed.
         if !first && meta.plan.iter().any(|p| p.status != "done") {
             let list: Vec<String> = meta.plan.iter().map(|p| format!("- [{}] {}", p.status, clip(&p.text, 120))).collect();
@@ -1602,6 +1623,8 @@ impl Engine {
     async fn work(self: Arc<Self>, l: &Arc<Live>, t: &mut Track, cancel: &CancellationToken, project: &Path, request: &str, looks_only: bool) -> anyhow::Result<()> {
         let mut repeats: HashMap<u64, u32> = HashMap::new();
         let (mut steps, mut reminded, mut calls_made) = (0, false, 0usize);
+        // It was told that the conversation is about to be condensed.
+        let mut warned = false;
         // Steps since the task list was last sent.
         let mut unlisted = 0;
         // Long commands it waited for.
@@ -1627,8 +1650,10 @@ impl Engine {
                 t.tools = l.peek(|s| s.meta.tools.clone());
             }
             let model = self.model(&model_id);
-            if t.helper.is_none() && context > settings.compact_at.min(model.context * 8 / 10) {
+            let room = self.room(&model);
+            if t.helper.is_none() && context > room {
                 self.compact(l, t, &model, &effort, cancel).await?;
+                warned = false;
             }
             // Only stopping breaks this off. A message from the user waits until the thought is complete.
             let reply = self.stream(l, t, &model, &effort, cancel).await?;
@@ -1683,6 +1708,8 @@ impl Engine {
             }
 
             calls_made += calls.len();
+            let done = |s: &Session| s.meta.stages.iter().filter(|s| s.status == "done").count();
+            let before = l.peek(done);
             let results = self.clone().run_calls(l, t, &calls, cancel, project, looks_only).await;
             let (mut stuck, mut over) = (false, false);
             let (last, mut news) = (results.len() - 1, if t.helper.is_none() { self.late_news(l, project).await } else { String::new() });
@@ -1698,6 +1725,16 @@ impl Engine {
                 }
                 if let Some(hint) = l.with(|s| { road::tick(&mut s.meta.stages, true); road::drags(&mut s.meta.stages) }) {
                     news.push_str(&format!("\n\n[Ghost: {hint}]"));
+                }
+                if let Some(n) = self.new_notes(l) {
+                    news.push_str(&format!("\n\n[Ghost: {n}]"));
+                }
+                // Left to itself it hardly ever thinks of its notes.
+                let full = !warned && reply.usage.input + reply.usage.output > room * 9 / 10;
+                warned |= full;
+                let when = if full { "the conversation will soon be condensed" } else if l.peek(done) > before { "a stage is finished" } else { "" };
+                if !when.is_empty() && !calls.iter().any(|c| c.name == "remember") {
+                    news.push_str(&format!("\n\n[Ghost: {when}. Did you learn something since your last note that will help in later work, or is one of your notes wrong or outdated now? Then use remember, together with your next call. If not, just go on.]"));
                 }
                 if let Some(note) = l.night.lock().unwrap().note.take() {
                     news.push_str(&note);
@@ -2020,11 +2057,17 @@ impl Engine {
         }
     }
 
+    /// How long the conversation may get, in tokens.
+    fn room(&self, model: &Model) -> u64 {
+        self.settings().compact_at.min(model.context * 8 / 10)
+    }
+
     async fn compact(&self, l: &Live, t: &mut Track, model: &Model, effort: &str, cancel: &CancellationToken) -> anyhow::Result<()> {
         self.emit(&l.id, Kind::Clear { notice: "Condensing the conversation to make room.".into() });
-        let ask = "<ghost>\nThe conversation is getting long and will be replaced by notes. Write those notes now, without calling tools. Someone who has only them must be able to go on without a gap. Use these headings:\n\n## Goal\nWhat the user wants, and every limit and preference they stated, in their words.\n## State\nWhat is done and how it was checked. What is half done. Branch, running processes, open windows and pages.\n## Files\nThe files that matter, with full paths and what each is for.\n## Decisions and findings\nWhat was decided and why, what failed and why, facts that took effort to learn.\n## Next step\nThe exact next action.\n</ghost>";
+        let space = keep::room(self.room(model));
+        let ask = format!("<ghost>\nThe conversation is getting long and will be replaced by notes. Write those notes now, without calling tools. Someone who has only them must be able to go on without a gap. Use these headings:\n\n## Goal\nWhat the user wants, and every limit and preference they stated, in their words.\n## State\nWhat is done and how it was checked. What is half done. Branch, running processes, open windows and pages.\n## Files\nThe files that matter, with full paths and what each is for.\n## Decisions and findings\nWhat was decided and why, what failed and why, facts that took effort to learn.\n## Next step\nThe exact next action.\n{}\n</ghost>", keep::ask(space));
         let mut entries = t.entries.clone();
-        entries.push(Entry::User { id: id("msg"), ts: now_ms(), text: ask.into(), images: vec![], files: vec![], context: String::new(), auto: true, checkpoint: None });
+        entries.push(Entry::User { id: id("msg"), ts: now_ms(), text: ask, images: vec![], files: vec![], context: String::new(), auto: true, checkpoint: None });
         let settings = self.settings();
         // The same beginning as every other request, so reading the long history costs almost nothing.
         let r = Request { settings: &settings, model, effort, session: &t.session, system: &t.system, entries: &entries, tools: &t.tools };
@@ -2034,8 +2077,9 @@ impl Engine {
         }
         anyhow::ensure!(reply.text.len() > 80, "Condensing the conversation failed. Send a message to try again, or start a new session.");
         let last = t.entries.iter().rev().find_map(|e| if let Entry::User { text, auto: false, .. } = e { Some(text.clone()) } else { None }).unwrap_or_default();
-        let mut text = format!("{}\n\n## The user's latest message, word for word\n\n{}", reply.text.trim(), clip(&last, 8000));
-        let (stages, plan) = l.peek(|s| (s.meta.stages.clone(), s.meta.plan.clone()));
+        let (own, list) = keep::split(&reply.text);
+        let mut text = format!("{own}\n\n## The user's latest message, word for word\n\n{}", clip(&last, 8000));
+        let (stages, plan, project, home) = l.peek(|s| (s.meta.stages.clone(), s.meta.plan.clone(), s.meta.project.clone(), s.meta.home().to_string()));
         if road::open(&stages) {
             text.push_str(&format!("\n\n## Your road map, as the user sees it\n\n{}", road::lines(&stages)));
         }
@@ -2047,7 +2091,17 @@ impl Engine {
         if !files.is_empty() {
             text.push_str(&format!("\n\n## Pictures the user sent, oldest first\n\nLook at one again with read when you need it.\n\n{}", files.join("\n")));
         }
-        self.push(l, t, Entry::Summary { id: id("sum"), ts: now_ms(), text });
+        // The instructions stay as they were at the start of the session, so newer notes would be lost here.
+        let section = notes::section(Path::new(&home));
+        if !notes::current(&t.system, &section) {
+            text.push_str(&format!("\n\nYour working notes have changed since your instructions were written. {}", if section.is_empty() { "You have none now.".into() } else { format!("These count instead:\n{}", section.trim_end()) }));
+        }
+        l.with(|s| s.meta.noted = notes::state(Path::new(&home)));
+        let (files, kept) = keep::open(&t.entries, Path::new(&project), list, space);
+        if !files.is_empty() {
+            text.push_str(&format!("\n\n{files}"));
+        }
+        self.push(l, t, Entry::Summary { id: id("sum"), ts: now_ms(), text, kept });
         l.with(|s| {
             s.meta.context = 0;
             s.meta.total.cost += reply.usage.cost;

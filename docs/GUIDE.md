@@ -59,6 +59,19 @@ Servers, watchers and long builds run in the background while Ghost goes on, or 
 - After 25 wake-ups in a row without a message from you, Ghost waits for you, so nothing runs up costs unnoticed.
 - Closing the app ends its background commands. It asks first.
 
+### Working notes
+
+Ghost keeps short notes about how you like it to work, for every project, and about what it learned in this one. It writes them itself, for example after you correct it, and reads them at the start of each session. Each has its reason and a date, so Ghost can judge when it applies.
+
+- They are advice to itself, not rules. What you say in a chat always counts more.
+- It changes or removes a note when it is outdated, wrong or in the way. The chat shows each change with the reason, and **Undo** takes it back.
+- Settings, under Memory, has all of them. Edit or delete what you like. A session that is running hears of it at its next step.
+- A list holds up to 30 notes, so Ghost has to keep it short.
+
+### Long conversations
+
+When a conversation reaches the length in Settings, under Agent, Ghost replaces it with notes for itself and goes on. It keeps the parts of files it needs next, as they are at that moment, so it doesn't have to read them again. The chat shows when this happens and which files stayed open. You still see the whole conversation.
+
 ### Pictures and documents
 
 Paste a picture into the message box, drop it on the window, or attach it with the plus. PNG, JPEG, WebP, GIF and BMP work, up to 25 MB each. The model gets a version of at most 1.7 megapixels. The full picture stays available to Ghost as a file, so "use this as the logo" works. If the chosen model can't see pictures, the box says so.
@@ -76,6 +89,7 @@ Ctrl+J opens it. Each tab can hand what it shows to Ghost, as text or as a pictu
 - **Browser** shows the page Ghost works on. You can click and type in it. The menu with the dots shows the page as on a phone, tablet or large screen, in light or dark colours, and opens its console. While no page is open, it lists the development servers that run on your computer.
 - **Window** shows the app that Ghost uses, and every program on its own screen. See below.
 - **Terminal** is yours. The plus opens another one.
+- **Gallery** has the last 30 pictures of the session, newest first: what Ghost saw in its browser, in windows and in image files, and what you sent. Click one to enlarge it, and use the arrow keys for the others. The tab appears with the first picture.
 - **Background** has the commands that keep running.
 
 ### Sessions

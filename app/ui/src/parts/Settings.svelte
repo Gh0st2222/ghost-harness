@@ -132,7 +132,7 @@
           {#each list as k}<div class="opt"><span class="grow"><b class="mono">{k.name}</b><small>{k.description}</small></span>{#if k.path}<button class="icon" aria-label="Show the file" title="Show the file" onclick={() => app.do('open_path', { path: k.path })}><Icon name="folder" size={14} /></button>{/if}</div>{/each}
         {:else}<p>No guide matches.</p>{/each}
       {:else if app.section === 'memory'}
-        <p>Notes the agent keeps between sessions. New sessions read them, so correct or delete anything that's wrong.</p>
+        <p>Ghost's working notes, one per line. It adds, changes and removes them itself, and you can too. They're advice to itself, not rules: what you say in a chat always counts more.</p>
         <h2>About you</h2>
         {#if user !== null}<textarea class="field" rows="7" bind:value={user} onchange={() => app.do('save_memory', { project: null, text: user })} placeholder="Nothing saved yet"></textarea>{/if}
         {#if where}<h2>About {base(where)}</h2>

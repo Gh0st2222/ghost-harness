@@ -69,7 +69,7 @@
   }
 </script>
 
-<svelte:window onkeydowncapture={(e) => { if (app.zoom && e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); app.zoom = null; } }} oncontextmenu={menu} onkeydown={keys} bind:innerWidth={width} />
+<svelte:window onkeydowncapture={(e) => { if (!app.zoom) return; const by = { Escape: 0, ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (by == null) return; e.stopPropagation(); e.preventDefault(); if (by) app.zoomOn(by); else app.zoom = null; }} oncontextmenu={menu} onkeydown={keys} bind:innerWidth={width} />
 
 {#if app.ready}
   <div class="shell" class:narrow class:dragging style:--wide={wide}>
@@ -99,6 +99,12 @@
   <div class="zoom" onclick={(e) => (e.target as HTMLElement).tagName !== 'IMG' && (app.zoom = null)}>
     <img src={app.zoom.src} alt="" />
     <div>
+      {#if app.zoom.around && app.zoom.around.length > 1}
+        {@const at = app.zoom.around.indexOf(app.zoom.path ?? '')}
+        <button class="btn small" aria-label="Previous picture" title="Previous (left arrow)" disabled={at <= 0} onclick={() => app.zoomOn(-1)}><Icon name="left" size={14} /></button>
+        <span>{at + 1} of {app.zoom.around.length}</span>
+        <button class="btn small" aria-label="Next picture" title="Next (right arrow)" disabled={at + 1 >= app.zoom.around.length} onclick={() => app.zoomOn(1)}><Icon name="right" size={14} /></button>
+      {/if}
       {#if app.zoom.path}<button class="btn small" onclick={() => app.do('open_path', { path: app.zoom!.path })}>Show in folder</button>{/if}
       <button class="btn small" onclick={() => (app.zoom = null)}>Close</button>
     </div>
@@ -123,7 +129,7 @@
   .dragging { cursor: col-resize; }
   .veil { position: fixed; inset: 0; z-index: 19; background: rgb(0 0 0 / 0.4); }
   .zoom { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 28px; background: rgb(0 0 0 / 0.82); }
-  .zoom img { min-height: 0; max-width: 100%; border-radius: 6px; } .zoom div { display: flex; gap: 8px; } .zoom .btn { background: var(--float); }
+  .zoom img { min-height: 0; max-width: 100%; border-radius: 6px; } .zoom div { display: flex; align-items: center; gap: 8px; } .zoom span { min-width: 62px; text-align: center; color: #cfd6d3; font-variant-numeric: tabular-nums; } .zoom .btn { background: var(--float); }
   .toast { position: fixed; left: 50%; top: 50px; transform: translateX(-50%); z-index: 80; display: flex; align-items: flex-start; gap: 8px; max-width: min(620px, calc(100vw - 32px)); padding: 7px 7px 7px 15px; background: var(--float); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow); }
   .toast span { padding: 4px 0; overflow-wrap: anywhere; }
   .toast.bad { border-color: var(--danger); }

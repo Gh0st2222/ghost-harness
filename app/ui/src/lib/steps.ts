@@ -46,7 +46,11 @@ export function label(name: string, a: any, r?: ToolEntry, running = false, seen
     case 'skill': return a.name ? { icon: 'book', verb: t('Read the guide', 'Reading the guide'), what: a.name, code: true } : { icon: 'book', verb: 'Looked for a guide', what: a.search ?? a.category ?? '' };
     case 'fetch': return { icon: 'globe', verb: t('Read', 'Reading'), what: host(a.url ?? '') + (a.find ? ` for “${a.find}”` : '') };
     case 'search': return { icon: 'globe', verb: t('Searched the web for', 'Searching the web for'), what: a.query ?? '' };
-    case 'remember': return { icon: 'bookmark', verb: 'Saved for later', what: a.note ?? '' };
+    case 'remember': {
+      const [did, doing] = a.action === 'remove' ? [r?.view?.theirs ? 'Removed a note of yours' : 'Removed a note', 'Removing a note'] : a.action === 'change' ? [r?.view?.theirs ? 'Changed a note of yours' : 'Changed a note', 'Changing a note'] : ['Noted', 'Noting'];
+      const old = String(r?.view?.before ?? a.old ?? '').replace(/^- /, '').split(' Why: ')[0].replace(/\.$/, '');
+      return { icon: 'bookmark', verb: t(r && !r.ok ? "Couldn't note" : did, doing), what: a.action === 'remove' ? old : a.note ?? '' };
+    }
     case 'browser': {
       const v: Record<string, [string, string]> = { open: [t('Opened', 'Opening'), host(a.url ?? '')], look: ['Looked at the page', ''], click: ['Clicked', spot], hover: ['Hovered over', spot], type: ['Typed', a.text ?? ''], key: ['Pressed', a.keys ?? ''], scroll: ['Scrolled the page', ''], drag: ['Dragged', spot], back: ['Went back', ''], forward: ['Went forward', ''], reload: ['Reloaded the page', ''], resize: ['Resized the page', `${a.width ?? ''} × ${a.height ?? ''}`], script: ['Ran a script in the page', ''], console: ['Read the page console', ''] };
       const [verb, what] = v[a.action] ?? ['Used the browser', ''];

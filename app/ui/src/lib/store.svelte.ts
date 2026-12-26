@@ -75,7 +75,9 @@ class Store {
   /** The picture shown large. */
   /** A command that waits in the terminal for the user's Enter. */
   typed = '';
-  zoom = $state<{ src: string; path?: string } | null>(null);
+  zoom = $state<{ src: string; path?: string; around?: string[] } | null>(null);
+  /** Notes the user took back, by the step that made them. */
+  undone = $state<Record<string, boolean>>({});
   /** The next session gets its own copy of the project. */
   apart = $state(false);
   /** Comments on code that weren't sent yet, for each session. */
@@ -350,6 +352,15 @@ class Store {
     this.draft = { text: r.text, images: await this.#shots(r.images) };
     this.say(files ? `Went back and restored ${count(r.restored)}.${kept(r.kept)}` : 'Went back. Files were left as they are.');
     return true;
+  }
+
+  /** On to the picture beside the large one. */
+  async zoomOn(by: number) {
+    const z = this.zoom;
+    const path = z?.around?.[z.around.indexOf(z.path ?? '') + by];
+    const src = path && (await this.do<string>('read_image', { path }));
+    // It may have been closed meanwhile.
+    if (src && this.zoom?.path === z!.path) this.zoom = { src, path, around: z!.around };
   }
 
   showStage(s: Stage | null, turn: string | null = null) {

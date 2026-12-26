@@ -34,7 +34,7 @@ fn e(x: impl std::fmt::Display) -> String {
 
 pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
-        boot, sessions, open_session, create_session, delete_session, fork_session, export_session, search_sessions, spent, change_session, send, set_away, wind_down, stop, clear_queue, take_back, show_picture, job_output, stop_job, clear_jobs, set_aside, answer, compact, rewind, changes, restore, repo, folder_repo, commit, push, suggest_commit, merge_copy, github, github_lists, create_pull, suggest_pull, pull, publish, copy_state, save_settings, services, connect, disconnect, models, mcp_status, extras, files,
+        boot, sessions, open_session, create_session, delete_session, fork_session, export_session, search_sessions, spent, change_session, send, set_away, wind_down, stop, clear_queue, take_back, show_picture, job_output, stop_job, clear_jobs, set_aside, answer, compact, undo_note, rewind, changes, restore, repo, folder_repo, commit, push, suggest_commit, merge_copy, github, github_lists, create_pull, suggest_pull, pull, publish, copy_state, save_settings, services, connect, disconnect, models, mcp_status, extras, files,
         read_image, load_image, watch_screen, close_hidden, release_screen, browser_input, browser_open, browser_window, browser_size, browser_console, local_pages, open_term, write_term, resize_term, close_term, open_path, open_link, try_notice, update_now, update_look, update_go, update_cancel, memory, save_memory, ready, quit
     ]
 }
@@ -195,6 +195,11 @@ async fn set_aside(app: State<'_, App>, id: String, call: String) -> Res<()> {
 #[tauri::command]
 async fn answer(app: State<'_, App>, id: String, ask: String, answer: Answer) -> Res<()> {
     app.engine.answer(&id, &ask, answer).map_err(e)
+}
+
+#[tauri::command]
+async fn undo_note(app: State<'_, App>, id: String, entry: String) -> Res<()> {
+    app.engine.undo_note(&id, &entry).map_err(e)
 }
 
 #[tauri::command]
