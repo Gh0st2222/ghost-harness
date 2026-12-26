@@ -5,8 +5,8 @@
   let { calls, done }: { calls: { call: Call; result?: ToolEntry; seen?: string }[]; done: boolean } = $props();
   let all = $state(false);
   const many = $derived(calls.length > 6);
-  // Finished work folds to one line, except for what Ghost noted. Running work shows its newest steps.
-  const shown = $derived(all || !many ? calls : done ? calls.filter((c) => c.call.name === 'remember' && c.result?.ok) : calls.slice(-5));
+  // Finished work folds to one line, except for what Ghost noted and what it wants to be measured by. Running work shows its newest steps.
+  const shown = $derived(all || !many ? calls : done ? calls.filter((c) => (c.call.name === 'remember' || (c.call.name === 'plan' && c.result?.view)) && c.result?.ok) : calls.slice(-5));
   const sum = $derived.by(() => {
     const n = (f: (c: (typeof calls)[0]) => boolean) => calls.filter(f).length;
     const files = new Set(calls.filter((c) => (c.call.name === 'edit' || c.call.name === 'write') && c.result?.ok).map((c) => c.result!.view?.path)).size;

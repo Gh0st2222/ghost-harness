@@ -77,7 +77,13 @@
   const clean = $derived(data?.files.filter((f) => !f.mixed).map((f) => f.path) ?? []);
   let find = $state('');
   let shut = $state<Record<string, boolean>>({});
-  let wrap = $state(localStorage.wrapDiff === 'on');
+  let wrap = $state(localStorage.wrapDiff !== 'off');
+  const read = (blob: string) => invoke<string>('recorded', { id: app.meta!.id, blob });
+  async function openFile(path: string) {
+    const how = await app.do<string>('open_file', { id: app.meta!.id, path });
+    if (how === 'text') app.say('Opened as text.');
+    else if (how === 'show') app.say('Shown in Explorer. Opening this kind of file could run a program.');
+  }
   let told = $state(false);
   const total = $derived((data?.files ?? []).reduce((n, f) => ({ a: n.a + f.added, d: n.d + f.removed }), { a: 0, d: 0 }));
   const cutName = (p: string): [string, string] => { const i = p.lastIndexOf('/') + 1; return [p.slice(0, i), p.slice(i)]; };
@@ -150,6 +156,7 @@
         <button class="icon" title="Comment on this file" aria-label="Comment on this file" onclick={() => ((open[f.path] = true), review(f.path).write({ id: crypto.randomUUID(), line: 0, old: false, code: '', text: '' }))}><Icon name="comment" size={14} /></button>
         {#if sure === f.path}<button class="btn small danger" onclick={() => undo([f.path])}>{f.mixed ? 'Undo everything in it' : 'Undo'}</button><button class="btn small quiet" onclick={() => (sure = '')}>Keep</button>
         {:else if !live.running}<button class="icon" title="Undo the changes to this file" aria-label="Undo the changes to this file" onclick={() => (sure = f.path)}><Icon name="undo" size={14} /></button>{/if}
+        {#if f.kind !== 'deleted'}<button class="icon" title="Open the file" aria-label="Open the file" onclick={() => openFile(f.path)}><Icon name="open" size={14} /></button>{/if}
         <button class="icon" title="Show in Explorer" aria-label="Show in Explorer" onclick={() => app.do('open_path', { path: app.meta!.project + '\\' + f.path.replace(/\//g, '\\') })}><Icon name="folder" size={14} /></button>
         </div>
         <button class="view" role="checkbox" aria-checked={seen(f.path)} title={seen(f.path) ? 'Viewed' : 'Mark as viewed'} aria-label="{f.path}, viewed" onclick={() => look(f.path)}><i><Icon name="check" size={11} /></i></button>
@@ -158,7 +165,7 @@
       {#if isOpen(f.path)}
         {@const p = patches.get(f.path)}
         {#if pictured(f)}{#key p}{#await see(f.path) then s}<button class="pic" aria-label="Enlarge picture" onclick={() => (app.zoom = { src: s.url, path: s.path })}><img src={s.url} alt={f.path} /></button>{:catch}<p class="none">The picture can’t be shown</p>{/await}{/key}{/if}
-        {#if p?.includes('@@') || review(f.path).notes.length || draft?.file === f.path}<Diff patch={p ?? ''} review={review(f.path)} {wrap} />{/if}
+        {#if p?.includes('@@') || review(f.path).notes.length || draft?.file === f.path}<Diff patch={p ?? ''} review={review(f.path)} {wrap} {read} />{/if}
         {#if !p?.includes('@@') && !pictured(f)}<p class="none">{p?.includes('Binary') ? 'Binary file' : 'No text to show'}</p>{/if}
       {/if}
     </section>

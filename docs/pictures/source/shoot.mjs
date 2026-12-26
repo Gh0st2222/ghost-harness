@@ -53,5 +53,9 @@ export default async (t) => {
   await t.until("[...document.querySelectorAll('.step')].some(e => e.textContent.includes('Opened'))", 40000); await t.until("document.querySelector('.road')"); await t.sleep(900);
   const id = await t.js("window.__TAURI_INTERNALS__.invoke('sessions').then(s => s.find(x => x.title === 'Harbour display').id)");
   await t.js(`window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'ghost', payload: { session: '${id}', kind: 'plan', steps: ${JSON.stringify(night(1))}, stages: ${JSON.stringify(legs.map((l) => ({ ...l, since: 0, late: 0 })))} } })`);
+  // A score takes hours to move, so it is filled in as well.
+  const H = 3600000, at = [0, 1.2, 2.4, 3.1, 4.4, 5.6], value = [0, 6, 6, 14, 17, 23];
+  const score = { name: 'Checks that pass', command: 'node checks.js', target: 30, worked: 6.1 * H, since: 0, moved: 5.6 * H, trouble: '', points: at.map((x, i) => ({ ts: 0, at: x * H, value: value[i] })) };
+  await t.js(`window.__TAURI_INTERNALS__.invoke('open_session', { id: '${id}' }).then(s => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'ghost', payload: { session: '${id}', kind: 'meta', meta: { ...s.meta, plan: ${JSON.stringify(night(1))}, stages: ${JSON.stringify(legs.map((l) => ({ ...l, since: 0, late: 0 })))}, score: ${JSON.stringify(score)} } } }))`);
   await t.sleep(400); await both('road');
 };

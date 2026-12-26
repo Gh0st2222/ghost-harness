@@ -9,7 +9,7 @@ export default async (t) => {
   let session = '';
   writeFileSync(`${t.dir}/list.ps1`, `param($session)
 [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
-$x = @([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('app.ghost.harness') | ForEach-Object { $_.Content.GetXml() } | Where-Object { $_.Contains($session) })
+$x = @([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('app.ghost.harness') | Where-Object { $_.Content } | ForEach-Object { $_.Content.GetXml() } | Where-Object { $_.Contains($session) })
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 ConvertTo-Json -InputObject $x -Compress`);
   const list = () => JSON.parse(execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', `${t.dir}/list.ps1`, session], { encoding: 'utf8' }) || '[]');
@@ -33,6 +33,16 @@ ConvertTo-Json -InputObject $x -Compress`);
     let [end] = await wait('the end', (l) => l.length === 1 && l[0].includes('Done: '));
     t.check('the end says what came out', /Done: .+<\/text><text>[^<]{5,}/.test(end ?? '') && end.includes('changed</text>'));
     t.check('the other session is still shown', !(await t.js("document.querySelector('.chat')?.textContent ?? ''")).includes('ship instrument'));
+    // The window counts as looked at once a click opened it, so this comes first.
+    const first = session;
+    // Stages are left, so it can be sent on from the notification.
+    await t.click('New session', 'nav button'); await t.sleep(200); await t.type('[onward] A clock that rings'); await t.key('Enter');
+    await t.until("document.querySelector('.chat').textContent.includes('The bell comes next.')"); session = (await invoke('sessions'))[0].id;
+    [end] = await wait('the end with stages left', (l) => l.length === 1 && l[0].includes('Stopped with stages left: '));
+    t.check('it can be sent on: ' + does(end ?? '', 'Keep going')?.split('|')[0], does(end ?? '', 'Keep going') === 'go|' + session);
+    await say(does(end, 'Keep going')); await say(does(end, 'Keep going'));
+    await t.until("document.querySelector('.chat').textContent.includes('It rings at noon.')"); t.check('and does', (await t.js("[...document.querySelectorAll('.said')].filter(s => s.textContent.startsWith('Keep going')).length")) === 1);
+    session = first; await t.click('New session', 'nav button'); await t.sleep(200);
     await say('open|' + session); await t.until("(document.querySelector('.chat')?.textContent ?? '').includes('ship instrument')"); t.check('a click opens the session', true);
     await say('allow|' + session + '|ask_gone'); t.check('an old button does no harm', true);
   } finally {

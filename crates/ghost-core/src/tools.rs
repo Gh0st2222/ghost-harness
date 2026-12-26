@@ -3,6 +3,7 @@
 use crate::config::Mode;
 use crate::engine::{Ask, Engine, Kind, Live};
 use crate::perm::{self, Verdict};
+use crate::score::Score;
 use crate::util::{clip, is_inside, resolve, show};
 use crate::search::Question;
 use crate::{check, document, instructions, notes, road, secrets, shell, web};
@@ -78,7 +79,7 @@ pub fn definitions(vision: bool, web_search: bool) -> Vec<Value> {
         tool("write", "Create a file, or replace a whole file you have read. Prefer edit for changes to an existing file.", json!({"path": s("File to write"), "content": s("The complete content")}), &["path", "content"]),
         tool("shell", "Run a PowerShell command in the project folder and return its output and exit code. Each call starts fresh.", json!({"command": s("The PowerShell command or script"), "about": s("What it does, in 3 to 8 plain words for the user"), "cwd": s("Other folder to run in"), "timeout": n("Seconds before it is stopped. Default 120, at most 1800"), "background": b("Keep it running and return at once. For servers, watchers and long jobs. You are told when it ends, also after your answer"), "on_screen": b("Open windows on the user's screen instead of your hidden one. Only when the user wants to see or use the program or page themselves")}), &["command", "about"]),
         tool("process", "Read new output from a background command, or stop it. No need to wait for its end: you are told.", json!({"action": {"type": "string", "enum": ["read", "stop", "list"]}, "id": s("The id that shell returned"), "wait": n("Seconds to wait for new output, at most 60")}), &["action"]),
-        tool("plan", "Show the user your task list and keep it true. Send the whole list each time; it replaces the old one. Add, reword, reorder or drop steps whenever you learn something new or the user asks for more. Keep exactly one step in progress while you work.\nWhen the goal takes several task lists, such as a product built in milestones, also send `stages`: the whole road to the goal in order, with one stage in progress. `steps` are then the tasks of that stage only. The app keeps the stages until you send them again, so send them at the start and whenever one is finished or the road changes. A stage is done when what comes after it can build on it. Improvements that nothing waits for belong at the end of the road.", json!({"steps": {"type": "array", "items": {"type": "object", "properties": {"text": s("The step, in a few words"), "status": {"type": "string", "enum": ["todo", "doing", "done"]}}, "required": ["text", "status"]}}, "stages": {"type": "array", "items": {"type": "object", "properties": {"text": s("The stage, in a few words"), "status": {"type": "string", "enum": ["todo", "doing", "done"]}}, "required": ["text", "status"]}, "description": "Only for work of several task lists: the whole road map"}}), &[]),
+        tool("plan", "Show the user your task list and keep it true. Send the whole list each time; it replaces the old one. Add, reword, reorder or drop steps whenever you learn something new or the user asks for more. Keep exactly one step in progress while you work.\nWhen the goal takes several task lists, such as a product built in milestones, also send `stages`: the whole road to the goal in order, with one stage in progress. `steps` are then the tasks of that stage only. The app keeps the stages until you send them again, so send them at the start and whenever one is finished or the road changes. A stage is done when what comes after it can build on it. Improvements that nothing waits for belong at the end of the road.\nTwo helps for long work, which you can add, change or drop at any time, with `why`. `done_when` on a stage is one line that tells when it's finished, such as \"20 of the listed programs run\". Leave it out if there is no clear end. `score` is a number that shows whether the goal itself comes nearer, not how much work was done. The app measures it now and then, for example after commits, shows the user the line it makes, and tells you when it moves or stands still for hours. Skip it when nothing sensible can be counted.", json!({"score": {"type": "object", "properties": {"name": s("What is counted, such as \"Real programs that run\""), "command": s("PowerShell command that prints the number. It should be quick, change nothing and be able to run beside your work"), "target": {"type": "number", "description": "The number to reach, if there is one"}, "drop": {"type": "boolean", "description": "True to go on without a score"}}}, "why": s("One sentence for the user, when you change or drop a finish line or the score"), "steps": {"type": "array", "items": {"type": "object", "properties": {"text": s("The step, in a few words"), "status": {"type": "string", "enum": ["todo", "doing", "done"]}}, "required": ["text", "status"]}}, "stages": {"type": "array", "items": {"type": "object", "properties": {"text": s("The stage, in a few words"), "status": {"type": "string", "enum": ["todo", "doing", "done"]}, "done_when": s("When it's finished, in one line, if that can be said. Stays until you send another one")}, "required": ["text", "status"]}, "description": "Only for work of several task lists: the whole road map"}}), &[]),
         tool("ask", "Ask the user to decide something you can't find out yourself. They can also answer in their own words.", json!({"question": s("One clear question that makes sense on its own"), "options": {"type": "array", "items": {"type": "object", "properties": {"label": s("Short choice. Put the one you recommend first"), "detail": s("What it means or costs")}, "required": ["label"]}}, "multiple": b("Allow several choices")}), &["question", "options"]),
         tool("agent", "Give a self-contained job to a helper with its own context. It knows nothing about this conversation, so include paths, facts, limits and what to report. Several calls in one message run at the same time.", json!({"title": s("3 to 6 words for the user"), "prompt": s("The complete job"), "kind": {"type": "string", "enum": ["explore", "work"], "description": "explore only looks and is safe to run in parallel. work may change files."}}), &["title", "prompt", "kind"]),
         tool("skill", "Load one guide by name, or look for guides first. search and category return names with a one-line description, not the guides themselves.", json!({"name": s("Guide to load in full"), "search": s("Words describing the task"), "category": s("List the guides of one category")}), &[]),
@@ -578,25 +579,22 @@ async fn write(c: &Ctx, a: &Value) -> Out {
 
 // ---- commands
 
-async fn shell_run(c: &Ctx, a: &Value) -> Out {
-    let cmd = text(a, "command")?;
-    let cwd = a["cwd"].as_str().map_or(c.project.clone(), |d| resolve(&c.project, d));
-    if !cwd.is_dir() {
-        return Err(Output::fail(format!("{} isn't a folder.", cwd.display())));
-    }
+/// Asks for what the mode doesn't allow by itself. True when the user was asked and agreed.
+async fn permit_command(c: &Ctx, cmd: &str, about: &str, cwd: &Path) -> Result<bool, Output> {
     let rules = c.engine.command_rules(&c.home);
     let mode = if c.looks_only { Mode::Plan } else { c.live.mode() };
-    let mut q = Ask::new("command", a["about"].as_str().unwrap_or("Run a command").to_string(), cmd);
+    let mut q = Ask::new("command", about.to_string(), cmd);
     let prefix = perm::prefix(cmd);
     if let Some(p) = &prefix {
         q.always = format!("Always allow \"{p}\" in this project");
     }
     let verdict = perm::command(mode, cmd, &rules);
     let secret = {
-        let (cmd, cwd) = (cmd.to_string(), cwd.clone());
+        let (cmd, cwd) = (cmd.to_string(), cwd.to_path_buf());
         tokio::task::spawn_blocking(move || secrets::in_command(&cmd, &cwd)).await.map_err(anyhow::Error::from)?
     };
     let site = unsafe_site(c, secrets::site_in_command(cmd));
+    let asks = matches!(verdict, Verdict::Ask(_)) || secret.is_some() && mode != Mode::Full || site.is_some();
     match (verdict, secret, site) {
         (Verdict::Deny(why), ..) => return Err(Output::fail(why)),
         (v, Some(why), _) if mode != Mode::Full => {
@@ -615,6 +613,16 @@ async fn shell_run(c: &Ctx, a: &Value) -> Out {
             }
         }
     }
+    Ok(asks)
+}
+
+async fn shell_run(c: &Ctx, a: &Value) -> Out {
+    let cmd = text(a, "command")?;
+    let cwd = a["cwd"].as_str().map_or(c.project.clone(), |d| resolve(&c.project, d));
+    if !cwd.is_dir() {
+        return Err(Output::fail(format!("{} isn't a folder.", cwd.display())));
+    }
+    permit_command(c, cmd, a["about"].as_str().unwrap_or("Run a command"), &cwd).await?;
     let looks = perm::risk(cmd).0 == perm::Risk::Safe;
     if !looks {
         c.engine.before_change(&c.live).await;
@@ -728,27 +736,31 @@ async fn process(c: &Ctx, a: &Value) -> Out {
 // ---- talking to the user
 
 async fn plan(c: &Ctx, a: &Value) -> Out {
-    let (steps, stages) = (road::items(&a["steps"]), road::items(&a["stages"]));
-    if steps.is_empty() && stages.is_empty() {
+    let (steps, stages) = (road::items(&a["steps"]), road::sent(&a["stages"]));
+    let score = a["score"].is_object();
+    if steps.is_empty() && stages.is_empty() && !score {
         return Err(Output::fail("`steps` is empty."));
     }
-    let (steps, stages, lists) = c.live.with(|s| {
+    let (steps, stages, lists, lines) = c.live.with(|s| {
         let m = &mut s.meta;
-        road::tick(&mut m.stages, false);
+        m.tick(false);
+        let mut lines = vec![];
         if !stages.is_empty() {
-            m.stages = road::merge(&m.stages, stages);
+            let new = road::merge(&m.stages, stages);
+            lines = road::moved(&m.stages, &new);
+            m.stages = new;
         }
-        road::tick(&mut m.stages, true);
+        m.tick(true);
         if !steps.is_empty() {
             // The one before is finished, or shares nothing with this one.
             let new = m.plan.iter().all(|p| p.status == "done") || steps.iter().all(|s| m.plan.iter().all(|p| p.text != s.text));
             m.lists += (new && m.stages.is_empty()) as u32;
             m.plan = steps;
         }
-        (m.plan.clone(), m.stages.clone(), m.lists)
+        (m.plan.clone(), m.stages.clone(), m.lists, lines)
     });
     let left = steps.iter().filter(|s| s.status != "done").count();
-    let mut out = if left == 0 { "All steps are done.".to_string() } else { format!("Noted. {left} left.") };
+    let mut out = if steps.is_empty() { "Noted.".to_string() } else if left == 0 { "All steps are done.".to_string() } else { format!("Noted. {left} left.") };
     if !stages.is_empty() {
         out.push_str(&format!("\nRoad map: {}", road::lines(&stages)));
         if left == 0 && road::open(&stages) {
@@ -760,7 +772,74 @@ async fn plan(c: &Ctx, a: &Value) -> Out {
         out.push_str("\nThis is your third task list. If they are parts of one larger goal, send `stages` too, so that you and the user see the whole road and what is left of it.");
     }
     c.engine.emit(&c.live.id, Kind::Plan { steps, stages });
-    Ok(Output::ok(out))
+    let mut view = json!({});
+    if score {
+        let (say, changed) = choose_score(c, &a["score"]).await;
+        out.push_str(&format!("\n{say}"));
+        if let Some(v) = changed {
+            view["score"] = v;
+        }
+    }
+    if !lines.is_empty() {
+        view["lines"] = json!(lines);
+    }
+    if view.as_object().is_none_or(|v| v.is_empty()) {
+        return Ok(Output::ok(out));
+    }
+    view["why"] = json!(a["why"].as_str().unwrap_or("").trim());
+    Ok(Output::ok(out).view(view))
+}
+
+/// Takes, changes or drops the score. Says what came of it, and shows the user the old and the new one.
+async fn choose_score(c: &Ctx, a: &Value) -> (String, Option<Value>) {
+    let old = c.live.peek(|s| s.meta.score.clone());
+    let shown = |s: &Score| json!({"name": s.name, "command": s.command, "target": s.target, "value": s.last()});
+    let given = |k: &str| a[k].as_str().map(|s| s.trim().to_string());
+    if flag(a, "drop") || given("command").is_some_and(|c| c.is_empty()) {
+        let Some(old) = old else { return ("There is no score to drop.".into(), None) };
+        c.live.with(|s| s.meta.score = None);
+        c.engine.show_meta(&c.live);
+        return ("The score is dropped.".into(), Some(json!({"before": shown(&old)})));
+    }
+    let mut new = Score {
+        name: given("name").filter(|n| !n.is_empty()).or(old.as_ref().map(|o| o.name.clone())).unwrap_or_else(|| "Score".into()),
+        command: given("command").or(old.as_ref().map(|o| o.command.clone())).unwrap_or_default(),
+        target: a["target"].as_f64().or(old.as_ref().and_then(|o| o.target)),
+        set: crate::util::now_ms(),
+        ..Default::default()
+    };
+    if new.command.is_empty() {
+        return ("The score wasn't taken: `command` is missing.".into(), None);
+    }
+    // The same measurement under another name or with another target keeps its line.
+    if let Some(o) = old.as_ref().filter(|o| o.command == new.command) {
+        if o.name == new.name && o.target == new.target {
+            return (format!("Score as before: {}", o.line()), None);
+        }
+        let (name, target) = (new.name.clone(), new.target);
+        new.points = o.points.clone();
+        let line = c.live.with(|s| s.meta.score.as_mut().map(|m| { (m.name, m.target) = (name, target); m.line() })).unwrap_or_default();
+        c.engine.show_meta(&c.live);
+        return (format!("Score: {line}"), Some(json!({"before": shown(o), "after": shown(&new)})));
+    }
+    if perm::risk(&new.command).0 == perm::Risk::Severe {
+        return ("The score wasn't taken: the app runs its command again and again without asking, and this one can do damage. Choose one that only looks.".into(), None);
+    }
+    new.allowed = match permit_command(c, &new.command, "Measure the score now and then", &c.project).await {
+        Ok(asked) => asked,
+        Err(e) => return (format!("The score wasn't taken. {}", e.text), None),
+    };
+    match c.engine.read_score(&c.live, &c.project, &new.command, Duration::from_secs(300)).await {
+        Some(Ok(n)) => new.add(n),
+        Some(Err(e)) => return (format!("The score wasn't taken: {e}"), None),
+        None => return ("The score wasn't taken: its command was stopped.".into(), None),
+    };
+    new.tick(true);
+    let line = new.line();
+    let view = json!({"before": old.as_ref().map(shown), "after": shown(&new)});
+    c.live.with(|s| s.meta.score = Some(new));
+    c.engine.show_meta(&c.live);
+    (format!("Score taken. {line}"), Some(view))
 }
 
 async fn ask(c: &Ctx, a: &Value) -> Out {

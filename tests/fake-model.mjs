@@ -38,7 +38,7 @@ const scenarios = {
     { expect: (r) => r.last.includes('## Keep open') && r.last.includes('lines fit in all'), say: '## Goal\nA round dial for the clock, and never the mouse.\n\n## Next step\nChange line 110.\n\n## Keep open\n- `big.rs` 100-139 the round dial\n- nothing.rs 1-20' },
   ],
   'notes anew': [
-    { expect: (r) => r.last.includes('## Files you have open') && r.last.includes('\n110\tlet dial_110') && !r.last.includes('## Keep open') && r.last.includes('These count instead:') && r.last.includes('round dials') && !r.last.includes('nothing.rs'), calls: [call('edit', { path: 'big.rs', edits: [{ old: 'let dial_110 =', new: 'let round_110 =' }] })] },
+    { expect: (r) => r.last.includes('## Files you have open') && r.last.includes('\n110\tlet dial_110') && !r.last.includes('## Keep open') && r.last.includes('These count instead:') && r.last.includes('round dials') && r.last.includes('## What the user said, word for word') && r.last.includes('> [notes] You use my mouse. Never do that') && r.last.includes('> And round dials please') && !r.last.includes('nothing.rs'), calls: [call('edit', { path: 'big.rs', edits: [{ old: 'let dial_110 =', new: 'let round_110 =' }] })] },
     { expect: (r) => r.results[0].startsWith('Changed big.rs'), say: 'The dial is round, without another look.' },
     { expect: (r) => r.last.includes('Automatic check'), say: 'Nothing else is needed.' },
   ],
@@ -241,6 +241,29 @@ const scenarios = {
     { expect: (r) => r.last.includes('Automatic check') && r.last.includes("Your road map isn't finished: 1 of 4 stages done"), say: 'The clock keeps the time and has a face. The bell comes next.' },
     { expect: (r) => r.last.startsWith('Go on') && r.last.includes('Your road map: 1 of 4 stages done') && r.last.includes('[doing] Draw a round face'), calls: [call('plan', { stages: ['Keep the time', 'Draw a round face', 'Ring at noon', 'Ship it'].map((text) => ({ text, status: 'done' })), steps: [{ text: 'Ring the bell', status: 'done' }] })] },
     { say: 'The clock is shipped.' },
+  ],
+  score: [
+    { expect: (r) => r.system.includes('Ghost') , calls: [call('plan', { stages: [{ text: 'Run the first program', status: 'doing', done_when: 'hello.exe prints Hello' }, { text: 'Run all three', status: 'todo', done_when: 'the score is 3' }], steps: [{ text: 'Load the file', status: 'doing' }, { text: 'Jump into it', status: 'todo' }], score: { name: 'Programs that run', command: 'Get-Content score.txt', target: 3 }, why: 'Nothing else shows whether programs really run.' })] },
+    { expect: (r) => r.results[0].includes('Programs that run: 0 (target 3)') && r.results[0].includes('hello.exe prints Hello'), calls: [call('shell', { command: 'Start-Sleep 3', about: 'Load the file' })] },
+    ...[4, 3, 2].map((n) => ({ calls: [call('shell', { command: `Start-Sleep ${n}`, about: 'Try again' })] })),
+    { calls: [call('shell', { command: "Set-Content score.txt 2; git add score.txt; git commit -qm 'Two programs run'; Start-Sleep 1", about: 'Commit two programs' })] },
+    { calls: [call('shell', { command: 'Start-Sleep 2', about: 'Look at the next one' })] },
+    { calls: [call('plan', { stages: [{ text: 'Run the first program', status: 'done' }, { text: 'Run all three', status: 'doing', done_when: 'all three print their name' }], why: 'The names matter, not only the count.' })] },
+    { expect: (r) => !r.results[0].includes('is finished, send'), say: 'Two of three programs run.' },
+    { expect: (r) => r.last.includes('Automatic check'), say: 'The third one needs more time.' },
+  ],
+  onward: [
+    { calls: [call('plan', { stages: [{ text: 'Draw the face', status: 'done' }, { text: 'Ring at noon', status: 'doing' }], steps: [{ text: 'Find a bell', status: 'doing' }] })] },
+    { say: 'The face is drawn.' },
+    { expect: (r) => r.last.includes('Automatic check'), say: 'The face is drawn. The bell comes next.' },
+    { expect: (r) => r.last.startsWith('Keep going until your road map is finished.') && r.last.includes('[doing] Ring at noon'), calls: [call('plan', { stages: [{ text: 'Draw the face', status: 'done' }, { text: 'Ring at noon', status: 'done' }], steps: [{ text: 'Find a bell', status: 'done' }] })] },
+    { say: 'It rings at noon.' },
+  ],
+  changes: [
+    { calls: [call('edit', { path: 'clock.js', edits: [{ old: 'const line50 = 50;', new: 'const line50 = tideAtTheHarbour("14:20", "and a very long name for the harbour of this town", { zone: "Europe/Lisbon", round: true });' }, { old: '    const line150 = 150;', new: '    const line150 = tideAtTheHarbour("20:35", "and a very long name for the harbour of this town", { zone: "Europe/Lisbon", round: true });' }] }),
+      call('edit', { path: 'STATUS.md', edits: [{ old: 'word1500 ', new: 'WORD-FIFTEEN-HUNDRED ' }] }), call('write', { path: 'run.bat', content: '@echo off\r\necho hello\r\n' })] },
+    { say: 'The **clock** knows the harbour now.\n\n```js\nconst high = "14:20";\n```\n\nLook at it.' },
+    { expect: (r) => r.last.includes('Automatic check'), say: 'I looked at it.' },
   ],
   desk: [
     { calls: [call('shell', { command: '& $env:GHOST_TARGET "$env:GHOST_TARGET.1.log"; "opened"', about: 'Open the form' })] },

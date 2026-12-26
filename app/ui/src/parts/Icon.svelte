@@ -1,7 +1,7 @@
 <script lang="ts">
   let { name, size = 16 }: { name: string; size?: number } = $props();
   const p: Record<string, string> = {
-    plus: 'M8 3v10M3 8h10', archive: 'M2.5 3.5h11v3h-11zM3.5 6.5v6.500h9V6.500M6.500 9h3', close: 'M4 4l8 8M12 4l-8 8', min: 'M3.5 8.5h9', max: 'M4 4h8v8H4z', restore: 'M6 4.5V3.5h6.5V10h-1M3.5 6H10v6.5H3.5z',
+    plus: 'M8 3v10M3 8h10', open: 'M9.5 2.5h4v4M13.5 2.5l-6 6M6.5 4h-4v9.5H12v-4', archive: 'M2.5 3.5h11v3h-11zM3.5 6.5v6.500h9V6.500M6.500 9h3', close: 'M4 4l8 8M12 4l-8 8', min: 'M3.5 8.5h9', max: 'M4 4h8v8H4z', restore: 'M6 4.5V3.5h6.5V10h-1M3.5 6H10v6.5H3.5z',
     side: 'M2.5 3.5h11v9h-11zM6 3.5v9', stage: 'M2.5 3.5h11v9h-11zM10 3.5v9', search: 'M7 11.5a4.5 4.5 0 100-9 4.5 4.5 0 000 9zM10.3 10.3l3.2 3.2',
     gear: 'M2.5 5h6M11.5 5h2M2.5 11h2M7.5 11h6M10 6.5a1.5 1.5 0 100-3 1.5 1.5 0 000 3zM6 12.5a1.5 1.5 0 100-3 1.5 1.5 0 000 3z',
     moon: 'M13.3 9.8A5.6 5.6 0 016.2 2.7a5.6 5.6 0 107.1 7.1z', folder: 'M2.5 12.5v-9h4l1.5 2h5.5v7z', file: 'M4 2.5h5l3 3v8H4zM9 2.5v3h3', pencil: 'M3 13l.7-2.8 7-7 2.1 2.1-7 7zM9.3 4.6l2.1 2.1', terminal: 'M2.5 3.5h11v9h-11zM5 6.5L7 8l-2 1.5M8.5 10H11',

@@ -35,7 +35,7 @@ fn e(x: impl std::fmt::Display) -> String {
 pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         boot, sessions, open_session, create_session, delete_session, fork_session, export_session, search_sessions, spent, change_session, send, set_away, wind_down, stop, clear_queue, take_back, show_picture, job_output, stop_job, clear_jobs, set_aside, answer, compact, undo_note, rewind, changes, restore, repo, folder_repo, commit, push, suggest_commit, merge_copy, github, github_lists, create_pull, suggest_pull, pull, publish, copy_state, save_settings, services, connect, disconnect, models, mcp_status, extras, files,
-        read_image, load_image, watch_screen, close_hidden, release_screen, browser_input, browser_open, browser_window, browser_size, browser_console, local_pages, open_term, write_term, resize_term, close_term, open_path, open_link, try_notice, update_now, update_look, update_go, update_cancel, memory, save_memory, ready, quit
+        read_image, load_image, watch_screen, close_hidden, release_screen, browser_input, browser_open, browser_window, browser_size, browser_console, local_pages, open_term, write_term, resize_term, close_term, open_path, open_file, recorded, spare, set_spare, copy_now, open_link, try_notice, update_now, update_look, update_go, update_cancel, memory, save_memory, ready, quit
     ]
 }
 
@@ -516,6 +516,91 @@ async fn open_path(app: AppHandle, path: String) -> Res<()> {
     }
 }
 
+/// Programs that run what they are given instead of showing it.
+const RUNS: &[&str] = &["wscript", "cscript", "mshta", "cmd", "powershell", "pwsh", "python", "pythonw", "py", "pyw", "node", "deno", "bun", "java", "javaw", "ruby", "perl", "php", "regedit", "msiexec", "rundll32", "bash", "sh", "wsl", "autohotkey", "autoit3", "mmc", "hh"];
+/// Kinds of files that are programs themselves, or lead to one.
+const PROGRAMS: &[&str] = &["exe", "com", "scr", "pif", "cpl", "msi", "msp", "msix", "appx", "appinstaller", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "lnk", "url", "reg", "jar", "scf", "inf", "msc", "chm", "application", "appref-ms", "settingcontent-ms", "library-ms", "search-ms", "diagcab", "iso", "img", "vhd", "vhdx", "xll", "gadget", "py", "pyw", "sh"];
+
+/// The program Windows opens this kind of file with, without ".exe".
+fn usual_program(ext: &str) -> Option<String> {
+    use windows::core::{HSTRING, PWSTR};
+    use windows::Win32::UI::Shell::{AssocQueryStringW, ASSOCF_NONE, ASSOCSTR_EXECUTABLE};
+    let mut buf = [0u16; 1024];
+    let mut n = buf.len() as u32;
+    let r = unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, &HSTRING::from(format!(".{ext}")), None, Some(PWSTR(buf.as_mut_ptr())), &mut n) };
+    r.ok().ok()?;
+    let path = String::from_utf16_lossy(&buf[..(n as usize).saturating_sub(1).min(buf.len())]);
+    Some(Path::new(&path).file_stem()?.to_string_lossy().to_lowercase()).filter(|s| !s.is_empty() && !s.contains('%'))
+}
+
+/// How a file can be opened without running it: "open", "text" for the plain editor, or "show" for Explorer only.
+fn way_to_open(ext: &str, usual: Option<&str>, text: bool) -> &'static str {
+    let runs = usual.is_some_and(|u| RUNS.iter().any(|r| u == *r || u.starts_with("python") || u.starts_with("autohotkey")));
+    // An editor the user chose for scripts is fine. Windows' own programs for them aren't.
+    let editor = usual.is_some_and(|u| ["code", "code - insiders", "cursor", "windsurf", "vscodium", "notepad", "notepad++", "sublime_text", "devenv", "zed", "rider64", "idea64", "pycharm64", "webstorm64", "gvim", "emacs"].contains(&u));
+    if usual.is_some() && !runs && (editor || !PROGRAMS.contains(&ext)) {
+        "open"
+    } else if text {
+        "text"
+    } else {
+        "show"
+    }
+}
+
+/// Opens a file of the project in its usual program. The agent may have written it, so nothing that would run is started. Returns what was done.
+#[tauri::command]
+async fn open_file(app: AppHandle, id: String, path: String) -> Res<&'static str> {
+    let project = app.state::<App>().engine.open(&id).map_err(e)?.peek(|s| s.meta.project.clone());
+    let p = util::resolve(Path::new(&project), &path);
+    if !util::is_inside(&p, Path::new(&project)) {
+        return Err("Only files of the project are opened from here.".into());
+    }
+    // A link could lead anywhere.
+    let real_file = PathBuf::from(std::fs::canonicalize(&p).map_err(|_| "This file is no longer there.".to_string())?.to_string_lossy().trim_start_matches(r"\\?\").to_string());
+    let real = std::fs::canonicalize(&project).map_err(e)?;
+    if !util::is_inside(&real_file, Path::new(real.to_string_lossy().trim_start_matches(r"\\?\"))) || !p.is_file() {
+        return Err("Only files of the project are opened from here.".into());
+    }
+    let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let mut head = vec![0; 8000];
+    let n = std::fs::File::open(&p).and_then(|mut f| std::io::Read::read(&mut f, &mut head)).map_err(e)?;
+    let how = way_to_open(&ext, usual_program(&ext).as_deref(), !head[..n].contains(&0));
+    // The tests run while someone uses the computer.
+    if std::env::var_os("GHOST_QUIET").is_none() {
+        match how {
+            "open" => app.opener().open_path(p.to_string_lossy(), None::<&str>).map_err(e)?,
+            "text" => drop(std::process::Command::new("notepad.exe").arg(&p).spawn().map_err(e)?),
+            _ => app.opener().reveal_item_in_dir(&p).map_err(e)?,
+        }
+    }
+    Ok(how)
+}
+
+/// A file as it was in one of the compared states, to show more around a change.
+#[tauri::command]
+async fn recorded(app: State<'_, App>, id: String, blob: String) -> Res<String> {
+    app.engine.recorded(&id, &blob).await.map_err(e)
+}
+
+/// How the second copy stands.
+#[tauri::command]
+async fn spare(app: State<'_, App>) -> Res<Value> {
+    Ok(json!(app.engine.spare_state()))
+}
+
+/// Chooses the folder for the second copy. An empty one switches it off.
+#[tauri::command]
+async fn set_spare(app: State<'_, App>, folder: String) -> Res<Settings> {
+    app.engine.set_spare(&folder).map_err(e)?;
+    Ok(app.engine.settings())
+}
+
+#[tauri::command]
+async fn copy_now(app: State<'_, App>) -> Res<()> {
+    app.engine.copy_now();
+    Ok(())
+}
+
 #[tauri::command]
 async fn open_link(app: AppHandle, url: String) -> Res<()> {
     if !url.starts_with("https://") && !url.starts_with("http://") && !url.starts_with("mailto:") {
@@ -564,4 +649,27 @@ async fn save_memory(project: Option<String>, text: String) -> Res<()> {
         std::fs::create_dir_all(p).map_err(e)?;
     }
     std::fs::write(f, text).map_err(e)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_that_runs_is_started() {
+        assert_eq!(way_to_open("rs", Some("code"), true), "open");
+        assert_eq!(way_to_open("html", Some("chrome"), true), "open");
+        assert_eq!(way_to_open("png", Some("photos"), false), "open");
+        // Windows runs .js and .bat files on a double click. In an editor they are only text.
+        assert_eq!(way_to_open("js", Some("wscript"), true), "text");
+        assert_eq!(way_to_open("js", Some("code"), true), "open");
+        assert_eq!(way_to_open("py", Some("python3.12"), true), "text");
+        assert_eq!(way_to_open("rb", Some("ruby"), true), "text");
+        assert_eq!(way_to_open("bat", None, true), "text");
+        assert_eq!(way_to_open("exe", None, false), "show");
+        assert_eq!(way_to_open("msi", Some("msiexec"), false), "show");
+        assert_eq!(way_to_open("lnk", Some("something"), false), "show");
+        assert_eq!(way_to_open("rs", None, true), "text");
+        assert_eq!(way_to_open("", None, true), "text");
+    }
 }

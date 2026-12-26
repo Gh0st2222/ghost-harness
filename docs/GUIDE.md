@@ -45,6 +45,13 @@ For longer work Ghost keeps a task list above the message box. It isn't fixed: G
 
 For a goal that takes many task lists, such as a product built in stages, Ghost also keeps a **road map**: all stages up to the goal, the tasks of the one in progress, and how long it worked on each. If a stage drags on, its time turns yellow and Ghost is told to finish it and move on. It is reminded of open stages before it stops, and while you sleep it can't say it is finished before the last one is done. Ghost starts a road map itself when the work is large enough. You can also ask for one, or tell it to change it.
 
+Two things help Ghost to judge its own work. Both are advice, never rules: they don't stop Ghost, and don't keep a stage from being done.
+
+- A **finish line** says when a stage is done, for example "Done when hello.exe prints Hello". It stands under the stage.
+- A **score** is a number that shows how far the goal is, such as how many tests pass. Ghost names a command that prints it, and the app runs that command now and then, for example after a commit. A small line below the road map shows how it moved. Point at it to read earlier values. Time without work doesn't count.
+
+If the score stays the same for about three hours of work, Ghost is told so once and decides itself what to do. After that it is left alone for longer each time. If telling it didn't help, you get a notification too. The chat shows every change to a finish line or the score, with the reason. To change or drop one, tell Ghost.
+
 You can talk to Ghost while it works: just send a message. Ghost finishes its thought and what it is writing, and still makes the file changes it had decided on. Then it reads you before it runs anything else, and goes on with the work. If a command is running, Ghost gives it five more seconds and then lets it go on in the background. To break Ghost off at once, press Esc twice.
 
 Waiting messages are listed above the box. The pencil takes one back so you can change it, the cross drops it.
@@ -70,7 +77,7 @@ Ghost keeps short notes about how you like it to work, for every project, and ab
 
 ### Long conversations
 
-When a conversation reaches the length in Settings, under Agent, Ghost replaces it with notes for itself and goes on. It keeps the parts of files it needs next, as they are at that moment, so it doesn't have to read them again. The chat shows when this happens and which files stayed open. You still see the whole conversation.
+When a conversation reaches the length in Settings, under Agent, Ghost replaces it with notes for itself and goes on. What you said in this chat stays word for word, with its date, and counts more than Ghost's own notes. In a very long chat, older messages are shortened first. Ghost also keeps the parts of files it needs next, as they are at that moment, so it doesn't have to read them again. The chat shows when this happens and which files stayed open. You still see the whole conversation.
 
 ### Pictures and documents
 
@@ -84,7 +91,10 @@ It also reads PDF, Word, Excel and PowerPoint files. For scans and drawings it l
 
 Ctrl+J opens it. Each tab can hand what it shows to Ghost, as text or as a picture in your message.
 
-- **Changes** has the sum of all changes, a search, and folders when there are many files. Inside a changed line, the words that differ are marked. Tick a file off when you've looked at it: it closes, and the tab counts what is left. If Ghost changes the file again, the tick goes away. Point at a file for its other buttons.
+- **Changes** has the sum of all changes, a search, and folders when there are many files. Inside a changed line, the words that differ are marked. Tick a file off when you've looked at it: it closes, and the tab counts what is left. If Ghost changes the file again, the tick goes away. Point at a file for its other buttons, for example to open it in its usual program. Scripts open as text, so a click never runs one.
+  - Long lines wrap. The button at the top right switches that off. Of a line that goes on for pages you see only what changed, and a click shows the rest.
+  - A dashed line stands for unchanged lines. Click it to see them.
+  - Ctrl+A selects only the file, answer or output you clicked last.
 - **GitHub** appears when the project is a Git repository. See below.
 - **Browser** shows the page Ghost works on. You can click and type in it. The menu with the dots shows the page as on a phone, tablet or large screen, in light or dark colours, and opens its console. While no page is open, it lists the development servers that run on your computer.
 - **Window** shows the app that Ghost uses, and every program on its own screen. See below.
@@ -206,7 +216,7 @@ ghost "find out why the tests fail"
 
 ## Notifications
 
-When the window isn't in front, a Windows notification says that work is finished, has stopped with a problem, or needs you. A click opens that session. Questions with a few short answers have them as buttons, and a permission has **Allow once** and **Refuse** if all of it fits there. Longer ones, and changes to files, open in Ghost, so you never allow something you couldn't read. Switch notifications off in Settings, under Agent.
+When the window isn't in front, a Windows notification says that work is finished, has stopped with a problem, or needs you. A click opens that session. Questions with a few short answers have them as buttons, and a permission has **Allow once** and **Refuse** if all of it fits there. Longer ones, and changes to files, open in Ghost, so you never allow something you couldn't read. When Ghost stops and stages of the road map are left, **Keep going** sends it on without opening the window. Switch notifications off in Settings, under Agent.
 
 ## New versions
 
@@ -215,6 +225,15 @@ Ghost asks its page on GitHub for a new version when it starts and twice a day. 
 Switch this off or look by hand in Settings, under Agent. A copy you built yourself only links to the page.
 
 **Removing Ghost** works from the Windows settings, like any app. Your sessions and settings stay unless you tick the box.
+
+## A second copy
+
+If the drive with your projects breaks, everything on it is gone. In Settings, under **Second copy**, choose a folder on another drive. Ghost then keeps there:
+
+- each project you used lately, as normal files and with its whole Git history
+- your chats and Ghost's notes
+
+It copies what is new after each commit and at the end of each turn, at most once a minute. Files that Git ignores, such as build output and `.env`, are left out, and so are the keys saved in Ghost. If a copy fails, for example because the drive isn't connected, a line above Settings says so. A note in the folder explains how to get things back. Ghost only ever reads the originals, and another Ghost that uses the same folder gets a copy of its own there. When you delete a chat, its copy goes too.
 
 ## Where things are kept
 

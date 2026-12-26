@@ -2,6 +2,7 @@
   import { app, span, busy } from '../lib/store.svelte';
   import type { Leg } from '../lib/types';
   import Icon from './Icon.svelte';
+  import Score from './Score.svelte';
   let { spent }: { spent: number } = $props();
   // Open by default, unless there is little room. What the user chooses is kept.
   let open = $state(localStorage.plan ? localStorage.plan === 'open' : innerHeight > 640);
@@ -15,6 +16,7 @@
   let all = $state(false);
   // Reads `spent`, which counts on every second while Ghost works.
   const took = (s: Leg) => s.ms + (spent > 0 && live.running && s.since ? Math.max(0, Date.now() - s.since) : 0);
+  const score = $derived(app.meta?.score ?? null);
   const hours = (ms: number) => (ms < 60000 ? '' : span(ms).replace(/ \d+s$/, ''));
   const done = $derived(plan.filter((p) => p.status === 'done').length);
   const now = $derived(plan.find((p) => p.status === 'doing') ?? plan.find((p) => p.status === 'todo'));
@@ -32,7 +34,7 @@
     go(doing);
     return { update: go };
   };
-  const show = $derived((plan.length > 0 && (live.running || done < plan.length)) || (road.length > 0 && (live.running || past.length < road.length)));
+  const show = $derived((plan.length > 0 && (live.running || done < plan.length)) || (road.length > 0 && (live.running || past.length < road.length)) || (!!score?.points.length && live.running));
   /** Two stages can have the same name. */
   const key = (l: { text: string }[], i: number) => l[i].text + '|' + l.slice(0, i).filter((q) => q.text === l[i].text).length;
 </script>
@@ -51,7 +53,7 @@
         <button class="grow" onclick={() => ((open = !open), (localStorage.plan = open ? 'open' : 'closed'))} aria-expanded={open}>
           {#if !open}<span class="dots" aria-hidden="true">{#each (road.length ? road : plan).slice(0, 14) as p}<i class={p.status}></i>{/each}</span>{/if}
           <span class="cut">{open ? (road.length ? 'Road map' : 'Tasks') : now ? now.text : at ? at.text : 'All steps done'}</span>
-          <span class="n">{#if road.length}{past.length} of {road.length} stages{:else}{done} of {plan.length}{/if}</span>
+          <span class="n">{#if !open && score?.points.length}{score.name} {score.points.at(-1)!.value.toLocaleString('en', { maximumFractionDigits: 2 })}{score.target != null ? ` of ${score.target.toLocaleString('en')}` : ''}, {/if}{#if road.length}{past.length} of {road.length} stages{:else}{done} of {plan.length}{/if}</span>
           <span class="c" class:open><Icon name="right" size={13} /></span>
         </button>
       {:else}<span class="grow quiet">{live.running ? 'Working' : ''}</span>{/if}
@@ -62,9 +64,10 @@
       {#if road.length}
         <ol class="road">
           {#if past.length > 2}<li class="done"><button onclick={() => (all = !all)} aria-expanded={all}><span class="m"><Icon name="check" size={13} /></span>{past.length} stages done<span class="c" class:open={all}><Icon name="right" size={12} /></span></button><small title="Time Ghost worked on them">{hours(past.reduce((n, s) => n + s.ms, 0))}</small></li>{/if}
-          {#each road as s, i (key(road, i))}{#if s.status !== 'done' || past.length < 3 || all}<li class={s.status}>{@render leg(s)}</li>{#if s === at && plan.length}<li class="in">{@render tasks('sub')}</li>{/if}{/if}{/each}
+          {#each road as s, i (key(road, i))}{#if s.status !== 'done' || past.length < 3 || all}<li class={s.status} title={s.done_when && s !== at ? `Done when ${s.done_when}` : undefined}>{@render leg(s)}</li>{#if s === at && s.done_when}<li class="aim">Done when {s.done_when}</li>{/if}{#if s === at && plan.length}<li class="in">{@render tasks('sub')}</li>{/if}{/if}{/each}
         </ol>
-      {:else}{@render tasks()}{/if}
+      {:else if plan.length}{@render tasks()}{/if}
+      {#if score}<Score {score} extra={spent > 0 && live.running && score.since ? Math.max(0, Date.now() - score.since) : 0} />{/if}
     {/if}
   </div>
 {/if}
@@ -88,6 +91,7 @@
   .road { gap: 7px; } .road > .doing { font-weight: 600; } .road > li > .grow { flex: 1; min-width: 0; }
   .road button { display: flex; gap: 10px; align-items: center; flex: 1; text-align: left; } .road button:hover { color: var(--soft); }
   .road small { color: var(--faint); font-weight: 400; font-variant-numeric: tabular-nums; flex: none; } .road small.late { color: var(--warn); }
+  .aim { padding-left: 24px; margin-top: -4px; color: var(--soft); overflow-wrap: anywhere; }
   .in { display: block; } .sub { padding: 0 0 4px 24px; max-height: none; }
   .m { width: 14px; display: grid; place-items: center; flex: none; align-self: center; }
 </style>

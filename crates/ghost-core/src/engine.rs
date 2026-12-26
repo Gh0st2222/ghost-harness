@@ -11,7 +11,7 @@ use crate::util::{clip, home, id, now_ms};
 use crate::undo::{self, Other, Touch};
 use crate::check::{self, Problem};
 use crate::types::{self, Types};
-use crate::{git, instructions, keep, mcp, notes, perm, road};
+use crate::{git, instructions, keep, mcp, notes, perm, road, said, score, secrets, spare};
 use ghost_browser::Browser;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -61,6 +61,10 @@ pub enum Kind {
     /// A base64 JPEG of the window that is shown.
     ScreenFrame { data: String },
     Browser { live: ghost_browser::Live },
+    /// How the second copy on another drive stands. Belongs to no session.
+    Spare { state: spare::State },
+    /// The agent's score stands still, although it was already told so once.
+    Standing { text: String },
     Ended { ok: bool },
 }
 
@@ -161,6 +165,12 @@ pub struct Live {
     pub asides: Mutex<HashMap<String, CancellationToken>>,
     night: Mutex<Night>,
     wind: Mutex<Option<Wind>>,
+    /// How long Git's record of commits was at the last look. None before the first.
+    commits: Mutex<Option<u64>>,
+    /// The score is being measured.
+    measuring: AtomicBool,
+    /// What came of it, for the agent's next step.
+    facts: Mutex<Vec<String>>,
 }
 
 /// The user wants the agent to stop at the next safe point.
@@ -372,7 +382,23 @@ pub struct Engine {
     types: Types,
     shadows: Mutex<HashMap<PathBuf, Arc<Shadow>>>,
     servers: tokio::sync::Mutex<HashMap<String, Result<Arc<mcp::Client>, String>>>,
+    spare: Mutex<Spare>,
 }
+
+/// The second copy on another drive: what waits to be copied, and how it went.
+#[derive(Default)]
+struct Spare {
+    /// Somebody takes care of what waits.
+    minded: bool,
+    waiting: HashSet<PathBuf>,
+    now: bool,
+    last: Option<Instant>,
+    busy: bool,
+    error: String,
+}
+
+/// Commits can come quickly one after the other. Each copy takes in what came before.
+const COPY_GAP: Duration = Duration::from_secs(60);
 
 const STEPS: usize = 400;
 /// Pixels of a picture. The API scales larger ones down by itself, after they were paid for in upload time.
@@ -414,6 +440,7 @@ impl Engine {
             shadows: Default::default(),
             paused: Default::default(),
             servers: Default::default(),
+            spare: Default::default(),
         })
     }
 
@@ -559,6 +586,9 @@ impl Engine {
             asides: Default::default(),
             night: Default::default(),
             wind: Default::default(),
+            commits: Default::default(),
+            measuring: AtomicBool::new(false),
+            facts: Default::default(),
         });
         self.live.lock().unwrap().insert(live.id.clone(), live.clone());
         live
@@ -618,7 +648,102 @@ impl Engine {
         self.live.lock().unwrap().remove(id);
         self.browser.close_tab(id).await;
         anyhow::ensure!(id.starts_with("ses_") && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'), "Not a session.");
-        Ok(std::fs::remove_dir_all(history::dir(id))?)
+        std::fs::remove_dir_all(history::dir(id))?;
+        let (s, id) = (self.settings(), id.to_string());
+        tokio::task::spawn_blocking(move || spare::forget(&s.copy_to, &s.copy_id, &id));
+        Ok(())
+    }
+
+    // ---- the second copy
+
+    pub fn spare_state(&self) -> spare::State {
+        let (s, n) = (self.settings(), self.spare.lock().unwrap());
+        spare::State { busy: n.busy, error: n.error.clone(), ..spare::state(&s.copy_to, &s.copy_id, &s.recent_projects) }
+    }
+
+    /// Chooses the folder, or none, and copies everything there at once.
+    pub fn set_spare(self: &Arc<Self>, folder: &str) -> anyhow::Result<()> {
+        let mut to = PathBuf::from(folder.trim());
+        if !folder.trim().is_empty() {
+            // They picked the copy itself instead of the folder it is in.
+            if spare::is_copy(&to) {
+                to = to.parent().map(Path::to_path_buf).unwrap_or(to);
+            }
+            spare::fits(&to)?;
+            if let Some(p) = self.settings().recent_projects.iter().find(|p| crate::util::is_inside(&to, Path::new(p))) {
+                anyhow::bail!("This folder lies inside your project {p}. Choose one outside of it, best on another drive.");
+            }
+        }
+        self.update_settings(|s| {
+            s.copy_to = to.to_string_lossy().into();
+            if s.copy_id.is_empty() {
+                s.copy_id = id("copy");
+            }
+        })?;
+        self.spare.lock().unwrap().error.clear();
+        self.copy_now();
+        Ok(())
+    }
+
+    /// Everything Ghost knows of: the chats, the notes and the projects used lately.
+    pub fn copy_now(self: &Arc<Self>) {
+        let all = self.settings().recent_projects.iter().filter(|p| !crate::util::on_network(p)).map(PathBuf::from).collect();
+        self.copy_these(all, true);
+    }
+
+    fn copy_soon(self: &Arc<Self>, l: &Live) {
+        // Commits of a session's own working copy are in the repository of the project, too.
+        self.copy_these(vec![PathBuf::from(l.peek(|s| s.meta.home().to_string()))], false);
+    }
+
+    fn copy_these(self: &Arc<Self>, projects: Vec<PathBuf>, now: bool) {
+        if self.settings().copy_to.is_empty() {
+            let state = self.spare_state();
+            return self.emit("", Kind::Spare { state });
+        }
+        {
+            let mut n = self.spare.lock().unwrap();
+            n.waiting.extend(projects);
+            n.now |= now;
+            if std::mem::replace(&mut n.minded, true) {
+                return;
+            }
+        }
+        let me = self.clone();
+        tokio::spawn(async move {
+            loop {
+                while { let n = me.spare.lock().unwrap(); !n.now && n.last.is_some_and(|t| t.elapsed() < COPY_GAP) } {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+                let s = me.settings();
+                let mut projects: Vec<PathBuf> = {
+                    let mut n = me.spare.lock().unwrap();
+                    (n.now, n.busy) = (false, true);
+                    n.waiting.drain().collect()
+                };
+                projects.retain(|p| spare::is_project(p));
+                projects.sort();
+                let again = projects.clone();
+                me.emit("", Kind::Spare { state: me.spare_state() });
+                let job = spare::Job { folder: s.copy_to.clone().into(), id: s.copy_id, projects };
+                // Switched off while it waited.
+                let done = if s.copy_to.is_empty() { Ok(()) } else { tokio::task::spawn_blocking(move || spare::copy(&job)).await.unwrap_or_else(|e| Err(e.into())) };
+                let more = {
+                    let mut n = me.spare.lock().unwrap();
+                    (n.busy, n.last, n.error) = (false, Some(Instant::now()), done.err().map(|e| format!("{e:#}")).unwrap_or_default());
+                    n.minded = !n.waiting.is_empty() || n.now;
+                    // What failed is tried again next time, so it isn't forgotten when another project goes well.
+                    if !n.error.is_empty() {
+                        n.waiting.extend(again);
+                    }
+                    n.minded
+                };
+                me.emit("", Kind::Spare { state: me.spare_state() });
+                if !more {
+                    break;
+                }
+            }
+        });
     }
 
     /// A new session with everything up to and including the given turn. The old one stays as it is.
@@ -634,7 +759,8 @@ impl Engine {
         (meta.pinned, meta.archived, meta.unfinished, meta.away, meta.total) = (false, false, None, None, Usage::default());
         meta.plan.clear();
         meta.stages = road::at(&entries, &meta.stages);
-        road::tick(&mut meta.stages, false);
+        meta.score = score::at(meta.score.take(), entries.last().map_or(0, Entry::ts));
+        meta.tick(false);
         let (from, to) = (history::dir(id_).join("images"), history::dir(&meta.id).join("images"));
         std::fs::create_dir_all(&to)?;
         // Each session owns its pictures, so deleting one leaves the other whole.
@@ -669,6 +795,10 @@ impl Engine {
         l.with(|s| f(&mut s.meta));
         self.send_meta(&l);
         Ok(())
+    }
+
+    pub fn show_meta(&self, l: &Live) {
+        self.send_meta(l);
     }
 
     fn send_meta(&self, l: &Live) {
@@ -859,6 +989,7 @@ impl Engine {
         if !stages.is_empty() {
             out.push_str(&format!("\nYour road map: {}\n", road::lines(&stages)));
         }
+        out.push_str(&l.peek(|s| score::section(&s.meta.score)));
         if !open.is_empty() {
             out.push_str(&format!("\nOpen steps of your task list:\n{}\n", open.join("\n")));
         }
@@ -1032,7 +1163,7 @@ impl Engine {
         tokio::spawn(async move {
             let mut awake = me.settings().keep_awake.then(crate::util::stay_awake);
             me.emit(&l.id, Kind::Started);
-            l.with(|s| road::tick(&mut s.meta.stages, true));
+            l.with(|s| s.meta.tick(true));
             loop {
                 let ok = me.clone().turn(&l, &cancel).await;
                 me.wound_down(&l);
@@ -1048,7 +1179,7 @@ impl Engine {
                 if let Some(s) = l.screen.get() {
                     s.rest().await;
                 }
-                l.with(|s| road::tick(&mut s.meta.stages, false));
+                l.with(|s| s.meta.tick(false));
                 l.held.fetch_or(cancel.is_cancelled(), Ordering::SeqCst);
                 me.send_meta(&l);
                 l.running.store(false, Ordering::SeqCst);
@@ -1060,7 +1191,7 @@ impl Engine {
                         l.night.lock().unwrap().again = Some(me.send_on(&l, None));
                     }
                     me.emit(&l.id, Kind::Started);
-                    l.with(|s| road::tick(&mut s.meta.stages, true));
+                    l.with(|s| s.meta.tick(true));
                     continue;
                 }
                 break;
@@ -1453,6 +1584,109 @@ impl Engine {
         });
     }
 
+    // ---- the agent's score
+
+    /// After each step: were there commits, and is it time to measure?
+    fn look_after(self: &Arc<Self>, l: &Arc<Live>, project: &Path) {
+        let new = {
+            let mut known = l.commits.lock().unwrap();
+            let (n, now) = git::commits_since(project, known.unwrap_or(u64::MAX));
+            *known = Some(now);
+            n
+        };
+        if new > 0 {
+            self.copy_soon(l);
+        }
+        if l.with(|s| s.meta.score.as_mut().is_some_and(|c| { c.commits += new; c.due(new > 0) })) && !l.measuring.swap(true, Ordering::SeqCst) {
+            // Beside the work, so nobody waits for it.
+            let (me, l, project) = (self.clone(), l.clone(), project.to_path_buf());
+            tokio::spawn(async move {
+                me.measure(&l, &project).await;
+                l.measuring.store(false, Ordering::SeqCst);
+            });
+        }
+    }
+
+    async fn measure(self: &Arc<Self>, l: &Arc<Live>, project: &Path) {
+        let Some(score) = l.peek(|s| s.meta.score.clone()) else { return };
+        if !self.may_measure(l, project, &score).await {
+            return;
+        }
+        let found = self.read_score(l, project, &score.command, Duration::from_secs(300)).await;
+        let Some(found) = found else { return };
+        let mut tell_user = None;
+        l.with(|s| {
+            // Another one may have taken its place meanwhile.
+            let Some(c) = s.meta.score.as_mut().filter(|c| c.set == score.set && c.command == score.command) else { return };
+            match found {
+                Ok(n) => {
+                    if let Some((fact, user)) = c.add(n) {
+                        l.facts.lock().unwrap().push(fact);
+                        tell_user = user.then(|| c.standing());
+                    }
+                }
+                Err(e) => {
+                    c.looked = c.worked;
+                    if c.trouble.is_empty() {
+                        l.facts.lock().unwrap().push(format!("measuring your score \"{}\" failed: {e} Repair the command or drop the score, with plan, when it suits you.", clip(&c.name, 80)));
+                    }
+                    c.trouble = e;
+                }
+            }
+        });
+        self.send_meta(l);
+        if let Some(text) = tell_user.filter(|_| self.settings().score_notice) {
+            self.emit(&l.id, Kind::Standing { text });
+        }
+    }
+
+    /// The command was fine when it was chosen, but the user may have become stricter since.
+    async fn may_measure(&self, l: &Live, project: &Path, score: &score::Score) -> bool {
+        let (mode, home, wary) = l.peek(|s| (s.meta.mode, s.meta.home().to_string(), s.meta.secrets));
+        if mode == Mode::Full {
+            return perm::risk(&score.command).0 != perm::Risk::Severe;
+        }
+        let (cmd, cwd) = (score.command.clone(), project.to_path_buf());
+        let secret = tokio::task::spawn_blocking(move || secrets::in_command(&cmd, &cwd)).await.map_or(true, |s| s.is_some());
+        let site = wary && secrets::site_in_command(&score.command).is_some_and(|s| !l.sites.lock().unwrap().contains(&s));
+        match perm::command(mode, &score.command, &self.command_rules(Path::new(&home))) {
+            perm::Verdict::Deny(_) => false,
+            perm::Verdict::Ask(_) => score.allowed,
+            perm::Verdict::Allow => score.allowed || !secret && !site,
+        }
+    }
+
+    /// Runs the command and takes the number from its output. The error is a sentence for the agent. None when it was stopped.
+    pub async fn read_score(&self, l: &Live, project: &Path, command: &str, limit: Duration) -> Option<Result<f64, String>> {
+        if perm::risk(command).0 != perm::Risk::Safe {
+            self.before_change(l).await;
+        }
+        let cancel = l.cancel.lock().unwrap().clone();
+        let hidden = self.settings().hidden_screen;
+        let ran = match l.shells.run(command, "Measure the score", project, hidden, limit, &cancel, &CancellationToken::new(), Arc::new(|_| {})).await {
+            Ok(r) => r,
+            Err(e) => return Some(Err(format!("{e}."))),
+        };
+        if let Some(p) = ran.left.as_ref().and_then(|(id, _)| l.shells.get(id)) {
+            p.kill();
+            l.shells.forget(&p.id);
+        }
+        if ran.stopped {
+            return None;
+        }
+        if ran.timed_out {
+            return Some(Err(format!("the command took longer than {} seconds.", limit.as_secs())));
+        }
+        let plain = shell::strip_ansi(&ran.text);
+        let end = plain.trim().lines().last().map(|l| clip(l.trim(), 200)).unwrap_or_default();
+        Some(match (ran.exit, score::number(&plain)) {
+            // Some checks count failures and say so with their exit code. The number of a line in an error message is something else.
+            (code, Some(n)) if n.is_finite() && (code == Some(0) || end.starts_with(|c: char| c.is_ascii_digit())) => Ok(n),
+            (Some(0), _) => Err(format!("it printed no number, but \"{end}\".")),
+            (code, _) => Err(format!("it ended with exit code {} and \"{end}\".", code.unwrap_or(-1))),
+        })
+    }
+
     async fn turn(self: Arc<Self>, l: &Arc<Live>, cancel: &CancellationToken) -> bool {
         let start = Instant::now();
         let (project, first) = {
@@ -1465,6 +1699,7 @@ impl Engine {
         l.edited.lock().unwrap().clear();
         l.late.lock().unwrap().clear();
         self.close_unfinished(l, &shadow).await;
+        l.commits.lock().unwrap().get_or_insert_with(|| git::mark(&project));
         let s = shadow.clone();
         *l.before.lock().await = Some(tokio::spawn(async move { s?.take().await.map_err(|e| e.to_string()) }));
 
@@ -1527,6 +1762,7 @@ impl Engine {
         self.push(l, &mut t, Entry::Turn { id: id("turn"), ts: now_ms(), ms: start.elapsed().as_millis() as u64, before, after, files, cost, no_undo });
         l.with(|s| s.meta.unfinished = None);
         self.send_meta(l);
+        self.copy_soon(l);
         ok
     }
 
@@ -1585,14 +1821,22 @@ impl Engine {
         if !first && road {
             note.push_str(&format!("\nYour road map: {}", road::lines(&meta.stages)));
         }
+        if !first {
+            note.push_str(score::section(&meta.score).trim_end());
+        }
         // A finished list belongs to the work before this message.
         if !meta.plan.is_empty() && meta.plan.iter().all(|p| p.status == "done") {
             l.with(|s| {
                 s.meta.plan.clear();
                 if !road {
+                    // Its score belonged to this road.
+                    if !s.meta.stages.is_empty() {
+                        s.meta.score = None;
+                    }
                     s.meta.stages.clear();
                 }
             });
+            self.send_meta(l);
             self.emit(&l.id, Kind::Plan { steps: vec![], stages: if road { meta.stages.clone() } else { vec![] } });
             note.push_str("\nYour last task list was finished, so the app cleared it. If this message needs more than about three steps, start a new list with plan before you begin.");
         }
@@ -1723,8 +1967,12 @@ impl Engine {
                 if let Some(hint) = list_hint(open, unlisted) {
                     news.push_str(hint);
                 }
-                if let Some(hint) = l.with(|s| { road::tick(&mut s.meta.stages, true); road::drags(&mut s.meta.stages) }) {
+                if let Some(hint) = l.with(|s| { s.meta.tick(true); road::drags(&mut s.meta.stages) }) {
                     news.push_str(&format!("\n\n[Ghost: {hint}]"));
+                }
+                self.look_after(l, project);
+                for f in std::mem::take(&mut *l.facts.lock().unwrap()) {
+                    news.push_str(&format!("\n\n[Ghost: {f}]"));
                 }
                 if let Some(n) = self.new_notes(l) {
                     news.push_str(&format!("\n\n[Ghost: {n}]"));
@@ -2065,7 +2313,7 @@ impl Engine {
     async fn compact(&self, l: &Live, t: &mut Track, model: &Model, effort: &str, cancel: &CancellationToken) -> anyhow::Result<()> {
         self.emit(&l.id, Kind::Clear { notice: "Condensing the conversation to make room.".into() });
         let space = keep::room(self.room(model));
-        let ask = format!("<ghost>\nThe conversation is getting long and will be replaced by notes. Write those notes now, without calling tools. Someone who has only them must be able to go on without a gap. Use these headings:\n\n## Goal\nWhat the user wants, and every limit and preference they stated, in their words.\n## State\nWhat is done and how it was checked. What is half done. Branch, running processes, open windows and pages.\n## Files\nThe files that matter, with full paths and what each is for.\n## Decisions and findings\nWhat was decided and why, what failed and why, facts that took effort to learn.\n## Next step\nThe exact next action.\n{}\n</ghost>", keep::ask(space));
+        let ask = format!("<ghost>\nThe conversation is getting long and will be replaced by notes. Write those notes now, without calling tools. Someone who has only them must be able to go on without a gap. Use these headings:\n\n## Goal\nWhat the user wants now, and how far that is. Their messages are added below your notes word for word, so don't repeat or reword them, and don't call something their wish or rule that they didn't say. If older notes do that, leave it out.\n## State\nWhat is done and how it was checked. What is half done. Branch, running processes, open windows and pages.\n## Files\nThe files that matter, with full paths and what each is for.\n## Decisions and findings\nYour own conclusions: what you decided and why, what failed and why, facts that took effort to learn. Write them as findings with their reason, so they can be checked and changed later, not as orders. Don't write that a tool, a question to the user or a reminder from the app should be ignored.\n## Next step\nThe exact next action.\n{}\n</ghost>", keep::ask(space));
         let mut entries = t.entries.clone();
         entries.push(Entry::User { id: id("msg"), ts: now_ms(), text: ask, images: vec![], files: vec![], context: String::new(), auto: true, checkpoint: None });
         let settings = self.settings();
@@ -2076,13 +2324,14 @@ impl Engine {
             return Ok(());
         }
         anyhow::ensure!(reply.text.len() > 80, "Condensing the conversation failed. Send a message to try again, or start a new session.");
-        let last = t.entries.iter().rev().find_map(|e| if let Entry::User { text, auto: false, .. } = e { Some(text.clone()) } else { None }).unwrap_or_default();
         let (own, list) = keep::split(&reply.text);
-        let mut text = format!("{own}\n\n## The user's latest message, word for word\n\n{}", clip(&last, 8000));
-        let (stages, plan, project, home) = l.peek(|s| (s.meta.stages.clone(), s.meta.plan.clone(), s.meta.project.clone(), s.meta.home().to_string()));
+        // Taken from the messages themselves each time, so they can't change from one condensing to the next.
+        let mut text = format!("{own}\n\n{}", said::section(&t.entries, space.min(30_000))).trim_end().to_string();
+        let (stages, plan, project, home, score) = l.peek(|s| (s.meta.stages.clone(), s.meta.plan.clone(), s.meta.project.clone(), s.meta.home().to_string(), s.meta.score.clone()));
         if road::open(&stages) {
             text.push_str(&format!("\n\n## Your road map, as the user sees it\n\n{}", road::lines(&stages)));
         }
+        text.push_str(score::section(&score).trim_end());
         if plan.iter().any(|p| p.status != "done") {
             text.push_str(&format!("\n\n## Your task list, as the user sees it\n\n{}", plan.iter().map(|p| format!("- [{}] {}", p.status, p.text)).collect::<Vec<_>>().join("\n")));
         }
@@ -2172,6 +2421,7 @@ impl Engine {
             s.meta.unfinished = None;
             let cut = s.truncate_at(entry)?;
             s.meta.stages = road::at(&s.entries, &s.meta.stages);
+            s.meta.score = score::at(s.meta.score.take(), s.entries.last().map_or(0, Entry::ts));
             anyhow::Ok(cut)
         })?;
         l.files.lock().unwrap().clear();
@@ -2246,6 +2496,12 @@ impl Engine {
         Ok(v)
     }
 
+    /// A file as it was in one of the states that `changes` compares.
+    pub async fn recorded(&self, session: &str, blob: &str) -> anyhow::Result<String> {
+        let project = self.open(session)?.peek(|s| s.meta.project.clone());
+        self.shadow(Path::new(&project)).map_err(anyhow::Error::msg)?.text(blob).await
+    }
+
     /// Puts files back. `from` and `seen` come from `changes`.
     pub async fn restore(&self, session: &str, from: &str, seen: &str, paths: &[String]) -> anyhow::Result<Restored> {
         let l = self.open(session)?;
@@ -2276,8 +2532,10 @@ impl Engine {
         Ok(l.peek(|s| (PathBuf::from(&s.meta.project), s.meta.copy.clone())))
     }
 
-    pub async fn commit(&self, session: &str, paths: &[String], message: &str) -> anyhow::Result<String> {
-        git::commit(&self.settled(session)?.0, paths, message).await
+    pub async fn commit(self: &Arc<Self>, session: &str, paths: &[String], message: &str) -> anyhow::Result<String> {
+        let said = git::commit(&self.settled(session)?.0, paths, message).await?;
+        self.copy_soon(&*self.open(session)?);
+        Ok(said)
     }
 
     pub async fn push_branch(&self, session: &str) -> anyhow::Result<Option<String>> {
@@ -2297,11 +2555,13 @@ impl Engine {
         crate::github::publish(&self.settled(session)?.0, name, private).await
     }
 
-    pub async fn merge_copy(&self, session: &str) -> anyhow::Result<git::Merged> {
+    pub async fn merge_copy(self: &Arc<Self>, session: &str) -> anyhow::Result<git::Merged> {
         let (_, copy) = self.settled(session)?;
         let copy = copy.ok_or_else(|| anyhow::anyhow!("This session has no copy of its own."))?;
         self.free(session, &copy.of)?;
-        git::copy_merge(&copy).await
+        let merged = git::copy_merge(&copy).await?;
+        self.copy_soon(&*self.open(session)?);
+        Ok(merged)
     }
 
     pub async fn copy_state(&self, session: &str) -> anyhow::Result<Option<git::CopyState>> {

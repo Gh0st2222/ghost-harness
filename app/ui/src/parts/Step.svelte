@@ -57,6 +57,14 @@
           {#if v.after}<dt>{v.before ? 'Now' : 'Note'}</dt><dd>{v.after.replace(/^- /, '')}</dd>{:else}<dt>Why</dt><dd>{v.why}</dd>{/if}
           <dt>For</dt><dd>{v.list === 'user' ? 'every project' : 'this project'}. <button class="link" onclick={() => ((app.section = 'memory'), (app.dialog = 'settings'))}>See all notes</button></dd>
         </dl>
+      {:else if call.name === 'plan' && (v?.lines || v?.score)}
+        {@const says = (s: any) => `${s.name}${s.value != null ? `, now ${s.value}` : ''}${s.target != null ? `, should reach ${s.target}` : ''}`}
+        <dl class="pad select">
+          {#each v.lines ?? [] as x}<dt>Stage</dt><dd>{x.stage}</dd>{#if x.before}<dt>Before</dt><dd class:gone={!x.after}>Done when {x.before}</dd>{/if}{#if x.after}<dt>{x.before ? 'Now' : 'Finish line'}</dt><dd>Done when {x.after}</dd>{/if}{/each}
+          {#if v.score}{#if v.score.before}<dt>Before</dt><dd class:gone={!v.score.after}>{says(v.score.before)}<code>{v.score.before.command}</code></dd>{/if}{#if v.score.after}<dt>{v.score.before ? 'Now' : 'Score'}</dt><dd>{says(v.score.after)}<code>{v.score.after.command}</code></dd>{/if}{/if}
+          {#if v.why}<dt>Why</dt><dd>{v.why}</dd>{/if}
+          <dt></dt><dd class="hint">These only help Ghost to judge its work. To change them, just tell it.</dd>
+        </dl>
       {:else}
         {#if !result && call.name !== 'plan'}<pre class="select out">{JSON.stringify(a, null, 2)}</pre>{/if}
         {#if result?.images.length}<div class="pad pics">{#each result.images as p}<Pic path={p} wide />{/each}</div>{/if}
@@ -100,5 +108,5 @@
   code { display: block; font: 0.84em/1.5 var(--mono); color: var(--faint); overflow-wrap: anywhere; }
   small { color: var(--faint); overflow-wrap: anywhere; }
   .link:hover { text-decoration: underline; }
-  dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 14px; } dt { color: var(--faint); } dd { margin: 0; overflow-wrap: anywhere; } .gone { text-decoration: line-through; color: var(--soft); }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 14px; } dt { color: var(--faint); } dd { margin: 0; overflow-wrap: anywhere; } .gone { text-decoration: line-through; color: var(--soft); } .hint { color: var(--faint); }
 </style>

@@ -60,7 +60,7 @@ fn main() {
             let h = handle.clone();
             let engine = Engine::new(Arc::new(move |e: Event| {
                 let _ = h.emit("ghost", &e);
-                if matches!(e.kind, Kind::Ask { .. } | Kind::Answered { .. } | Kind::Started | Kind::Ended { .. }) {
+                if matches!(e.kind, Kind::Ask { .. } | Kind::Answered { .. } | Kind::Started | Kind::Ended { .. } | Kind::Standing { .. }) {
                     let h = h.clone();
                     // Reads the session, so it must not run inside the engine's own call.
                     tauri::async_runtime::spawn(notice::tell(h, e));

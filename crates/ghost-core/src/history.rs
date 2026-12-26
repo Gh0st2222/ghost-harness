@@ -113,6 +113,12 @@ impl Entry {
         }
     }
 
+    pub fn ts(&self) -> i64 {
+        match self {
+            Entry::User { ts, .. } | Entry::Assistant { ts, .. } | Entry::Tool { ts, .. } | Entry::Summary { ts, .. } | Entry::Turn { ts, .. } | Entry::Error { ts, .. } => *ts,
+        }
+    }
+
     /// For the interface, which has no use for the service's own form.
     pub fn plain(&self) -> Self {
         let mut e = self.clone();
@@ -146,6 +152,8 @@ pub struct Meta {
     pub plan: Vec<PlanItem>,
     /// The road map of work that takes many task lists.
     pub stages: Vec<crate::road::Stage>,
+    /// A number the agent chose to see whether the goal comes nearer.
+    pub score: Option<crate::score::Score>,
     /// How many task lists there were while there was no road map.
     pub lists: u32,
     pub total: Usage,
@@ -189,6 +197,14 @@ impl Meta {
     pub fn home(&self) -> &str {
         self.copy.as_ref().map_or(&self.project, |c| &c.of)
     }
+
+    /// Books the working time that has passed. The clocks then run on, or stand still.
+    pub fn tick(&mut self, working: bool) {
+        crate::road::tick(&mut self.stages, working);
+        if let Some(s) = &mut self.score {
+            s.tick(working);
+        }
+    }
 }
 
 pub struct Session {
@@ -205,7 +221,7 @@ impl Session {
         let mut meta: Meta = serde_json::from_slice(&std::fs::read(dir(id).join("meta.json"))?)?;
         // Nothing starts to work by itself after the app was closed.
         meta.away = None;
-        crate::road::tick(&mut meta.stages, false);
+        meta.tick(false);
         let log = std::fs::read_to_string(dir(id).join("log.jsonl")).unwrap_or_default();
         // A crash can leave half a line at the end. Skip what doesn't parse.
         let mut entries: Vec<Entry> = log.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();

@@ -49,6 +49,12 @@ pub struct Settings {
     pub theme: String,
     pub text_size: u8,
     pub notify: bool,
+    /// Tell the user when the agent's score stands still although it was told so.
+    pub score_notice: bool,
+    /// The folder for a second copy of projects, chats and notes. Empty for none.
+    pub copy_to: String,
+    /// Tells this installation's copy from that of another one.
+    pub copy_id: String,
     /// Ask GitHub for a new version of Ghost now and then.
     pub updates: bool,
     pub web_search: bool,
@@ -89,6 +95,9 @@ impl Default for Settings {
             theme: "graphite".into(),
             text_size: 14,
             notify: true,
+            score_notice: true,
+            copy_to: String::new(),
+            copy_id: String::new(),
             updates: true,
             web_search: true,
             paid_search: false,

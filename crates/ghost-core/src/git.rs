@@ -266,6 +266,38 @@ pub async fn branch_for_message(project: &Path, base: &str) -> anyhow::Result<St
     Ok(format!("Commits:\n{}\n\nChanges:\n{}", clip(&log, 6000), clip(&diff, 24_000)))
 }
 
+// ---- noticing commits
+
+/// Git's own record of what HEAD did. Reading it costs nothing, so it can be looked at after each step.
+fn head_log(project: &Path) -> Option<PathBuf> {
+    let at = project.ancestors().map(|d| d.join(".git")).find(|g| g.exists())?;
+    let dir = if at.is_dir() { at } else { crate::util::resolve(at.parent()?, std::fs::read_to_string(&at).ok()?.trim().strip_prefix("gitdir:")?.trim()) };
+    Some(dir.join("logs").join("HEAD"))
+}
+
+/// How long that record is now, to ask later what came after.
+pub fn mark(project: &Path) -> u64 {
+    head_log(project).and_then(|l| l.metadata().ok()).map_or(0, |m| m.len())
+}
+
+/// The commits that came since then, and the new mark.
+pub fn commits_since(project: &Path, known: u64) -> (u32, u64) {
+    use std::io::{Read, Seek, SeekFrom};
+    let now = mark(project);
+    if now <= known {
+        return (0, now);
+    }
+    let mut new = vec![];
+    if let Some(mut f) = head_log(project).and_then(|l| std::fs::File::open(l).ok()) {
+        if f.seek(SeekFrom::Start(known)).is_ok() {
+            let _ = f.read_to_end(&mut new);
+        }
+    }
+    // Switching to another branch is recorded too, but makes nothing new.
+    let made = |l: &str| ["commit", "merge", "cherry-pick", "revert", "rebase", "pull", "am"].iter().any(|w| l.starts_with(w));
+    (String::from_utf8_lossy(&new).lines().filter_map(|l| Some(l.split_once('\t')?.1)).filter(|l| made(l)).count() as u32, now)
+}
+
 // ---- separate working copies
 
 /// A session's own copy of a project: a Git worktree on its own branch.

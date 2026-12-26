@@ -55,7 +55,8 @@
           p.push({ k: 'thought', id: e.id + 'r', text: e.reasoning, ms: e.think_ms });
         }
         if (e.text.trim()) p.push({ k: 'text', id: e.id, text: e.text });
-        const calls = e.calls.filter((c) => c.name !== 'plan').map((call) => {
+        // The road map shows the plan already. Only what Ghost wants to be measured by is a step of its own.
+        const calls = e.calls.filter((c) => c.name !== 'plan' || results.get(c.id)?.view).map((call) => {
           const result = results.get(call.id);
           const c = { call, result, seen: seen[call.name] };
           if (result?.ok && (call.name === 'browser' || call.name === 'screen')) seen[call.name] = result.output;

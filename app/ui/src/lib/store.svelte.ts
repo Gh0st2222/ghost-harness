@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { forget } from './pictures';
-import type { Ask, Changes, Command, CopyState, Entry, Job, Leg, Meta, Mode, Model, Note, Service, Settings, Shot, Skill, Stage, Waiting, Update, Win } from './types';
+import type { Ask, Changes, Command, CopyState, Entry, Job, Leg, Meta, Mode, Model, Note, Service, Settings, Shot, Skill, Spare, Stage, Waiting, Update, Win } from './types';
 
 /** What a session is doing right now. Kept for every session, so switching back shows it. */
 export const ESC_HINT = 'Press Esc again to stop the agent.';
@@ -59,6 +59,7 @@ class Store {
   stage = $state<Stage | null>(null);
   stageTurn = $state<string | null>(null);
   dialog = $state<'settings' | 'palette' | 'closing' | 'update' | null>(null);
+  spare = $state<Spare>({ busy: false, at: 0, error: '', place: '', same_disk: [] });
   update = $state<Update>({ doing: '', found: null, done: 0, error: '', looked: 0, installed: false });
   section = $state('account');
   /** Background commands in all sessions, asked for when the app is about to close. */
@@ -128,6 +129,7 @@ class Store {
     const b = await this.do<any>('boot');
     if (!b) return;
     this.update = (await this.do<Update>('update_now')) ?? this.update;
+    this.do<Spare>('spare').then((s) => s && (this.spare = s));
     this.settings = b.settings;
     this.hasKey = b.has_key;
     this.sessions = b.sessions;
@@ -389,6 +391,9 @@ class Store {
     const row = this.sessions.find((s) => s.id === e.session);
     if (['entry', 'clear', 'ended'].includes(e.kind)) this.#flush();
     switch (e.kind) {
+      case 'spare':
+        this.spare = e.state;
+        break;
       case 'started':
         l.running = true;
         l.since = Date.now();

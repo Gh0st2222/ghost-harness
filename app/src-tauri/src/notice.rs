@@ -117,8 +117,8 @@ fn span(ms: u64) -> String {
     }
 }
 
-/// How the work ended. None when there is nothing to tell.
-fn of_end(name: &str, ok: bool, entries: &[Entry]) -> Option<Notice> {
+/// How the work ended. None when there is nothing to tell. With `more` stages to go, it can be sent on right there.
+fn of_end(session: &str, name: &str, ok: bool, more: bool, entries: &[Entry]) -> Option<Notice> {
     let from = entries.iter().rposition(|e| matches!(e, Entry::User { auto: false, .. })).unwrap_or(0);
     let run = &entries[from..];
     let (mut ms, mut files, mut said, mut wrong) = (0, std::collections::HashSet::new(), String::new(), String::new());
@@ -144,10 +144,12 @@ fn of_end(name: &str, ok: bool, entries: &[Entry]) -> Option<Notice> {
     }
     let name = clip(name, 60);
     Some(Notice {
-        title: if ok { format!("Done: {name}") } else { format!("Stopped with a problem: {name}") },
+        title: if ok && more { format!("Stopped with stages left: {name}") } else if ok { format!("Done: {name}") } else { format!("Stopped with a problem: {name}") },
         text: clip(if ok || wrong.is_empty() { &said } else { &wrong }, 220),
         foot: foot.join(", "),
-        ..Default::default()
+        buttons: if more { vec![("Keep going".into(), format!("go|{session}"))] } else { vec![] },
+        // It would stand still until somebody sees this.
+        long: more,
     })
 }
 
@@ -157,7 +159,7 @@ pub async fn tell(app: AppHandle, e: Event) {
     let n = match &e.kind {
         Kind::Answered { ask } => return state.notices.remove(ask),
         Kind::Started => return state.notices.remove(&e.session),
-        Kind::Ask { .. } | Kind::Ended { .. } => &e.kind,
+        Kind::Ask { .. } | Kind::Ended { .. } | Kind::Standing { .. } => &e.kind,
         _ => return,
     };
     if !state.engine.settings().notify || looking(&app) {
@@ -174,8 +176,9 @@ pub async fn tell(app: AppHandle, e: Event) {
             if live.is_running() || live.was_stopped() {
                 return;
             }
-            (e.session.clone(), live.peek(|s| of_end(&name, *ok, &s.entries)))
+            (e.session.clone(), live.peek(|s| of_end(&e.session, &name, *ok, ghost_core::road::open(&s.meta.stages), &s.entries)))
         }
+        Kind::Standing { text } => (format!("{}-score", e.session), Some(Notice { title: "The number stands still".into(), text: format!("{text} Ghost knows and decides itself how to go on."), foot: clip(&name, 60), ..Default::default() })),
         _ => return,
     };
     let Some(notice) = notice else { return };
@@ -228,7 +231,10 @@ fn short(tag: &str) -> &str {
     &tag[..tag.len().min(64)]
 }
 
-/// What a click asks for: "open|session", "allow|session|ask", "refuse|session|ask" or "pick|session|ask|number".
+/// What "Keep going" says to the agent.
+const GO_ON: &str = "Keep going until your road map is finished.";
+
+/// What a click asks for: "open|session", "go|session", "allow|session|ask", "refuse|session|ask" or "pick|session|ask|number".
 fn clicked(app: &AppHandle, did: &str) {
     let mut p = did.split('|');
     let (what, session, ask, at) = (p.next().unwrap_or(""), p.next().unwrap_or(""), p.next().unwrap_or(""), p.next().and_then(|n| n.parse::<usize>().ok()));
@@ -244,6 +250,15 @@ fn clicked(app: &AppHandle, did: &str) {
             // It was answered in the window meanwhile.
             let Some(note) = label else { return };
             Answer { allow: true, note, ..Default::default() }
+        }
+        "go" => {
+            // An old notification, or a second click: it's already at work.
+            if state.engine.open(session).is_ok_and(|l| !l.is_running()) {
+                let (engine, session) = (state.engine.clone(), session.to_string());
+                // Work starts on the runtime, and Windows calls from a thread of its own.
+                tauri::async_runtime::spawn(async move { engine.send(&session, GO_ON.into(), vec![]) });
+            }
+            return;
         }
         _ => {
             if let Some(w) = app.get_webview_window("main") {
@@ -335,11 +350,15 @@ mod tests {
         let user = e(json!({"type": "user", "id": "u", "ts": 1, "text": "Go"}));
         let said = e(json!({"type": "assistant", "id": "a", "ts": 1, "reasoning": "", "text": "## All done\n\nThe times are in **tide.js**.\n\n```js\nx\n```\n| a |\n|---|", "calls": []}));
         let turn = e(json!({"type": "turn", "id": "t", "ts": 1, "ms": 754000, "before": null, "after": null, "files": [{"path": "tide.js", "added": 1, "removed": 0, "kind": "added"}]}));
-        let n = of_end("Tide clock", true, &[user.clone(), said.clone(), turn.clone()]).unwrap();
+        let n = of_end("ses_1", "Tide clock", true, false, &[user.clone(), said.clone(), turn.clone()]).unwrap();
         assert_eq!((n.title.as_str(), n.text.as_str(), n.foot.as_str()), ("Done: Tide clock", "All done\nThe times are in tide.js.", "Took 12 min, 1 file changed"));
+        assert!(n.buttons.is_empty());
+        valid(&n);
+        let n = of_end("ses_1", "Tide clock", true, true, &[user.clone(), said.clone(), turn.clone()]).unwrap();
+        assert_eq!((n.title.as_str(), &n.buttons[0]), ("Stopped with stages left: Tide clock", &("Keep going".to_string(), "go|ses_1".to_string())));
         valid(&n);
         let err = e(json!({"type": "error", "id": "x", "ts": 1, "text": "No credit left."}));
-        let n = of_end("Tide clock", false, &[user, said, turn, err]).unwrap();
+        let n = of_end("ses_1", "Tide clock", false, false, &[user, said, turn, err]).unwrap();
         assert_eq!((n.title.as_str(), n.text.as_str()), ("Stopped with a problem: Tide clock", "No credit left."));
     }
 

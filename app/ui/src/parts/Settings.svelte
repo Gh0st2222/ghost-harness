@@ -6,9 +6,20 @@
   const s = $derived(app.settings);
   const u = $derived(app.update);
   const parts = [
-    ['account', 'Account'], ['agent', 'Agent'], ['look', 'Appearance'], ['rights', 'Permissions'], ['guides', 'Guides'], ['memory', 'Memory'], ['servers', 'MCP servers'], ['keys', 'Shortcuts'],
+    ['account', 'Account'], ['agent', 'Agent'], ['look', 'Appearance'], ['rights', 'Permissions'], ['guides', 'Guides'], ['memory', 'Memory'], ['copy', 'Second copy'], ['servers', 'MCP servers'], ['keys', 'Shortcuts'],
   ];
   const save = () => app.save();
+  const c = $derived(app.spare);
+  const when = (ts: number) => { const d = new Date(ts), t = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); return d.toDateString() === new Date().toDateString() ? `today at ${t}` : `${d.toLocaleDateString()} at ${t}`; };
+  async function chooseCopy() {
+    const { open } = await import('@tauri-apps/plugin-dialog');
+    const to = await open({ directory: true, title: 'Choose a folder for the second copy' });
+    if (typeof to === 'string') setCopy(to);
+  }
+  async function setCopy(folder: string) {
+    const r = await app.do<typeof app.settings>('set_spare', { folder });
+    if (r) app.settings = r;
+  }
   const model = $derived(app.model(s.model));
   let find = $state('');
   let user = $state<string | null>(null);
@@ -98,7 +109,8 @@
         {@render toggle('A screen of its own', 'Programs Ghost starts open where you don’t see them, so they can’t cover your work or take your mouse. Watch them in the Window tab', s.hidden_screen, (v) => (s.hidden_screen = v))}
         {@render toggle('Keep the computer awake', 'Windows doesn’t go to sleep while Ghost works. The screen may still turn off', s.keep_awake, (v) => (s.keep_awake = v))}
         {@render toggle('Notifications', 'When it finishes or needs you and the window is in the background. Short questions can be answered right there', s.notify, (v) => (s.notify = v))}
-        {#if s.notify}<div class="opt sub"><span class="grow"><small>See one, to check that Windows lets them through</small></span><button class="btn small" onclick={() => app.do('try_notice')}>Show one</button></div>{/if}
+        {#if s.notify}<div class="opt sub"><span class="grow"><small>See one, to check that Windows lets them through</small></span><button class="btn small" onclick={() => app.do('try_notice')}>Show one</button></div>
+        {@render toggle('Tell me when a score stands still', 'Ghost is told first and decides what to do. You hear of it when that didn’t help', s.score_notice, (v) => (s.score_notice = v))}{/if}
         <label class="opt"><span class="grow"><b>Condense at</b><small>Conversation length at which old messages become notes, in tokens. Smaller costs less, larger remembers more detail</small></span><input class="field num" type="number" min="40000" max="800000" step="10000" bind:value={s.compact_at} onchange={save} /></label>
         <label class="opt"><span class="grow"><b>Command time limit</b><small>Seconds, unless the agent sets its own</small></span><input class="field num" type="number" min="10" max="1800" step="10" bind:value={s.shell_timeout} onchange={save} /></label>
         <label class="opt"><span class="grow"><b>Keep undo for</b><small>Days after a session was last used. Pinned sessions keep it for good. Older undo data is deleted to save disk space</small></span><input class="field num" type="number" min="1" max="3650" bind:value={s.undo_days} onchange={save} /></label>
@@ -137,6 +149,21 @@
         {#if user !== null}<textarea class="field" rows="7" bind:value={user} onchange={() => app.do('save_memory', { project: null, text: user })} placeholder="Nothing saved yet"></textarea>{/if}
         {#if where}<h2>About {base(where)}</h2>
         {#if proj !== null}<textarea class="field" rows="7" bind:value={proj} onchange={() => app.do('save_memory', { project: where, text: proj })} placeholder="Nothing saved yet"></textarea>{/if}{/if}
+      {:else if app.section === 'copy'}
+        <p>Ghost can keep a second copy of your projects with their Git history, your chats and its notes. If your drive breaks, you still have them. Choose a folder on another drive.</p>
+        <h2>Where to</h2>
+        {#if s.copy_to}
+          <div class="opt"><span class="grow"><b class="mono">{s.copy_to}</b>
+            <small aria-live="polite">{#if c.busy}Copying…{:else if c.at}Last copied {when(c.at)}{:else}Not copied yet{/if}</small></span>
+            <button class="btn small" disabled={c.busy} onclick={() => app.do('copy_now')}>Copy now</button><button class="btn small" onclick={chooseCopy}>Change</button></div>
+          {#if c.error}<p class="bad gap" role="alert">The last copy didn’t work: {c.error}</p>{/if}
+          {#if c.same_disk.length && !c.error}<p class="warn gap">On the same disk as this folder: {c.same_disk.map((n) => n || 'your chats and notes').join(', ')}. If that disk breaks, both are gone.</p>{/if}
+          <div class="opt sub"><span class="grow"><small>The folder has a note that explains how to get things back</small></span>{#if c.place && c.at}<button class="btn small quiet" onclick={() => app.do('open_path', { path: c.place })}>Show in Explorer</button>{/if}<button class="btn small quiet" onclick={() => setCopy('')}>Switch off</button></div>
+        {:else}
+          <div class="opt"><span class="grow"><b>No second copy</b><small>Off until you choose a folder</small></span><button class="btn small main" onclick={chooseCopy}>Choose a folder</button></div>
+        {/if}
+        <h2>What is copied</h2>
+        <p>After each commit and at the end of each turn, only what is new. Passwords and keys saved in Ghost stay on this computer. Files that Git ignores, such as build output, are left out, and so is a session about a whole drive or your user folder. Switching it off leaves the copy where it is.</p>
       {:else if app.section === 'servers'}
         <p>MCP servers give the agent more tools. Paste the same JSON other apps use. Changes apply to new sessions.</p>
         <textarea class="field mono" rows="12" bind:value={mcp} spellcheck="false" placeholder={'{\n  "blender": { "command": "uvx", "args": ["blender-mcp"] }\n}'}></textarea>
@@ -170,7 +197,7 @@
   .opt b { font-weight: 550; display: block; }
   small { display: block; color: var(--faint); font-size: 0.93em; line-height: 1.42; overflow-wrap: anywhere; }
   p { color: var(--soft); margin: 0 0 14px; }
-  .bad { color: var(--danger); }
+  .bad { color: var(--danger); } .warn { color: var(--warn); } .gap { margin: 10px 0; overflow-wrap: anywhere; } .mono { overflow-wrap: anywhere; }
   .seg { display: flex; border: 1px solid var(--line-strong); border-radius: 7px; overflow: hidden; flex: none; }
   .seg button { height: 30px; padding: 0 11px; color: var(--soft); } .seg button + button { border-left: 1px solid var(--line); }
   .seg .on { background: var(--press); color: var(--text); font-weight: 550; }

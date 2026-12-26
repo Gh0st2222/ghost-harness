@@ -41,7 +41,7 @@ pub struct Restored {
 const TOO_LARGE: &str = "the project is too large to record quickly";
 const LIMIT: Duration = Duration::from_secs(45);
 
-const SKIP: &str = "node_modules/\ntarget/\ndist/\nbuild/\n.next/\n.nuxt/\n.venv/\nvenv/\n__pycache__/\n.git/\n.gradle/\n.cache/\n.turbo/\nbin/Debug/\nbin/Release/\nobj/\n*.iso\n*.mp4\n*.mov\n*.mkv\n*.zip\n*.7z\n*.rar\n*.gguf\n*.safetensors\n*.vhdx\n";
+pub(crate) const SKIP: &str = "node_modules/\ntarget/\ndist/\nbuild/\n.next/\n.nuxt/\n.venv/\nvenv/\n__pycache__/\n.git/\n.gradle/\n.cache/\n.turbo/\nbin/Debug/\nbin/Release/\nobj/\n*.iso\n*.mp4\n*.mov\n*.mkv\n*.zip\n*.7z\n*.rar\n*.gguf\n*.safetensors\n*.vhdx\n";
 
 /// Where the snapshots of a project are kept.
 pub fn folder(project: &Path) -> PathBuf {
@@ -253,6 +253,14 @@ impl Shadow {
             }
         }
         Ok(out)
+    }
+
+    /// A recorded file as text, to show what lies around a change.
+    pub async fn text(&self, blob: &str) -> anyhow::Result<String> {
+        anyhow::ensure!((7..=64).contains(&blob.len()) && blob.bytes().all(|b| b.is_ascii_hexdigit()), "This isn’t a recorded file.");
+        let size: u64 = self.git(&["cat-file", "-s", blob]).await?.trim().parse()?;
+        anyhow::ensure!(size < 3_000_000, "This file is too large to show more of it here.");
+        self.git(&["cat-file", "blob", blob]).await
     }
 
     pub async fn patch(&self, a: &str, b: &str, path: Option<&str>) -> anyhow::Result<String> {

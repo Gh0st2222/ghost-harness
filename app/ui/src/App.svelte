@@ -1,6 +1,6 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { app, modes } from './lib/store.svelte';
   import Chat from './parts/Chat.svelte';
   import Closing from './parts/Closing.svelte';
@@ -49,10 +49,26 @@
     if (!el.closest('input, textarea, img, .xterm') && !getSelection()?.toString()) e.preventDefault();
   }
 
+  /** Where the user clicked last. Ctrl+A stays inside of that. */
+  let touched: Element | null = null;
+  async function selectAll(e: KeyboardEvent) {
+    const on = document.activeElement as HTMLElement | null;
+    if (on?.closest('input, textarea, .xterm') || on?.isContentEditable) return;
+    // Everything on the window is never what somebody wants.
+    e.preventDefault();
+    if (!touched?.isConnected) return;
+    const box = touched.closest('.md pre, .step pre, .diff, .md, .said, .note, dl') ?? touched.closest('.files > section')?.querySelector('.diff') ?? touched.closest('.step .body, [role="dialog"] main, .chat .scroll .col, .select');
+    if (!box) return;
+    // A long file shows only its start until somebody wants the rest.
+    box.dispatchEvent(new CustomEvent('all'));
+    await tick();
+    getSelection()?.selectAllChildren(box);
+  }
   function keys(e: KeyboardEvent) {
     const c = e.ctrlKey && !e.altKey && !e.shiftKey;
     const hit = (f: () => void) => (e.preventDefault(), f());
     if (e.ctrlKey && !e.altKey && ['+', '=', '-', '0'].includes(e.key)) hit(() => app.textSize(e.key === '0' ? 0 : e.key === '-' ? -1 : 1));
+    else if (c && e.key === 'a') selectAll(e);
     else if (c && e.key === 'k') hit(() => (app.dialog = app.dialog === 'palette' ? null : 'palette'));
     else if (c && e.key === ',') hit(() => (app.dialog = 'settings'));
     else if (c && e.key === 'n') hit(() => ((app.dialog = null), app.home_()));
@@ -69,7 +85,7 @@
   }
 </script>
 
-<svelte:window onkeydowncapture={(e) => { if (!app.zoom) return; const by = { Escape: 0, ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (by == null) return; e.stopPropagation(); e.preventDefault(); if (by) app.zoomOn(by); else app.zoom = null; }} oncontextmenu={menu} onkeydown={keys} bind:innerWidth={width} />
+<svelte:window onkeydowncapture={(e) => { if (!app.zoom) return; const by = { Escape: 0, ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (by == null) return; e.stopPropagation(); e.preventDefault(); if (by) app.zoomOn(by); else app.zoom = null; }} onpointerdowncapture={(e) => (touched = e.target as Element)} oncontextmenu={menu} onkeydown={keys} bind:innerWidth={width} />
 
 {#if app.ready}
   <div class="shell" class:narrow class:dragging style:--wide={wide}>

@@ -39,7 +39,12 @@ export function label(name: string, a: any, r?: ToolEntry, running = false, seen
     case 'write': return { icon: 'pencil', verb: t(r?.view?.created ? 'Created' : 'Wrote', 'Writing'), what: a.path ?? '', code: true };
     case 'shell': return a.about ? { icon: 'terminal', verb: a.about, what: '' } : { icon: 'terminal', verb: t('Ran', 'Running'), what: a.command ?? '', code: true };
     case 'process': return { icon: 'terminal', verb: a.action === 'stop' ? t('Stopped a background command', 'Stopping a background command') : t('Checked a background command', 'Watching a background command'), what: '' };
-    case 'plan': return { icon: 'list', verb: 'Updated the plan', what: '' };
+    case 'plan': {
+      const v = r?.view, line = v?.lines?.[0], s = v?.score;
+      if (line) return { icon: 'flag', verb: !line.before ? 'Set a finish line' : line.after ? 'Changed a finish line' : 'Dropped a finish line', what: line.after ? `Done when ${line.after}` : line.stage };
+      if (s) return { icon: 'flag', verb: !s.before ? 'Chose a score' : s.after ? 'Changed the score' : 'Dropped the score', what: (s.after ?? s.before).name };
+      return { icon: 'list', verb: 'Updated the plan', what: '' };
+    }
     case 'ask': return { icon: 'question', verb: t('Asked you', 'Asking you'), what: a.question ?? '' };
     case 'finish': return { icon: 'moon', verb: r && !r.ok ? 'Wanted to finish, but steps were still open' : a.state === 'blocked' ? 'Stopped, because the rest needs you' : t('Finished everything', 'Finishing'), what: '' };
     case 'agent': return { icon: 'split', verb: t('Helper finished', 'Helper working'), what: a.title ?? '' };

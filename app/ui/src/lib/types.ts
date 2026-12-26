@@ -1,6 +1,6 @@
 export type Mode = 'plan' | 'ask' | 'auto' | 'full';
 export interface Settings {
-  provider: string; connected: string[]; own: Omit<Service, 'connected' | 'own'>[]; model: string; effort: string; mode: Mode; theme: string; text_size: number; notify: boolean; updates: boolean; web_search: boolean; paid_search: boolean;
+  provider: string; connected: string[]; own: Omit<Service, 'connected' | 'own'>[]; model: string; effort: string; mode: Mode; theme: string; text_size: number; notify: boolean; score_notice: boolean; updates: boolean; copy_to: string; copy_id: string; web_search: boolean; paid_search: boolean;
   final_check: boolean; code_check: boolean; keep_awake: boolean; real_input: boolean; hidden_screen: boolean; compact_at: number; shell_timeout: number; allowed_apps: string[]; allowed_commands: Record<string, string[]>;
   mcp: Record<string, unknown>; allowed_tools: Record<string, string[]>; undo_days: number; recent_projects: string[];
 }
@@ -9,12 +9,16 @@ export interface Service { id: string; name: string; about: string; url: string;
 export interface Usage { input: number; cached: number; output: number; cost: number }
 export interface PlanItem { text: string; status: 'todo' | 'doing' | 'done' }
 /** One part of a large goal. `ms` is the time worked on it before `since`, which is 0 while nobody does. */
-export interface Leg extends PlanItem { ms: number; since: number; late: number }
+export interface Leg extends PlanItem { ms: number; since: number; late: number; done_when?: string }
+/** A number that shows how far the goal is. `at`, `worked` and `moved` are working time. */
+export interface Score { name: string; command: string; target: number | null; points: { ts: number; at: number; value: number }[]; worked: number; since: number; moved: number; trouble: string }
+/** The second copy of everything on another drive. */
+export interface Spare { busy: boolean; at: number; error: string; place: string; /** Projects on the same disk. An empty name means the chats and notes. */ same_disk: string[] }
 /** A window on Ghost's own screen. */
 export interface Win { id: number; title: string; app: string }
 export interface Meta {
   id: string; title: string; project: string; created: number; updated: number; model: string; effort: string; mode: Mode; pinned: boolean; archived: boolean;
-  plan: PlanItem[]; stages: Leg[]; total: Usage; context: number; running?: boolean; waiting?: boolean;
+  plan: PlanItem[]; stages: Leg[]; score: Score | null; total: Usage; context: number; running?: boolean; waiting?: boolean;
   /** Set when the session works in its own copy of `of`. Then `project` is the folder in the copy. */
   copy: { of: string; root: string; branch: string } | null;
   /** The user is asleep and Ghost goes on by itself. `goal` is what has to be reached, empty for everything asked for. `limit` and `start` are dollars, `rest` is when it goes on after a pause. */

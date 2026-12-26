@@ -18,7 +18,9 @@ export default async (t) => {
     await t.click('tide.ts', '.stage .name'); await t.until("document.querySelector('.stage .diff')"); await t.shot('s2-colours');
     t.check('code has colours, over several lines too', await t.js("[...document.querySelectorAll('.diff .l')].find(l => l.textContent.includes('second line of it'))?.querySelector('.hljs-comment') !== null"));
     t.check('nothing in the code became a page', await t.js("!document.querySelector('.diff .t img') && document.querySelector('.diff').textContent.includes('<img src=x>')"));
-    await t.click('Wrap long lines', '[aria-label="Wrap long lines"]'); await t.sleep(200); t.check('long lines are wrapped', await t.js("(() => { const d = document.querySelector('.diff'); return d.scrollWidth <= d.clientWidth })()")); await t.shot('s3-wrapped');
+    const fits = () => t.js("(() => { const d = document.querySelector('.diff'); return d.scrollWidth <= d.clientWidth })()");
+    t.check('long lines are wrapped', await fits()); await t.click('Wrap long lines', '[aria-label="Wrap long lines"]'); await t.sleep(200); t.check('unless the user wants them whole', !(await fits())); await t.shot('s3-whole');
+    await t.click('Wrap long lines', '[aria-label="Wrap long lines"]'); await t.sleep(200);
     await t.js("document.querySelector('.sum .field').focus()"); await t.key('Escape'); await t.sleep(150); await t.click('Close all'); await t.click('Open all'); await t.sleep(300); t.check('all are open', (await t.js("document.querySelectorAll('.stage .diff').length")) === 11); await t.shot('s4-all');
     await t.click('Close all'); await t.click('src/', '.dir'); await t.sleep(150); t.check('a folder closes', (await t.js("document.querySelectorAll('.stage section').length")) < 11);
     await t.js("document.documentElement.dataset.theme = 'paper'"); await t.shot('s5-paper'); await t.js("document.documentElement.dataset.theme = 'graphite'");
