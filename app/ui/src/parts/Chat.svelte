@@ -29,6 +29,7 @@
     const night = text.split('Ghost stopped working by itself: ')[1];
     if (night) return { icon: 'moon', text: `Ghost stopped working by itself: ${night.replace('</ghost>', '').trim()}` };
     if (text.includes('The user is asleep')) return { icon: 'moon', text: 'You’re asleep, so Ghost went on by itself' };
+    if (text.includes('decide where this leads')) return { icon: 'check', text: 'Ghost asked it where its many commits lead' };
     return { icon: 'check', text: text.includes('Automatic check') ? 'Ghost asked for a last check against your request' : 'Ghost asked it to continue' };
   }
 

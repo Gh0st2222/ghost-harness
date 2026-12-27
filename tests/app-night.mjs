@@ -1,4 +1,4 @@
-// "I'm sleeping": the agent goes on by itself until it calls finish. Switching it on or off doesn't touch what runs. Set GHOST_GRACE=2.
+// "I'm sleeping": the agent goes on by itself until it calls finish. Switching it on or off doesn't touch what runs. Set GHOST_GRACE=2 and GHOST_PATIENCE=1.
 export default async (t) => {
   if (!process.env.GHOST_GRACE) return t.check('GHOST_GRACE says how many seconds a question waits', false);
   const on = async (name = 'Spend up to $3') => { await t.click('I’m sleeping', '.bar button'); await t.sleep(150); await t.click(name, '.menu button'); await t.sleep(200); };
@@ -35,6 +35,13 @@ export default async (t) => {
   await on('No spending limit');
   await t.until("document.querySelector('.chat').textContent.includes('stopped three times in a row')"); await t.sleep(300); await t.shot('n6-nowhere');
   t.check('it gives up when nothing happens', !(await night()) && (await t.js(idle)));
+
+  // A stage without an end doesn't end the night.
+  await t.click('New session'); await t.sleep(300); await t.type('[endless] Make dials'); await t.key('Enter');
+  await t.until("document.querySelector('.chat').textContent.includes('One dial is all.')"); await t.until(idle);
+  await on('No spending limit');
+  await t.until("document.querySelector('.chat').textContent.includes('The dials are finished.')", 30000); await t.until(idle); await t.sleep(300);
+  t.check('a stage without an end can be closed', !(await night()) && !(await all()).includes('stopped working by itself'));
 
   // The limit counts in the middle of the work.
   await t.click('New session'); await t.sleep(300); await t.type('[poor] Work'); await t.key('Enter');

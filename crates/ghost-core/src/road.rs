@@ -51,7 +51,9 @@ pub fn merge(old: &[Stage], new: Vec<Sent>) -> Vec<Stage> {
     new.into_iter()
         .enumerate()
         .map(|(i, n)| {
-            let from = kept[i].or_else(|| (i < old.len() && !taken(i)).then_some(i)).map(|i| old[i].clone()).unwrap_or_default();
+            // With another finish line, too, it isn't the old stage in new words but another one in its place.
+            let same = |i: usize| i < old.len() && !taken(i) && n.done_when.as_ref().is_none_or(|d| *d == old[i].done_when || old[i].done_when.is_empty());
+            let from = kept[i].or_else(|| same(i).then_some(i)).map(|i| old[i].clone()).unwrap_or_default();
             Stage { text: n.item.text, status: n.item.status, done_when: n.done_when.unwrap_or_else(|| from.done_when.clone()), ..from }
         })
         .collect()
@@ -107,6 +109,13 @@ pub fn drags(all: &mut [Stage]) -> Option<String> {
     })
 }
 
+/// What to say when the only stage left has gone on for hours. Such a stage often has no end, and then nothing can be finished.
+pub fn endless(all: &[Stage]) -> Option<String> {
+    let mut left = all.iter().filter(|s| s.status != "done");
+    let s = left.next().filter(|s| s.ms >= crate::score::patience())?;
+    left.next().is_none().then(|| format!("\"{}\" is the only stage left on your road map and has taken {} so far. If it can go on without end, don't keep it open: set it to done, and put the stages from here to what the user wants in its place, each with a finish line they could try or see.", clip(&s.text, 120), time(s.ms)))
+}
+
 /// For the model: how many are done, and the others by name.
 pub fn lines(all: &[Stage]) -> String {
     let done = all.iter().filter(|s| s.status == "done").count();
@@ -155,6 +164,25 @@ mod tests {
         assert!(b[0].done_when == "the shell answers" && moved(&a, &b).is_empty());
         let c = merge(&b, sent(&serde_json::json!([{"text": "Boot it", "done_when": ""}, {"text": "Draw", "done_when": "a window opens"}])));
         assert_eq!(moved(&b, &c), [serde_json::json!({"stage": "Boot it", "before": "the shell answers", "after": ""}), serde_json::json!({"stage": "Draw", "before": "", "after": "a window opens"})]);
+    }
+
+    #[test]
+    fn another_stage_starts_at_nothing() {
+        let old = [Stage { done_when: "each function is there".into(), late: 3, ..stage("Functions", "doing", HOUR * 22) }];
+        let new = |v| merge(&old, sent(&v));
+        let a = new(serde_json::json!([{"text": "Notepad opens", "status": "doing", "done_when": "it shows a text file"}]));
+        assert_eq!((a[0].ms, a[0].late), (0, 0));
+        // Only reworded, or only a better finish line.
+        assert_eq!(new(serde_json::json!([{"text": "More functions", "status": "doing", "done_when": "each function is there"}]))[0].ms, HOUR * 22);
+        assert_eq!(new(serde_json::json!([{"text": "Functions", "status": "doing", "done_when": "Notepad draws"}]))[0].ms, HOUR * 22);
+    }
+
+    #[test]
+    fn a_last_stage_without_end() {
+        assert!(endless(&[stage("a", "done", 1), stage("Functions", "doing", HOUR * 4)]).unwrap().starts_with("\"Functions\" is the only stage left on your road map and has taken 4h 0m"));
+        assert_eq!(endless(&[stage("a", "doing", HOUR)]), None);
+        assert_eq!(endless(&[stage("a", "doing", HOUR * 9), stage("b", "todo", 0)]), None);
+        assert_eq!(endless(&[stage("a", "done", HOUR * 9)]), None);
     }
 
     #[test]

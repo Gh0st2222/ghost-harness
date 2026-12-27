@@ -152,10 +152,13 @@ const scenarios = {
   ],
   // Many commits of one kind, and a last message that is only a side request.
   circles: [
-    { calls: [call('plan', { stages: [{ text: 'More functions', status: 'doing' }, { text: 'Games', status: 'todo' }], steps: [] }), call('shell', { command: '$n = 1..11; foreach ($i in $n) { $m = "GDI32 function $i"; git commit -q --allow-empty -m $m }; Start-Sleep 4; "made"', about: 'Add functions' })] },
-    { expect: (r) => /made 11 commits, and they are all of one kind\. The last ones:\n- GDI32 function 7\n/.test(r.results[1]) && r.results[1].includes('oldest first:\n- [circles] Build a system that runs real programs') && !r.results[1].includes('number stands still'), calls: [call('shell', { command: 'Start-Sleep 7; "slept"', about: 'Look further' })] },
-    { expect: (r) => /in \d+m of work you made 11 commits/.test(r.results[0]), calls: [call('shell', { command: '"on"', about: 'Go on' })] },
-    { expect: (r) => !r.results[0].includes('commits'), say: 'Eleven functions are there.' },
+    { calls: [call('plan', { stages: [{ text: 'More functions', status: 'doing', done_when: 'each function is there' }], steps: [{ text: 'Add functions', status: 'doing' }] }), call('shell', { command: '$n = 1..11; foreach ($i in $n) { $m = "GDI32 function $i"; git commit -q --allow-empty -m $m }; "made"', about: 'Add functions' })] },
+    // Nothing is asked in the middle of it.
+    { expect: (r) => r.results[1].startsWith('made') && !r.results[1].includes('commits'), wait: 6500, say: 'Eleven functions are there.' },
+    { expect: (r) => /^<ghost>\nIn \d+m of work you made 11 commits, and they are all of one kind\. The last ones:\n- GDI32 function 7\n/.test(r.last) && r.last.includes('oldest first:\n- [circles] Build a system that runs real programs') && r.last.includes('"More functions" is the only stage left') && !r.last.includes('asked this before'), calls: [call('shell', { command: '"on"', about: 'Go on' })] },
+    { expect: (r) => r.results[0].includes('you went on without saying where your commits lead'), say: 'The programs need these first. Two more are enough.', calls: [call('shell', { command: '"more"', about: 'Go on' })] },
+    { expect: (r) => r.results[0].startsWith('more') && !r.results[0].includes('commits'), wait: 11000, calls: [call('plan', { stages: [{ text: 'The clock program opens', status: 'doing', done_when: 'it shows the time' }], steps: [{ text: 'Add functions', status: 'done' }] })] },
+    { expect: (r) => r.last.includes('you said "The programs need these first. Two more are enough."') && !r.last.includes('only stage left'), wait: 300, say: 'The clock program comes next.' },
     { expect: (r) => r.last.includes('what the user asked for, in their words, oldest first') && r.last.includes('- [circles] Build a system that runs real programs'), say: 'I stop here.' },
     { calls: [call('shell', { command: '"closed"', about: 'Close the window' })] },
     { say: 'It is closed.' },
@@ -245,6 +248,17 @@ const scenarios = {
     { expect: (r) => r.results[1].startsWith('Good. Now write the report') && r.results[1].includes('Question: Which wood should it have?'), say: 'The clock is finished and tested. I chose oak.' },
   ],
   idle: [{ say: 'There is nothing to do.' }],
+  // The only stage has no end, so it can neither finish nor think of something else.
+  endless: [
+    { calls: [call('plan', { stages: [{ text: 'More dials', status: 'doing', done_when: 'each dial is there' }], steps: [{ text: 'One dial', status: 'done' }] })] },
+    { say: 'One dial is there.' },
+    { expect: (r) => r.last.includes('Automatic check'), say: 'One dial is all.' },
+    { expect: (r) => r.last.includes('The user is asleep') && !r.last.includes('without doing anything new'), wait: 1200, say: 'All dials are fine.' },
+    { expect: (r) => r.last.includes('another report of where things stand') && r.last.includes('"More dials" is the only stage left'), calls: [call('finish', { state: 'done', missing: [] })] },
+    { expect: (r) => r.results[0].includes("road map isn't finished") && r.results[0].includes('put the stages from here to what the user wants in its place'), calls: [call('plan', { stages: [{ text: 'More dials', status: 'done' }], steps: [{ text: 'One dial', status: 'done' }] }), call('finish', { state: 'done', missing: [] })] },
+    { expect: (r) => r.results[1].startsWith('Not finished yet'), calls: [call('finish', { state: 'done', missing: [] })] },
+    { expect: (r) => r.results[0].startsWith('Good. Now write the report'), say: 'The dials are finished.' },
+  ],
   outage: [
     { expect: (r) => r.last.includes('The user is asleep') && r.last.includes('connection to the model failed'), calls: [call('shell', { command: 'git push', about: 'Publish the commits' })] },
     { expect: (r) => r.results[0].includes("needs the user's OK, and they're asleep"), calls: [call('finish', { state: 'blocked', missing: ['the push'] })] },
@@ -510,6 +524,7 @@ http.createServer((req, res) => {
     }
     if (format !== 'chat') return other(format, service, res, reply, n, Math.round(body.length / 4), before ? Math.round(JSON.stringify(before.messages).length / 4) : 0);
     const speed = +(process.env.FAKE_DELAY ?? 0);
+    if (reply.wait) await pause(reply.wait);
     for (const w of (reply.think ?? '').match(/\s*\S+/g) ?? []) { send({ reasoning_content: w }); if (speed) await pause(speed); }
     for (const w of (reply.say ?? '').match(/\s*\S+/g) ?? []) { send({ content: w }); if (speed) await pause(speed); }
     for (const [i, c] of (reply.calls ?? []).entries()) {

@@ -25,6 +25,7 @@ pub mod secrets;
 pub mod services;
 pub mod shell;
 pub mod spare;
+pub mod stuck;
 pub mod tools;
 pub mod types;
 pub mod undo;

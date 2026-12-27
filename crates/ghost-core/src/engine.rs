@@ -11,7 +11,7 @@ use crate::util::{clip, home, id, now_ms};
 use crate::undo::{self, Other, Touch};
 use crate::check::{self, Problem};
 use crate::types::{self, Types};
-use crate::{git, instructions, keep, mcp, notes, perm, road, said, score, secrets, spare, upload};
+use crate::{git, instructions, keep, mcp, notes, perm, road, said, score, secrets, spare, stuck, upload};
 use ghost_browser::Browser;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -241,6 +241,8 @@ fn asleep(goal: &str) -> String {
 }
 /// Sent every few hours, because it is easy to spend a night on one detail.
 const STEP_BACK: &str = "You have worked for a long stretch, so take a step back before you go on. What is the shortest way from here to what the user wants? Which open steps does it really need? Put the others at the end of your task list. If the stage you're on ends only when each step is done, give it a finish line that says what works then. If the last stretch went into one detail, leave that in a working state, note what is missing and go on with the next part.";
+/// Sent when it stopped and there was nothing new since the last time.
+const IDLE: &str = "You stopped without doing anything new. The app sends you on until you call finish, so another report of where things stand doesn't help. Is something they asked for still missing? Then begin the next part of it now. A long conversation is no reason to stop: it is condensed by itself, and you go on with the notes.";
 /// How long it may work without that.
 const STRETCH: Duration = Duration::from_secs(9000);
 
@@ -1074,7 +1076,7 @@ impl Engine {
                 return Err(format!("Your task list still has open steps: {}. Do them. If one no longer applies, take it out with plan. If only the user can solve what is left, call finish with state blocked.", some(&open)));
             }
             if road::open(&stages) {
-                return Err(format!("Your road map isn't finished: {}\nGo on with the next stage: set the finished one to done and start its task list with plan. If a stage no longer belongs to the goal, take it out.", road::lines(&stages)));
+                return Err(format!("Your road map isn't finished: {}\nGo on with the next stage: set the finished one to done and start its task list with plan. If a stage no longer belongs to the goal, take it out.{}", road::lines(&stages), road::endless(&stages).map(|e| format!("\n{e}")).unwrap_or_default()));
             }
         }
         if !n.looked && !n.closing {
@@ -1123,7 +1125,7 @@ impl Engine {
         if !running.is_empty() {
             out.push_str(&format!("\nStill running in the background:\n{}\n", running.join("\n")));
         }
-        out.push_str("\n- If anything is still missing for that, unfinished or untested, go on with it now.\n- Don't ask them anything. Decide what can be changed later yourself and note it for your report. Leave what only they may decide, and go on with the rest.\n- Stay with what they asked for. Don't invent new work to keep busy.\n- When all of it is done and checked, call finish. If only they can solve what is left, call finish with state blocked.");
+        out.push_str("\n- If anything is still missing for that, unfinished or untested, go on with it now. A long conversation is no reason to stop, because it is condensed by itself.\n- Don't ask them anything. Decide what can be changed later yourself and note it for your report. Leave what only they may decide, and go on with the rest.\n- Stay with what they asked for. Don't invent new work to keep busy.\n- When all of it is done and checked, call finish. If only they can solve what is left, call finish with state blocked.");
         out
     }
 
@@ -1162,6 +1164,7 @@ impl Engine {
         let round = l.peek(|s| last_round(&s.entries));
         let spent = l.peek(|s| s.meta.total.cost) - away.start;
         let running = l.shells.all().iter().any(|p| p.running());
+        let stages = l.peek(|s| s.meta.stages.clone());
         // The lock can't be held while waiting.
         let (mut rest, mut why, mut end) = (0, None, None);
         {
@@ -1192,10 +1195,6 @@ impl Engine {
                 }
             } else {
                 n.fails = 0;
-                if long || n.thought.is_none_or(|t| t.elapsed() > STRETCH) {
-                    n.thought = Some(Instant::now());
-                    why = Some(STEP_BACK.into());
-                }
                 if round.calls > 2 || round.files > 0 {
                     n.idle = 0;
                 } else if running && n.waits < 30 {
@@ -1203,9 +1202,19 @@ impl Engine {
                     rest = 600;
                 } else {
                     n.idle += 1;
-                    if n.idle >= 3 {
-                        end = Some(Some("it stopped three times in a row without doing anything new.".into()));
+                    why = Some(road::endless(&stages).map_or(IDLE.into(), |e| format!("{IDLE}\n\n{e}")));
+                    // While the road goes on, stopping for good costs the user the night.
+                    let most = if road::open(&stages) { 5 } else { 3 };
+                    if n.idle >= most {
+                        end = Some(Some(format!("it stopped {} times in a row without doing anything new.", if most == 3 { "three" } else { "five" })));
+                    } else if n.idle >= 3 {
+                        rest = 300;
                     }
+                }
+                // One thing at a time: it comes after the next round then.
+                if why.is_none() && (long || n.thought.is_none_or(|t| t.elapsed() > STRETCH)) {
+                    n.thought = Some(Instant::now());
+                    why = Some(STEP_BACK.into());
                 }
             }
         }
@@ -1731,6 +1740,29 @@ impl Engine {
 
     // ---- the agent's score
 
+    /// Whether many commits lead anywhere. Between two pieces of work the agent can really think about that.
+    fn ask_where(&self, l: &Live, between: bool) -> Option<String> {
+        // It is only writing its report.
+        if { let n = l.night.lock().unwrap(); n.done || n.closing } {
+            return None;
+        }
+        let (text, user) = l.with(|s| {
+            s.meta.tick(true);
+            // A score sees better whether the goal comes nearer.
+            if s.meta.score.as_ref().is_some_and(|c| !c.points.is_empty()) {
+                return None;
+            }
+            let road = road::endless(&s.meta.stages).map(|e| format!("\n\n{e}")).unwrap_or_default();
+            s.meta.pace.circles(between, &road, || said::wants(&s.entries))
+        })?;
+        // The same thought as a step back.
+        l.night.lock().unwrap().thought = Some(Instant::now());
+        if let Some(text) = user.filter(|_| self.settings().score_notice) {
+            self.emit(&l.id, Kind::Standing { title: "Many commits, no visible step".into(), text });
+        }
+        Some(text)
+    }
+
     /// After each step: were there commits, and is it time to measure?
     fn look_after(self: &Arc<Self>, l: &Arc<Live>, project: &Path) {
         let new = {
@@ -1742,18 +1774,7 @@ impl Engine {
         if !new.is_empty() {
             self.keep_up(l);
         }
-        // A score sees better whether the goal comes nearer.
-        let circles = l.with(|s| {
-            s.meta.pace.add(&new);
-            let blind = s.meta.score.as_ref().is_none_or(|c| c.points.is_empty());
-            blind.then(|| s.meta.pace.circles(|| said::wants(&s.entries))).flatten()
-        });
-        if let Some((fact, user)) = circles {
-            l.facts.lock().unwrap().push(fact);
-            if let Some(text) = user.filter(|_| self.settings().score_notice) {
-                self.emit(&l.id, Kind::Standing { title: "Many commits, no visible step".into(), text });
-            }
-        }
+        l.with(|s| s.meta.pace.add(&new));
         if l.with(|s| s.meta.score.as_mut().is_some_and(|c| { c.commits += new.len() as u32; c.due(!new.is_empty()) })) && !l.measuring.swap(true, Ordering::SeqCst) {
             // Beside the work, so nobody waits for it.
             let (me, l, project) = (self.clone(), l.clone(), project.to_path_buf());
@@ -2031,7 +2052,9 @@ impl Engine {
 
     /// Asks the model and runs its tools until it has nothing more to do.
     async fn work(self: Arc<Self>, l: &Arc<Live>, t: &mut Track, cancel: &CancellationToken, project: &Path, request: &str, looks_only: bool) -> anyhow::Result<()> {
-        let mut repeats: HashMap<u64, u32> = HashMap::new();
+        let mut repeats = stuck::Stuck::default();
+        // It was asked where its commits lead. True once it was reminded of that.
+        let mut asked = None;
         let (mut steps, mut reminded, mut calls_made) = (0, false, 0usize);
         // It was told that the conversation is about to be condensed.
         let mut warned = false;
@@ -2070,6 +2093,17 @@ impl Engine {
             let stopped = reply.stopped;
             let calls = reply.calls.clone();
             let cut = reply.finish == "length";
+            let mut unsaid = false;
+            if let Some(again) = asked {
+                if stopped {
+                    asked = None;
+                } else if again || !reply.text.trim().is_empty() || calls.iter().any(|c| c.name == "plan") {
+                    l.with(|s| s.meta.pace.answered(&reply.text));
+                    asked = None;
+                } else {
+                    (asked, unsaid) = (Some(true), true);
+                }
+            }
             if !(stopped && reply.text.is_empty() && reply.reasoning.is_empty()) {
                 self.push(
                     l,
@@ -2103,6 +2137,14 @@ impl Engine {
                     self.nudge(l, t, "Your message was cut off at the length limit. Continue exactly where it stopped.");
                     continue;
                 }
+                // Only where the work is meant to go on.
+                if t.helper.is_none() && !l.winding() && l.peek(|s| s.meta.away.is_some() || road::open(&s.meta.stages)) {
+                    if let Some(text) = self.ask_where(l, true) {
+                        self.nudge(l, t, &text);
+                        asked = Some(false);
+                        continue;
+                    }
+                }
                 if !reminded && settings.final_check && t.helper.is_none() && !l.winding() {
                     let left = self.errors_left(l, project, cancel).await;
                     if cancel.is_cancelled() {
@@ -2120,6 +2162,8 @@ impl Engine {
             calls_made += calls.len();
             let done = |s: &Session| s.meta.stages.iter().filter(|s| s.status == "done").count();
             let before = l.peek(done);
+            let ticked = |s: &Session| s.meta.plan.iter().filter(|p| p.status == "done").map(|p| p.text.clone()).collect::<HashSet<_>>();
+            let had = l.peek(ticked);
             let results = self.clone().run_calls(l, t, &calls, cancel, project, looks_only).await;
             let (mut stuck, mut over) = (false, false);
             if l.peek(done) > before {
@@ -2142,6 +2186,9 @@ impl Engine {
                 self.look_after(l, project);
                 for f in std::mem::take(&mut *l.facts.lock().unwrap()) {
                     news.push_str(&format!("\n\n[Ghost: {f}]"));
+                }
+                if unsaid {
+                    news.push_str("\n\n[Ghost: you went on without saying where your commits lead. Decide it now, and say it in one or two sentences with your next call.]");
                 }
                 if let Some(n) = self.new_notes(l) {
                     news.push_str(&format!("\n\n[Ghost: {n}]"));
@@ -2191,18 +2238,11 @@ impl Engine {
             }
             for (i, (call, out, ms)) in results.into_iter().enumerate() {
                 let mut text = out.text;
-                let key = {
-                    use std::hash::{Hash, Hasher};
-                    let mut h = std::hash::DefaultHasher::new();
-                    (&call.name, &call.args, &text).hash(&mut h);
-                    h.finish()
-                };
-                let n = repeats.entry(key).or_insert(0);
-                *n += 1;
+                let n = repeats.count((&call.name, &call.args, &text), out.ok && matches!(call.name.as_str(), "edit" | "write"));
                 // Waiting for a process is supposed to look the same several times, and a call held back for a message never ran.
-                if call.name != "process" && out.view["skipped"] != true && *n >= 3 {
-                    text.push_str(&format!("\n\n[Ghost: this is the {n}th identical call with an identical result. Doing it again won't help. Say what you now know, then try a different approach or tell the user what blocks you.]"));
-                    stuck |= *n >= 5;
+                if call.name != "process" && out.view["skipped"] != true && n >= 3 {
+                    text.push_str(&format!("\n\n[Ghost: this is the {n}{} identical call with an identical result, and little else happened in between. Doing it again won't help. Say what you now know, then try a different approach or tell the user what blocks you.]", if n == 3 { "rd" } else { "th" }));
+                    stuck |= n >= 5;
                 }
                 if i == last {
                     text.push_str(&std::mem::take(&mut news));
@@ -2219,6 +2259,12 @@ impl Engine {
             if t.helper.is_none() && self.take_queue(l, t, false, true).await {
                 if let Some(Entry::User { text, auto: false, .. }) = t.entries.last() {
                     limits.push_str(&format!("\n\nLater they added: {text}"));
+                }
+            } else if t.helper.is_none() && asked.is_none() && !l.winding() {
+                // A step of the list is done, so it's about to choose the next one.
+                if let Some(text) = self.ask_where(l, !l.peek(ticked).is_subset(&had)) {
+                    self.nudge(l, t, &text);
+                    asked = Some(false);
                 }
             }
         }
