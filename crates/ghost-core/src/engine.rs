@@ -11,7 +11,7 @@ use crate::util::{clip, home, id, now_ms};
 use crate::undo::{self, Other, Touch};
 use crate::check::{self, Problem};
 use crate::types::{self, Types};
-use crate::{git, instructions, keep, mcp, notes, perm, road, said, score, secrets, spare};
+use crate::{git, instructions, keep, mcp, notes, perm, road, said, score, secrets, spare, upload};
 use ghost_browser::Browser;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -63,8 +63,10 @@ pub enum Kind {
     Browser { live: ghost_browser::Live },
     /// How the second copy on another drive stands. Belongs to no session.
     Spare { state: spare::State },
-    /// The agent's score stands still, although it was already told so once.
-    Standing { text: String },
+    /// The commits that go to the remote by themselves, for each project where that is on. Belongs to no session.
+    Uploads { list: Vec<upload::State> },
+    /// The agent's score stands still, or its commits lead nowhere, although it was already told so once.
+    Standing { title: String, text: String },
     Ended { ok: bool },
 }
 
@@ -238,7 +240,7 @@ fn asleep(goal: &str) -> String {
     format!("\n\n[Ghost: the user just went to sleep and wants you to keep working by yourself {until}. Go on as you were. Don't wait for answers: decide what can be changed later yourself, and leave what only they may decide. When all of it is done and checked, call finish.]")
 }
 /// Sent every few hours, because it is easy to spend a night on one detail.
-const STEP_BACK: &str = "You have worked for a long stretch, so take a step back before you go on. What is the shortest way from here to what the user wants? Which open steps does it really need? Put the others at the end of your task list. If the last stretch went into one detail, leave that in a working state, note what is missing and go on with the next part.";
+const STEP_BACK: &str = "You have worked for a long stretch, so take a step back before you go on. What is the shortest way from here to what the user wants? Which open steps does it really need? Put the others at the end of your task list. If the stage you're on ends only when each step is done, give it a finish line that says what works then. If the last stretch went into one detail, leave that in a working state, note what is missing and go on with the next part.";
 /// How long it may work without that.
 const STRETCH: Duration = Duration::from_secs(9000);
 
@@ -383,6 +385,7 @@ pub struct Engine {
     shadows: Mutex<HashMap<PathBuf, Arc<Shadow>>>,
     servers: tokio::sync::Mutex<HashMap<String, Result<Arc<mcp::Client>, String>>>,
     spare: Mutex<Spare>,
+    uploads: Mutex<std::collections::BTreeMap<String, Upload>>,
 }
 
 /// The second copy on another drive: what waits to be copied, and how it went.
@@ -396,6 +399,23 @@ struct Spare {
     busy: bool,
     error: String,
 }
+
+/// A project whose commits go to the remote by themselves.
+#[derive(Default)]
+struct Upload {
+    state: upload::State,
+    /// Somebody takes care of it, and who: switched off and on again, it is another one.
+    minded: bool,
+    task: String,
+    /// Something happened since the last look.
+    again: bool,
+    last: Option<Instant>,
+}
+
+/// Between two pushes. The next one takes along what came meanwhile.
+const PUSH_GAP: Duration = Duration::from_secs(45);
+/// Until the next try, when the remote can't be reached.
+const PUSH_REST: Duration = Duration::from_secs(300);
 
 /// Commits can come quickly one after the other. Each copy takes in what came before.
 const COPY_GAP: Duration = Duration::from_secs(60);
@@ -441,6 +461,7 @@ impl Engine {
             paused: Default::default(),
             servers: Default::default(),
             spare: Default::default(),
+            uploads: Default::default(),
         })
     }
 
@@ -691,9 +712,12 @@ impl Engine {
         self.copy_these(all, true);
     }
 
-    fn copy_soon(self: &Arc<Self>, l: &Live) {
+    /// There may be new commits, which the second copy and the remote follow.
+    fn keep_up(self: &Arc<Self>, l: &Live) {
         // Commits of a session's own working copy are in the repository of the project, too.
-        self.copy_these(vec![PathBuf::from(l.peek(|s| s.meta.home().to_string()))], false);
+        let home = l.peek(|s| s.meta.home().to_string());
+        self.upload_soon(&home);
+        self.copy_these(vec![PathBuf::from(home)], false);
     }
 
     fn copy_these(self: &Arc<Self>, projects: Vec<PathBuf>, now: bool) {
@@ -742,6 +766,127 @@ impl Engine {
                 if !more {
                     break;
                 }
+            }
+        });
+    }
+
+    // ---- commits that go to the remote by themselves
+
+    pub fn uploads(&self) -> Vec<upload::State> {
+        let on = self.settings().auto_push;
+        let all = self.uploads.lock().unwrap();
+        on.into_iter().map(|p| all.get(&p).map(|u| u.state.clone()).unwrap_or_else(|| upload::State { project: p, ..Default::default() })).collect()
+    }
+
+    fn auto_push(&self, home: &str) -> Option<String> {
+        self.settings.read().unwrap().auto_push.iter().find(|p| p.eq_ignore_ascii_case(home)).cloned()
+    }
+
+    /// Whether what this session commits goes out by itself. In a copy of its own, the user decides when it is merged.
+    pub fn pushes(&self, l: &Live) -> bool {
+        l.peek(|s| s.meta.copy.is_none().then(|| s.meta.project.clone())).is_some_and(|p| self.auto_push(&p).is_some())
+    }
+
+    pub fn set_auto_push(self: &Arc<Self>, session: &str, on: bool) -> anyhow::Result<()> {
+        let home = self.open(session)?.peek(|s| s.meta.home().to_string());
+        if self.auto_push(&home).is_some() != on {
+            self.update_settings(|s| {
+                s.auto_push.retain(|p| !p.eq_ignore_ascii_case(&home));
+                if on {
+                    s.auto_push.push(home.clone());
+                }
+            })?;
+            self.tell_those_in(&home, if on { upload::NOTE } else { "the user switched off auto-push for this project. The app no longer pushes, and commits and pushes need their OK again, as before." });
+        }
+        // Whatever stood in the way is looked at anew.
+        self.uploads.lock().unwrap().remove(&home);
+        self.upload_soon(&home);
+        self.emit("", Kind::Uploads { list: self.uploads() });
+        Ok(())
+    }
+
+    /// A fact for the sessions at work in this project. Those in a copy of their own can't do anything about its branch.
+    fn tell_those_in(&self, home: &str, fact: &str) {
+        for l in self.live.lock().unwrap().values().filter(|l| l.running.load(Ordering::SeqCst) && l.peek(|s| s.meta.copy.is_none() && s.meta.project.eq_ignore_ascii_case(home))) {
+            l.facts.lock().unwrap().push(fact.into());
+        }
+    }
+
+    /// What was committed while the app was closed, or couldn't be pushed then.
+    pub fn upload_all(self: &Arc<Self>) {
+        for p in self.settings().auto_push {
+            self.upload_soon(&p);
+        }
+    }
+
+    /// Unless something stands in the way that only the agent or the user can solve, and nothing new happened.
+    pub fn upload_missed(self: &Arc<Self>, home: &str) {
+        let stuck = self.auto_push(home).is_some_and(|p| self.uploads.lock().unwrap().get(&p).is_some_and(|u| !u.state.error.is_empty()));
+        if !stuck {
+            self.upload_soon(home);
+        }
+    }
+
+    fn upload_soon(self: &Arc<Self>, home: &str) {
+        let Some(project) = self.auto_push(home) else { return };
+        let mine = id("push");
+        {
+            let mut all = self.uploads.lock().unwrap();
+            let u = all.entry(project.clone()).or_insert_with(|| Upload { state: upload::State { project: project.clone(), ..Default::default() }, ..Default::default() });
+            u.again = true;
+            if std::mem::replace(&mut u.minded, true) {
+                return;
+            }
+            u.task = mine.clone();
+        }
+        let me = self.clone();
+        tokio::spawn(async move {
+            // False once it isn't this one's work any more.
+            let with = |f: &mut dyn FnMut(&mut Upload)| me.uploads.lock().unwrap().get_mut(&project).filter(|u| u.task == mine).map(f).is_some();
+            let mut rest = Duration::ZERO;
+            loop {
+                let from = Instant::now();
+                loop {
+                    let (mut wait, mut again) = (Duration::ZERO, false);
+                    if me.auto_push(&project).is_none() || !with(&mut |u| (wait, again) = (u.last.map_or(Duration::ZERO, |t| PUSH_GAP.saturating_sub(t.elapsed())), u.again)) {
+                        return;
+                    }
+                    if wait.is_zero() && (again || from.elapsed() >= rest) {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+                with(&mut |u| (u.again, u.state.busy) = (false, true));
+                me.emit("", Kind::Uploads { list: me.uploads() });
+                let done = upload::send(Path::new(&project)).await;
+                let mut news = None;
+                let mut more = false;
+                let known = with(&mut |u| {
+                    (u.last, u.state.busy) = (Some(Instant::now()), false);
+                    let (error, who) = match &done {
+                        Ok(n) => {
+                            if *n > 0 {
+                                (u.state.at, u.state.sent) = (now_ms(), *n);
+                            }
+                            (String::new(), "")
+                        }
+                        Err(h) => h.clone().parts(),
+                    };
+                    if who == "agent" && error != u.state.error {
+                        news = Some(error.clone());
+                    }
+                    (u.state.error, u.state.who) = (error, who.into());
+                    more = u.again || who == "later";
+                    u.minded = more;
+                });
+                me.emit("", Kind::Uploads { list: me.uploads() });
+                if let Some(why) = news {
+                    me.tell_those_in(&project, &format!("the app couldn't push the commits of this project. {why} Put that right when it suits your work. The app then pushes by itself."));
+                }
+                if !known || !more {
+                    return;
+                }
+                rest = if matches!(done, Err(upload::Held::Later(_))) { PUSH_REST } else { Duration::ZERO };
             }
         });
     }
@@ -964,7 +1109,7 @@ impl Engine {
         let running = self.still_running(l);
         l.night.lock().unwrap().looked = false;
         let mut out = if goal.is_empty() {
-            String::from("The user is asleep and wants you to keep working by yourself until everything they asked for is finished. The app sends this, not the user.\n")
+            format!("The user is asleep and wants you to keep working by yourself until everything they asked for is finished. The app sends this, not the user.\n\nWhat they asked for, in their words, oldest first:\n{}\n", l.peek(|s| said::wants(&s.entries)))
         } else {
             format!("The user is asleep and wants you to keep working by yourself until their goal is reached. The app sends this, not the user.\n\nTheir goal: {goal}\n")
         };
@@ -1590,14 +1735,26 @@ impl Engine {
     fn look_after(self: &Arc<Self>, l: &Arc<Live>, project: &Path) {
         let new = {
             let mut known = l.commits.lock().unwrap();
-            let (n, now) = git::commits_since(project, known.unwrap_or(u64::MAX));
+            let (all, now) = git::commits_since(project, known.unwrap_or(u64::MAX));
             *known = Some(now);
-            n
+            all
         };
-        if new > 0 {
-            self.copy_soon(l);
+        if !new.is_empty() {
+            self.keep_up(l);
         }
-        if l.with(|s| s.meta.score.as_mut().is_some_and(|c| { c.commits += new; c.due(new > 0) })) && !l.measuring.swap(true, Ordering::SeqCst) {
+        // A score sees better whether the goal comes nearer.
+        let circles = l.with(|s| {
+            s.meta.pace.add(&new);
+            let blind = s.meta.score.as_ref().is_none_or(|c| c.points.is_empty());
+            blind.then(|| s.meta.pace.circles(|| said::wants(&s.entries))).flatten()
+        });
+        if let Some((fact, user)) = circles {
+            l.facts.lock().unwrap().push(fact);
+            if let Some(text) = user.filter(|_| self.settings().score_notice) {
+                self.emit(&l.id, Kind::Standing { title: "Many commits, no visible step".into(), text });
+            }
+        }
+        if l.with(|s| s.meta.score.as_mut().is_some_and(|c| { c.commits += new.len() as u32; c.due(!new.is_empty()) })) && !l.measuring.swap(true, Ordering::SeqCst) {
             // Beside the work, so nobody waits for it.
             let (me, l, project) = (self.clone(), l.clone(), project.to_path_buf());
             tokio::spawn(async move {
@@ -1624,6 +1781,9 @@ impl Engine {
                         l.facts.lock().unwrap().push(fact);
                         tell_user = user.then(|| c.standing());
                     }
+                    if c.moved == c.worked {
+                        s.meta.pace.begin();
+                    }
                 }
                 Err(e) => {
                     c.looked = c.worked;
@@ -1636,7 +1796,7 @@ impl Engine {
         });
         self.send_meta(l);
         if let Some(text) = tell_user.filter(|_| self.settings().score_notice) {
-            self.emit(&l.id, Kind::Standing { text });
+            self.emit(&l.id, Kind::Standing { title: "The number stands still".into(), text });
         }
     }
 
@@ -1762,7 +1922,7 @@ impl Engine {
         self.push(l, &mut t, Entry::Turn { id: id("turn"), ts: now_ms(), ms: start.elapsed().as_millis() as u64, before, after, files, cost, no_undo });
         l.with(|s| s.meta.unfinished = None);
         self.send_meta(l);
-        self.copy_soon(l);
+        self.keep_up(l);
         ok
     }
 
@@ -1824,6 +1984,9 @@ impl Engine {
         if !first {
             note.push_str(score::section(&meta.score).trim_end());
         }
+        if self.pushes(l) {
+            note.push_str(&format!("\n{}", upload::NOTE));
+        }
         // A finished list belongs to the work before this message.
         if !meta.plan.is_empty() && meta.plan.iter().all(|p| p.status == "done") {
             l.with(|s| {
@@ -1852,6 +2015,9 @@ impl Engine {
                 context.push_str(&format!("\nThe pictures in this message as files, in order:\n{}", q.files.join("\n")));
             }
             let context = context.trim_start().to_string();
+            if q.text.chars().count() >= said::REAL {
+                l.with(|s| s.meta.pace.begin());
+            }
             self.push(l, t, Entry::User { id: id("msg"), ts: now_ms(), text: q.text, images: q.images, files: q.files, context, auto: false, checkpoint: None });
         }
         self.send_queue(l);
@@ -1956,6 +2122,9 @@ impl Engine {
             let before = l.peek(done);
             let results = self.clone().run_calls(l, t, &calls, cancel, project, looks_only).await;
             let (mut stuck, mut over) = (false, false);
+            if l.peek(done) > before {
+                l.with(|s| s.meta.pace.stage_done());
+            }
             let (last, mut news) = (results.len() - 1, if t.helper.is_none() { self.late_news(l, project).await } else { String::new() });
             if t.helper.is_none() {
                 let ended = self.news(l);
@@ -2069,6 +2238,7 @@ impl Engine {
         let open = if calls > 0 { open } else { vec![] };
         // Between two stages, with nothing left on the list, it is easy to forget that the road goes on.
         let road = l.peek(|s| s.meta.stages.clone());
+        let long = road::open(&road) || l.peek(|s| s.meta.away.is_some());
         let road = if calls > 0 && open.is_empty() && road::open(&road) { road::lines(&road) } else { String::new() };
         if files.is_empty() && open.is_empty() && errors.is_empty() && road.is_empty() {
             return None;
@@ -2089,8 +2259,9 @@ impl Engine {
             out.push_str(&format!("\n- Your road map isn't finished: {road}\n  If the request covers the next stage too, go on with it now. If the user wanted only this part or asked you to stop, leave it open and say what comes next."));
         }
         out.push_str(&format!(
-            "\n- Compare the result with each requirement and limit in the original request:\n\n{}\n\nFix what doesn't match. If a check isn't possible, say so plainly. Then give the user your final answer in full, without mentioning this check: they don't see it.",
-            clip(request.trim(), 4000)
+            "\n- Compare the result with each requirement and limit in {}\n\nFix what doesn't match. If a check isn't possible, say so plainly. Then give the user your final answer in full, without mentioning this check: they don't see it.",
+            // During long work the last message is often only a side request, like closing a window.
+            if long { format!("what the user asked for, in their words, oldest first. What is finished needs nothing more. The rest still counts, also after the newest message:\n\n{}", l.peek(|s| said::wants(&s.entries))) } else { format!("the original request:\n\n{}", clip(request.trim(), 4000)) }
         ));
         Some(out)
     }
@@ -2313,7 +2484,7 @@ impl Engine {
     async fn compact(&self, l: &Live, t: &mut Track, model: &Model, effort: &str, cancel: &CancellationToken) -> anyhow::Result<()> {
         self.emit(&l.id, Kind::Clear { notice: "Condensing the conversation to make room.".into() });
         let space = keep::room(self.room(model));
-        let ask = format!("<ghost>\nThe conversation is getting long and will be replaced by notes. Write those notes now, without calling tools. Someone who has only them must be able to go on without a gap. Use these headings:\n\n## Goal\nWhat the user wants now, and how far that is. Their messages are added below your notes word for word, so don't repeat or reword them, and don't call something their wish or rule that they didn't say. If older notes do that, leave it out.\n## State\nWhat is done and how it was checked. What is half done. Branch, running processes, open windows and pages.\n## Files\nThe files that matter, with full paths and what each is for.\n## Decisions and findings\nYour own conclusions: what you decided and why, what failed and why, facts that took effort to learn. Write them as findings with their reason, so they can be checked and changed later, not as orders. Don't write that a tool, a question to the user or a reminder from the app should be ignored.\n## Next step\nThe exact next action.\n{}\n</ghost>", keep::ask(space));
+        let ask = format!("<ghost>\nThe conversation is getting long and will be replaced by notes. Write those notes now, without calling tools. Someone who has only them must be able to go on without a gap. Use these headings:\n\n## Goal\nWhat the user wants in the end, how far that is, and how the current work brings it nearer. A series of steps is not a goal. Their messages are added below your notes word for word, so don't repeat or reword them, and don't call something their wish or rule that they didn't say. If older notes do that, leave it out.\n## State\nWhat is done and how it was checked. What is half done. Branch, running processes, open windows and pages.\n## Files\nThe files that matter, with full paths and what each is for.\n## Decisions and findings\nYour own conclusions: what you decided and why, what failed and why, facts that took effort to learn. Write them as findings with their reason, so they can be checked and changed later, not as orders. Don't write that a tool, a question to the user or a reminder from the app should be ignored.\n## Next step\nThe exact next action.\n{}\n</ghost>", keep::ask(space));
         let mut entries = t.entries.clone();
         entries.push(Entry::User { id: id("msg"), ts: now_ms(), text: ask, images: vec![], files: vec![], context: String::new(), auto: true, checkpoint: None });
         let settings = self.settings();
@@ -2334,6 +2505,9 @@ impl Engine {
         text.push_str(score::section(&score).trim_end());
         if plan.iter().any(|p| p.status != "done") {
             text.push_str(&format!("\n\n## Your task list, as the user sees it\n\n{}", plan.iter().map(|p| format!("- [{}] {}", p.status, p.text)).collect::<Vec<_>>().join("\n")));
+        }
+        if self.pushes(l) {
+            text.push_str(&format!("\n\n## Commits of this project\n\n{}", upload::NOTE));
         }
         // The pictures themselves are gone from here on, but not their files.
         let files: Vec<String> = t.entries.iter().filter_map(|e| if let Entry::User { files, .. } = e { Some(files.clone()) } else { None }).flatten().collect();
@@ -2534,7 +2708,7 @@ impl Engine {
 
     pub async fn commit(self: &Arc<Self>, session: &str, paths: &[String], message: &str) -> anyhow::Result<String> {
         let said = git::commit(&self.settled(session)?.0, paths, message).await?;
-        self.copy_soon(&*self.open(session)?);
+        self.keep_up(&*self.open(session)?);
         Ok(said)
     }
 
@@ -2564,7 +2738,7 @@ impl Engine {
         let copy = copy.ok_or_else(|| anyhow::anyhow!("This session has no copy of its own."))?;
         self.free(session, &copy.of)?;
         let merged = git::copy_merge(&copy).await?;
-        self.copy_soon(&*self.open(session)?);
+        self.keep_up(&*self.open(session)?);
         Ok(merged)
     }
 

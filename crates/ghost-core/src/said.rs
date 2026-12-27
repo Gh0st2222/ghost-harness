@@ -41,6 +41,31 @@ fn all(entries: &[Entry]) -> Vec<Said<'_>> {
     out
 }
 
+/// Shorter messages, like "go on" or "stop when it's safe", hardly ever say what the work is for.
+pub const REAL: usize = 60;
+
+/// What the user wants from the work as a whole: the messages that say something, oldest first, in a few lines each. The newest alone is often only a side request.
+pub fn wants(entries: &[Entry]) -> String {
+    let all = all(entries);
+    let mut room = 5000usize;
+    let mut out = vec![];
+    for (i, s) in all.iter().enumerate().rev() {
+        let last = i + 1 == all.len();
+        if i > 0 && !last && s.text.chars().count() < REAL {
+            continue;
+        }
+        let text = clip(s.text, if i == 0 { 1500 } else { 600 }).split_whitespace().collect::<Vec<_>>().join(" ");
+        // The first one always has its place.
+        if i > 0 && !last && text.len() + 1500 > room {
+            continue;
+        }
+        room = room.saturating_sub(text.len());
+        out.push(format!("- {text}"));
+    }
+    out.reverse();
+    out.join("\n")
+}
+
 /// All of the user's messages, oldest first, within about `room` letters. Older ones are shortened before newer ones.
 pub fn section(entries: &[Entry], room: usize) -> String {
     let all = all(entries);
@@ -102,6 +127,17 @@ mod tests {
         assert!(s.contains("> Build a clock\n> with a bell") && s.contains("when you asked \"Round or square?\":\n> Round") && s.contains(", the latest:\n> why did you stop?"), "{s}");
         assert!(!s.contains("Go on"));
         assert_eq!(section(&[said("<ghost>x</ghost>", true)], 100), "");
+    }
+
+    #[test]
+    fn what_it_is_all_for() {
+        let goal = "We should end with an operating system that can run any Windows program, and games too.";
+        let entries = [said("Build a loader", false), said("go on", false), said(goal, false), said("<ghost>\nGo on, and on, and on, and on, and on, and on, and on, and on\n</ghost>", true), said("stop when it's safe", false), said("close that window", false)];
+        assert_eq!(wants(&entries), format!("- Build a loader\n- {goal}\n- close that window"));
+        assert_eq!(wants(&entries[..1]), "- Build a loader");
+        let many: Vec<Entry> = (0..200).map(|i| said(&format!("{i} {}", "word ".repeat(400)), false)).collect();
+        let s = wants(&many);
+        assert!(s.starts_with("- 0 word") && s.contains("\n- 199 word") && s.len() < 6000, "{}", s.len());
     }
 
     #[test]

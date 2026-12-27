@@ -100,6 +100,7 @@
     {/if}
     {#if archived && !find}<button class="row arch" aria-expanded={old} onclick={() => (old = !old)}><Icon name="archive" size={14} />{old ? 'Hide archived' : `Archived (${archived})`}</button>{/if}
   </div>
+  {#each app.uploads.filter((u) => u.error && u.who !== 'later') as u (u.project)}<button class="row foot new failed" title={u.error} onclick={() => app.showUpload(u.project)}><i></i><span class="grow cut">{base(u.project)} isn’t being pushed</span></button>{/each}
   {#if app.spare.error && app.settings.copy_to}<button class="row foot new failed" title={app.spare.error} onclick={() => ((app.section = 'copy'), (app.dialog = 'settings'))}><i></i><span class="grow">The second copy didn’t work</span></button>{/if}
   {#if app.update.found}{@const u = app.update}
     <button class="row foot new" onclick={() => (app.dialog = 'update')}><i></i><span class="grow">{u.doing === 'loading' ? `Downloading ${u.found!.version}` : u.doing === 'waiting' ? 'Updates at a safe point' : u.error ? 'The update didn’t work' : `Ghost ${u.found!.version} is out`}</span>{#if u.doing === 'loading'}<small>{Math.round((u.done / u.found!.size) * 100)}%</small>{/if}</button>

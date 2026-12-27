@@ -4,7 +4,7 @@ export default async (t) => {
   const box = 'C:/Ghost Harness/tests/fixtures/tide box';
   const web = spawn('node', [box + '/server.mjs', '9488'], { stdio: 'ignore' }); process.on('exit', () => web.kill());
   await t.size(1360, 860);
-  await t.key(',', 2, 188); await t.click('MCP servers', 'nav .row');
+  await t.key(',', 2, 188); await t.until("document.body.textContent.includes('MCP servers')", 3000); await t.click('MCP servers', 'nav .row');
   const cfg = { mcpServers: { 'tide box': { command: box + '/tide', env: { TIDE: '14:20' } }, web: { url: 'http://127.0.0.1:9488', headers: { 'x-tide': 'yes' } }, missing: { command: 'no-such-program' }, broken: { command: 'node', args: ['-e', "console.error('needs a login'); process.exit(1)"] } } };
   await t.js("document.querySelector('main textarea').focus(), document.querySelector('main textarea').select()"); await t.type(JSON.stringify(cfg, null, 2)); await t.click('Save and connect');
   await t.until("document.querySelectorAll('main .opt').length === 4", 15000); await t.shot('m1-status');

@@ -19,6 +19,7 @@ export default async (t) => {
 
   await t.click('GitHub', '[role=tab]'); await t.until("document.querySelector('.pub .main')", 8000); await t.sleep(300); await t.shot('b1-publish');
   t.check('Publish can be pressed while Ghost works', (await working()) && !(await t.js("document.querySelector('.pub .main').disabled")));
+  t.check('later commits would follow by themselves', (await t.js("document.querySelector('.pub [role=switch]').ariaChecked")) === 'true'); await t.click('Auto-push', '.pub [role=switch]');
   await t.click('Publish', '.pub .main'); await t.until("document.querySelector('.hub')?.textContent.includes('ann/tide-clock')", 15000);
   for (let i = 0; i < 30 && !far('branch'); i++) await t.sleep(200); await t.sleep(300);
   const first = +far('rev-list', '--count', 'main'); t.check(`it is published, with ${first} commits, and Ghost still works`, first >= 3 && (await working()));

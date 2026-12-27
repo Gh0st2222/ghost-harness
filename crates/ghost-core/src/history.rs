@@ -154,6 +154,8 @@ pub struct Meta {
     pub stages: Vec<crate::road::Stage>,
     /// A number the agent chose to see whether the goal comes nearer.
     pub score: Option<crate::score::Score>,
+    /// The commits since something was last achieved.
+    pub pace: crate::pace::Pace,
     /// How many task lists there were while there was no road map.
     pub lists: u32,
     pub total: Usage,
@@ -201,6 +203,7 @@ impl Meta {
     /// Books the working time that has passed. The clocks then run on, or stand still.
     pub fn tick(&mut self, working: bool) {
         crate::road::tick(&mut self.stages, working);
+        self.pace.tick(working);
         if let Some(s) = &mut self.score {
             s.tick(working);
         }

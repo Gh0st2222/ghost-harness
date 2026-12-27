@@ -141,6 +141,26 @@ const scenarios = {
     { say: 'I checked them.' },
     { expect: (r) => r.last.includes('These checks fail on the pull request #12') && r.last.includes("Don't push yet"), say: 'The test passes again.' },
   ],
+  // In a project with auto-push: commits without a question, learns that one was held back, and puts it right.
+  auto: [
+    { expect: (r) => !r.last.includes('auto-push'), say: 'I am ready.' },
+    { expect: (r) => r.last.includes('The user switched on auto-push for this project'), calls: [call('shell', { command: 'Set-Content a.txt "a"; git add a.txt; git commit -qm "Write a"; "committed"', about: 'Commit the first part' })] },
+    { expect: (r) => r.results[0].startsWith('committed'), calls: [call('shell', { command: 'Set-Content old.txt ("ghp_" + "a1B2" * 9); Set-Content b.txt "b"; git add old.txt b.txt; git commit -qm "Write b"; "committed"', about: 'Commit the second part' })] },
+    { expect: (r) => r.results[0].startsWith('committed'), calls: [call('shell', { command: 'while (-not (Test-Path go.txt)) { Start-Sleep 1 }; "waited"', about: 'Try it out', timeout: 170 })] },
+    { expect: (r) => r.results[0].includes("[Ghost: the app couldn't push the commits of this project. Nothing was pushed, because commit") && r.results[0].includes('has something in old.txt that looks like a key'), calls: [call('shell', { command: 'git reset -q --soft HEAD~1; git reset -q old.txt; git commit -qm "Write b without the key"; "done"', about: 'Take the key out' })] },
+    { expect: (r) => r.results[0].startsWith('done'), say: 'The key stays here now.' },
+  ],
+  // Many commits of one kind, and a last message that is only a side request.
+  circles: [
+    { calls: [call('plan', { stages: [{ text: 'More functions', status: 'doing' }, { text: 'Games', status: 'todo' }], steps: [] }), call('shell', { command: '$n = 1..11; foreach ($i in $n) { $m = "GDI32 function $i"; git commit -q --allow-empty -m $m }; Start-Sleep 4; "made"', about: 'Add functions' })] },
+    { expect: (r) => /made 11 commits, and they are all of one kind\. The last ones:\n- GDI32 function 7\n/.test(r.results[1]) && r.results[1].includes('oldest first:\n- [circles] Build a system that runs real programs') && !r.results[1].includes('number stands still'), calls: [call('shell', { command: 'Start-Sleep 7; "slept"', about: 'Look further' })] },
+    { expect: (r) => /in \d+m of work you made 11 commits/.test(r.results[0]), calls: [call('shell', { command: '"on"', about: 'Go on' })] },
+    { expect: (r) => !r.results[0].includes('commits'), say: 'Eleven functions are there.' },
+    { expect: (r) => r.last.includes('what the user asked for, in their words, oldest first') && r.last.includes('- [circles] Build a system that runs real programs'), say: 'I stop here.' },
+    { calls: [call('shell', { command: '"closed"', about: 'Close the window' })] },
+    { say: 'It is closed.' },
+    { expect: (r) => r.last.includes('- [circles] Build a system that runs real programs') && r.last.includes('- close that window') && r.last.includes('The rest still counts'), say: 'It is closed. The programs come next.' },
+  ],
   // Commits once a second, so that the app publishes and pushes in the middle of it. `go.txt` lets it go on.
   upload: [
     { calls: [call('shell', { command: '1..60 | ForEach-Object { if (Test-Path go.txt) { return }; Add-Content steps.txt "step $_"; git add steps.txt; git commit -qm "Step $_"; Start-Sleep 1 }; "all steps"', about: 'Take the steps', timeout: 100 })] },

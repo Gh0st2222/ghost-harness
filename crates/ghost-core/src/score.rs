@@ -48,7 +48,7 @@ const GAP: Duration = Duration::from_secs(300);
 const LONG: Duration = Duration::from_secs(2700);
 
 /// How long the number may stand still before the agent is told. The tests can't wait for hours.
-fn patience() -> u64 {
+pub fn patience() -> u64 {
     std::env::var("GHOST_PATIENCE").ok().and_then(|s| s.parse().ok()).unwrap_or(3 * 3600) * 1000
 }
 

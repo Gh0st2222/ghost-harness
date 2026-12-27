@@ -213,6 +213,26 @@ pub fn command(mode: Mode, cmd: &str, rules: &[String]) -> Verdict {
     }
 }
 
+/// Whether the only risky thing in it is making new commits. For projects where the user wants that done without being asked.
+pub fn only_commits(cmd: &str) -> bool {
+    let commits = |s: &str| {
+        let w = words(s);
+        // PowerShell runs what stands in brackets, also in double quotes after a $.
+        let (mut quote, mut plain) = (None, true);
+        for (i, c) in s.char_indices() {
+            match quote {
+                Some(q) if c == q => quote = None,
+                Some(q) => plain &= !(q == '"' && s[i..].starts_with("$(")),
+                None if c == '"' || c == '\'' => quote = Some(c),
+                None => plain &= !"(){}`$<>".contains(c),
+            }
+        }
+        plain && w.len() > 2 && program(&w[0]) == "git" && w[1] == "commit" && !w.iter().any(|w| w.starts_with("--am"))
+    };
+    let seg = segments(cmd);
+    seg.iter().any(|s| commits(s)) && seg.iter().all(|s| commits(s) || matches!(risk(s).0, Risk::Safe | Risk::Normal))
+}
+
 /// Files whose content shouldn't travel to a model by accident.
 pub fn is_secret(path: &str) -> bool {
     let p = path.replace('\\', "/").to_lowercase();
@@ -310,6 +330,16 @@ mod tests {
         let rules = vec!["git push".to_string()];
         assert_eq!(command(Mode::Auto, "git push origin x", &rules), Verdict::Allow);
         assert!(matches!(command(Mode::Auto, "git push; rm x", &rules), Verdict::Ask(_)));
+    }
+
+    #[test]
+    fn commits_and_nothing_else() {
+        for c in ["git commit -m 'Add x'", "git add a.txt; git commit -qm \"Draw (round) dials\"", "git add -A && git commit -m \"rm the old one\"", "npm test; git commit -am 'x'; git log -1"] {
+            assert!(only_commits(c), "{c}");
+        }
+        for c in ["git add a.txt", "git commit -m 'x'; git push", "git commit --amend -m 'x'", "git commit -m \"$(rm x)\"", "git commit -m (rm x)", "git commit -m 'x'; Remove-Item y", "git reset --hard; git commit -m 'x'", "pwsh -c \"git commit -m x; rm y\"", "git commit -m 'x'; git rebase main"] {
+            assert!(!only_commits(c), "{c}");
+        }
     }
 
     #[test]

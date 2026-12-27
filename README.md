@@ -62,6 +62,7 @@ You choose how much it may do alone, and switch at any time with Shift+Tab.
 ## And also
 
 - **Your choice of model.** OpenCode, Anthropic, OpenAI, Google, OpenRouter and many more, models on your own computer with Ollama or LM Studio, or any server with a compatible address. Change it in the middle of a session.
+- **Commits and pushes by itself.** Switch on Auto-push once for a project, and finished work goes to GitHub without you asking. It never overwrites anything there, and commits that seem to hold a key stay on your computer.
 - **GitHub.** Open a pull request, let Ghost fix its failed checks, or hand it an issue.
 - **Talk to it while it works.** Just send a message. It finishes its thought, reads you before its next step, and goes on from there.
 - **Background commands.** Servers and long builds keep running, and Ghost picks the work up again when one ends.
@@ -81,7 +82,7 @@ You choose how much it may do alone, and switch at any time with Shift+Tab.
 
 ## Install
 
-1. Download `Ghost_0.1.7_x64-setup.exe` from the [latest release](https://github.com/Gh0st2222/ghost-harness/releases/latest) and run it. It installs for your user only. The installer isn't signed, so Windows may warn about an unknown publisher. After that, Ghost tells you about new versions and updates itself with one click.
+1. Download `Ghost_0.1.8_x64-setup.exe` from the [latest release](https://github.com/Gh0st2222/ghost-harness/releases/latest) and run it. It installs for your user only. The installer isn't signed, so Windows may warn about an unknown publisher. After that, Ghost tells you about new versions and updates itself with one click.
 2. Choose where your models come from and paste your key. For OpenCode you create one in its Console, under API keys. Ghost keeps it in Windows Credential Manager.
 3. If DeepSeek is refused on OpenCode, switch on the Global region in the Console, under Settings, Privacy.
 4. Choose a project folder and say what you want.

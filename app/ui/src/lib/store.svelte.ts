@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { forget } from './pictures';
-import type { Ask, Changes, Command, CopyState, Entry, Job, Leg, Meta, Mode, Model, Note, Service, Settings, Shot, Skill, Spare, Stage, Waiting, Update, Win } from './types';
+import type { Ask, Changes, Command, CopyState, Entry, Job, Leg, Meta, Mode, Model, Note, Service, Settings, Shot, Skill, Spare, Stage, Waiting, Update, Upload, Win } from './types';
 
 /** What a session is doing right now. Kept for every session, so switching back shows it. */
 export const ESC_HINT = 'Press Esc again to stop the agent.';
@@ -59,6 +59,7 @@ class Store {
   stage = $state<Stage | null>(null);
   stageTurn = $state<string | null>(null);
   dialog = $state<'settings' | 'palette' | 'closing' | 'update' | null>(null);
+  uploads = $state<Upload[]>([]);
   spare = $state<Spare>({ busy: false, at: 0, error: '', place: '', same_disk: [] });
   update = $state<Update>({ doing: '', found: null, done: 0, error: '', looked: 0, installed: false });
   section = $state('account');
@@ -129,6 +130,7 @@ class Store {
     const b = await this.do<any>('boot');
     if (!b) return;
     this.update = (await this.do<Update>('update_now')) ?? this.update;
+    this.do<Upload[]>('uploads').then((l) => l && (this.uploads = l));
     this.do<Spare>('spare').then((s) => s && (this.spare = s));
     this.settings = b.settings;
     this.hasKey = b.has_key;
@@ -365,6 +367,22 @@ class Store {
     if (src && this.zoom?.path === z!.path) this.zoom = { src, path, around: z!.around };
   }
 
+  /** How the commits of this project go out by themselves, if that is switched on. */
+  upload(project: string): Upload | undefined {
+    return this.uploads.find((u) => u.project.toLowerCase() === project.toLowerCase());
+  }
+
+  /** Where the user can see why commits aren't pushed, and do something about it. */
+  async showUpload(project: string) {
+    const its = (m: Meta) => home(m).toLowerCase() === project.toLowerCase() && !m.copy;
+    if (!this.meta || !its(this.meta)) {
+      const s = this.sessions.find((r) => its(r));
+      if (!s) return this.say(this.upload(project)?.error ?? '');
+      await this.open(s.id);
+    }
+    this.showStage('changes');
+  }
+
   showStage(s: Stage | null, turn: string | null = null) {
     this.stage = s;
     this.stageTurn = turn;
@@ -391,6 +409,9 @@ class Store {
     const row = this.sessions.find((s) => s.id === e.session);
     if (['entry', 'clear', 'ended'].includes(e.kind)) this.#flush();
     switch (e.kind) {
+      case 'uploads':
+        this.uploads = e.list;
+        break;
       case 'spare':
         this.spare = e.state;
         break;

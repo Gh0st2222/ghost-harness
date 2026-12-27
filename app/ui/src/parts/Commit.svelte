@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import { app, base, home, many } from '../lib/store.svelte';
   import type { Changes, CopyState, Repo } from '../lib/types';
+  import AutoPush from './AutoPush.svelte';
   import Icon from './Icon.svelte';
   import Wait from './Wait.svelte';
   /** `data` is what the pane shows. It changes whenever files may have changed. */
@@ -9,7 +10,7 @@
   const id = app.meta!.id;
   let repo = $state.raw<Repo | null>(null);
   let copy = $state.raw<CopyState | null>(null);
-  let card = $state<'commit' | 'push' | 'merge' | 'conflict' | null>(null);
+  let card = $state<'commit' | 'push' | 'auto' | 'merge' | 'conflict' | null>(null);
   let busy = $state('');
   let message = $state('');
   let own = $state.raw(new Map<string, string | null>());
@@ -21,8 +22,10 @@
   let shown = $state('');
   const live = $derived(app.now);
   const running = $derived(live.running);
+  /** Set when the commits of this project go out by themselves. Those of a copy only do once they are merged. */
+  const auto = $derived(copy ? undefined : app.upload(app.meta!.project));
   $effect(() => {
-    void [data, running];
+    void [data, running, auto?.at, auto?.error, !auto];
     load();
   });
   async function load() {
@@ -120,7 +123,10 @@
       </div>
     {:else if card === 'push'}
       <div class="card"><p>Push {many(repo.ahead, 'commit')} from {shown} to {repo.upstream ?? repo.remote}? Others with access to it can see {repo.ahead === 1 ? 'it' : 'them'} then.</p>
-        <div class="acts"><button class="btn small main" disabled={!!busy} onclick={push}>{busy === 'push' ? 'Pushing' : 'Push'}</button><button class="btn small quiet" disabled={!!busy} onclick={() => (card = null)}>Cancel</button></div></div>
+        <div class="acts"><button class="btn small main" disabled={!!busy} onclick={push}>{busy === 'push' ? 'Pushing' : 'Push'}</button><button class="btn small quiet" disabled={!!busy} onclick={() => (card = null)}>Cancel</button></div>
+        {#if !copy && !auto && repo.remote}<div class="or"><AutoPush remote={repo.remote} changed={() => (card = 'auto')} /></div>{/if}</div>
+    {:else if card === 'auto' && repo.remote}
+      <div class="card"><AutoPush remote={repo.remote} /><div class="acts">{#if repo.ahead && auto?.who === 'agent'}<button class="btn small quiet back" onclick={offer}>Push {repo.ahead} as they are…</button>{/if}<span class="grow"></span><button class="btn small quiet" onclick={() => (card = null)}>Close</button></div></div>
     {:else if card === 'merge' && copy}
       <div class="card"><p>Merge {many(copy.ahead, 'commit')} into {target}? This changes the files in {base(home(app.meta!))}.</p>
         <div class="acts"><button class="btn small main" disabled={!!busy || running} onclick={merge}>{busy === 'merge_copy' ? 'Merging' : 'Merge'}</button><button class="btn small quiet" disabled={!!busy} onclick={() => (card = null)}>Cancel</button></div><Wait /></div>
@@ -136,7 +142,8 @@
         {#if files.length}<button class="btn small" disabled={!!busy} onclick={start}>Commit…</button>{/if}
         {#if copy?.ahead && copy.target}<button class="btn small" disabled={!!busy || !!files.length} title={files.length ? 'Commit the changes first' : undefined} onclick={() => (card = 'merge')}>Merge into {copy.target}</button>{/if}
         {#if repo.behind && !repo.ahead}<button class="btn small quiet" disabled={running || !!busy} title={`Take over the new commits from ${repo.upstream}`} onclick={pull}>{busy === 'pull' ? 'Pulling' : `Pull ${repo.behind}`}</button>{/if}
-        {#if repo.remote && repo.branch && repo.ahead}<button class="btn small quiet" disabled={!!busy} onclick={offer}>Push {repo.ahead}</button>{/if}
+        {#if auto && repo.remote}<button class="btn small quiet auto" class:held={auto.error && auto.who !== 'later'} onclick={() => (card = 'auto')}><i></i>{auto.busy ? 'Pushing' : auto.error ? (auto.who === 'later' ? 'Waiting to push' : 'Not pushed') : repo.ahead ? `${repo.ahead} to push` : 'Auto-push'}</button>
+        {:else if repo.remote && repo.branch && repo.ahead}<button class="btn small quiet" disabled={!!busy} onclick={offer}>Push {repo.ahead}</button>{/if}
       {/if}
     </div>
     {#if !card && !repo.busy && repo.behind && !repo.ahead && running}<div class="under"><Wait /></div>{/if}
@@ -156,6 +163,8 @@
   small { color: var(--faint); margin-left: 8px; } .why { display: block; margin: 0; color: var(--warn); }
   textarea { margin-top: 2px; }
   .card > .btn { margin-left: -9px; }
+  .or { margin-top: 12px; padding: 12px 0 8px; border-top: 1px solid var(--line); } .back { margin-left: -9px; }
+  .auto { display: inline-flex; align-items: center; gap: 7px; } .auto i { width: 7px; height: 7px; border-radius: 50%; background: var(--add); flex: none; } .held { color: var(--warn); } .held i { background: var(--warn); border-radius: 2px; }
   .acts { display: flex; gap: 6px; margin: 9px 0 4px; }
   p { margin: 0; color: var(--soft); overflow-wrap: anywhere; }
 </style>

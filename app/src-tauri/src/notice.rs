@@ -178,7 +178,7 @@ pub async fn tell(app: AppHandle, e: Event) {
             }
             (e.session.clone(), live.peek(|s| of_end(&e.session, &name, *ok, ghost_core::road::open(&s.meta.stages), &s.entries)))
         }
-        Kind::Standing { text } => (format!("{}-score", e.session), Some(Notice { title: "The number stands still".into(), text: format!("{text} Ghost knows and decides itself how to go on."), foot: clip(&name, 60), ..Default::default() })),
+        Kind::Standing { title, text } => (format!("{}-score", e.session), Some(Notice { title: title.clone(), text: format!("{text} Ghost knows and decides itself how to go on."), foot: clip(&name, 60), ..Default::default() })),
         _ => return,
     };
     let Some(notice) = notice else { return };

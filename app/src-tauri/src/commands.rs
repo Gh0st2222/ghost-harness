@@ -35,7 +35,7 @@ fn e(x: impl std::fmt::Display) -> String {
 pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         boot, sessions, open_session, create_session, delete_session, fork_session, export_session, search_sessions, spent, change_session, send, set_away, wind_down, stop, clear_queue, take_back, show_picture, job_output, stop_job, clear_jobs, set_aside, answer, compact, undo_note, rewind, changes, restore, repo, folder_repo, commit, push, suggest_commit, merge_copy, github, github_lists, create_pull, suggest_pull, pull, publish, copy_state, save_settings, services, connect, disconnect, models, mcp_status, extras, files,
-        read_image, load_image, watch_screen, close_hidden, release_screen, browser_input, browser_open, browser_window, browser_size, browser_console, local_pages, open_term, write_term, resize_term, close_term, open_path, open_file, recorded, spare, set_spare, copy_now, open_link, try_notice, update_now, update_look, update_go, update_cancel, memory, save_memory, ready, quit
+        read_image, load_image, watch_screen, close_hidden, release_screen, browser_input, browser_open, browser_window, browser_size, browser_console, local_pages, open_term, write_term, resize_term, close_term, open_path, open_file, recorded, uploads, set_auto_push, spare, set_spare, copy_now, open_link, try_notice, update_now, update_look, update_go, update_cancel, memory, save_memory, ready, quit
     ]
 }
 
@@ -227,7 +227,12 @@ async fn restore(app: State<'_, App>, id: String, from: String, now: String, pat
 async fn repo(app: State<'_, App>, id: String) -> Res<Value> {
     let project = app.engine.open(&id).map_err(e)?.peek(|s| s.meta.project.clone());
     let (r, c) = tokio::join!(git::status(Path::new(&project)), app.engine.copy_state(&id));
-    Ok(json!({"repo": r.map_err(e)?, "copy": c.map_err(e)?}))
+    let r = r.map_err(e)?;
+    // Commits that nobody told the app of, for example from a terminal.
+    if r.as_ref().is_some_and(|r| r.ahead > 0) {
+        app.engine.upload_missed(&project);
+    }
+    Ok(json!({"repo": r, "copy": c.map_err(e)?}))
 }
 
 /// The Git repository of a folder, before there is a session.
@@ -244,6 +249,18 @@ async fn commit(app: State<'_, App>, id: String, paths: Vec<String>, message: St
 #[tauri::command]
 async fn push(app: State<'_, App>, id: String, branch: String) -> Res<Option<String>> {
     app.engine.push_branch(&id, &branch).await.map_err(e)
+}
+
+/// The projects whose commits go to their remote by themselves, and how that stands.
+#[tauri::command]
+async fn uploads(app: State<'_, App>) -> Res<Value> {
+    Ok(json!(app.engine.uploads()))
+}
+
+#[tauri::command]
+async fn set_auto_push(app: State<'_, App>, id: String, on: bool) -> Res<Settings> {
+    app.engine.set_auto_push(&id, on).map_err(e)?;
+    Ok(app.engine.settings())
 }
 
 #[tauri::command]

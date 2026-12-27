@@ -7,6 +7,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { app, base, home, many } from '../lib/store.svelte';
+  import AutoPush from './AutoPush.svelte';
   import Icon from './Icon.svelte';
   import Wait from './Wait.svelte';
   const id = app.meta!.id;
@@ -26,6 +27,7 @@
   let name = $state(base(home(app.meta!)).trim().replace(/[^\w.-]+/g, '-'));
   let secret = $state(true);
   let sure = $state(false);
+  let follow = $state(true);
   const running = $derived(app.now.running);
   const here = $derived(hub?.here ?? null);
   const signed = $derived(!!hub?.installed && hub.user !== null);
@@ -91,7 +93,13 @@
   }
   async function publish() {
     sure = false;
-    if (await act<string>('publish', { name, private: secret })) (app.say('Your project is on GitHub.'), load());
+    if (!(await act<string>('publish', { name, private: secret }))) return;
+    if (follow && !app.meta?.copy) {
+      const s = await act<typeof app.settings>('set_auto_push', { on: true });
+      if (s) app.settings = s;
+    }
+    app.say('Your project is on GitHub.');
+    load();
   }
   /** Puts a command into the terminal. The user starts it. */
   function terminal(text: string) {
@@ -119,6 +127,7 @@
         <label>Name<input class="field" bind:value={name} spellcheck="false" maxlength="100" disabled={!!busy} /></label>
         <div class="seg"><button class:on={secret} aria-pressed={secret} onclick={() => ((secret = true), (sure = false))}>Private</button><button class:on={!secret} aria-pressed={!secret} onclick={() => ((secret = false), (sure = false))}>Public</button></div>
         <p>{secret ? 'Only you and people you invite can see it.' : 'Everyone can see it, with every file and every version you committed. Check that no password or key is in there.'} It goes to the account {hub.user || 'you’re signed in with'}.</p>
+        {#if !app.meta?.copy}<button class="check" role="switch" aria-checked={follow} disabled={!!busy} onclick={() => (follow = !follow)}><i class="sw" class:on={follow}></i><span><b>Auto-push</b><small>Later commits follow by themselves, and Ghost commits finished work without asking</small></span></button>{/if}
         {#if sure}<div class="line"><button class="btn small main" disabled={!!busy} onclick={publish}>Publish everything to everyone</button><button class="btn small quiet" onclick={() => (sure = false)}>Cancel</button></div>
         {:else}<div class="line"><button class="btn small main" disabled={!!busy || !name.trim()} onclick={() => (secret ? publish() : (sure = true))}>{busy ? 'Publishing' : 'Publish'}</button></div>{/if}
       </div>{/if}</div>
@@ -126,6 +135,7 @@
     <div class="top"><button class="repo cut" title="Open on GitHub" onclick={() => link(`https://github.com/${hub!.name}`)}>{hub.name}</button>{#if hub.private}<small>private</small>{/if}<span class="grow"></span>
       <button class="icon" class:turn={loading} aria-label="Ask GitHub again" title="Ask GitHub again" onclick={() => load(true)}><Icon name="reload" size={14} /></button></div>
     {#if hub.trouble}<p class="bad">{hub.trouble}</p>{/if}
+    {#if !app.meta?.copy}<div class="auto"><AutoPush remote={`GitHub`} everyone={!hub.private} /></div>{/if}
     <section>
       {#if here}
         <div class="head"><button class="grow t" title="Open on GitHub" onclick={() => link(here.url)}><b>{here.title}</b> <span class="no">#{here.number}</span></button></div>
@@ -191,7 +201,8 @@
   .st { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--faint); flex: none; } .st.ok { background: var(--add); border-color: var(--add); } .st.bad { background: var(--danger); border-color: var(--danger); border-radius: 2px; } .st.run { border-color: var(--warn); }
   .bad { margin: 0; padding: 0 14px 12px; color: var(--danger); } .st.bad { padding: 0; }
   label { display: block; font-weight: 550; margin-bottom: 11px; } label .field { font-weight: 400; margin-top: 5px; } .into { display: flex; align-items: center; gap: 8px; } .into .field { width: 150px; margin: 0; } .form .line { margin-top: 4px; } .form .line label { margin: 0 12px 0 0; } .form .line + .line { margin-top: 13px; }
-  .check { display: flex; align-items: center; gap: 9px; }
+  .check { display: flex; align-items: center; gap: 9px; } .pub .check { align-items: flex-start; gap: 11px; text-align: left; margin: 2px 0 14px; } .pub .check .sw { margin-top: 2px; } .pub .check b { font-weight: 550; } .pub .check small { display: block; }
+  .auto { padding: 2px 14px 14px; }
   .pick { display: flex; align-items: center; gap: 9px; padding: 11px 12px 9px 14px; } .pick .field { height: 29px; min-width: 60px; }
   .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 7px; overflow: hidden; flex: none; } .seg button { height: 27px; padding: 0 11px; color: var(--soft); font-size: 0.93em; } .seg .on { background: var(--press); color: var(--text); }
   .list { padding: 0 5px 14px; } .list > .sub { padding: 4px 9px; }

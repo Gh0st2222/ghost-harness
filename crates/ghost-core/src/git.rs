@@ -12,15 +12,15 @@ use tokio::io::AsyncWriteExt;
 
 const QUICK: Duration = Duration::from_secs(20);
 /// Hooks and large checkouts take their time.
-const LONG: Duration = Duration::from_secs(600);
+pub(crate) const LONG: Duration = Duration::from_secs(600);
 
-struct Ran {
-    ok: bool,
-    out: String,
-    err: String,
+pub(crate) struct Ran {
+    pub ok: bool,
+    pub out: String,
+    pub err: String,
 }
 
-async fn run(dir: &Path, args: &[&str], input: Option<String>, limit: Duration) -> anyhow::Result<Ran> {
+pub(crate) async fn run(dir: &Path, args: &[&str], input: Option<String>, limit: Duration) -> anyhow::Result<Ran> {
     let mut cmd = tokio::process::Command::new("git");
     cmd.args(["-c", "core.quotepath=false", "-c", "core.longpaths=true"]).args(args).current_dir(dir);
     // Nobody could answer a question or close an editor here.
@@ -47,7 +47,7 @@ async fn git(dir: &Path, args: &[&str]) -> anyhow::Result<String> {
     said(run(dir, args, None, QUICK).await?)
 }
 
-fn said(r: Ran) -> anyhow::Result<String> {
+pub(crate) fn said(r: Ran) -> anyhow::Result<String> {
     if r.ok {
         return Ok(r.out);
     }
@@ -295,12 +295,12 @@ pub fn mark(project: &Path) -> u64 {
     head_log(project).and_then(|l| l.metadata().ok()).map_or(0, |m| m.len())
 }
 
-/// The commits that came since then, and the new mark.
-pub fn commits_since(project: &Path, known: u64) -> (u32, u64) {
+/// What the commits say that came since then, and the new mark.
+pub fn commits_since(project: &Path, known: u64) -> (Vec<String>, u64) {
     use std::io::{Read, Seek, SeekFrom};
     let now = mark(project);
     if now <= known {
-        return (0, now);
+        return (vec![], now);
     }
     let mut new = vec![];
     if let Some(mut f) = head_log(project).and_then(|l| std::fs::File::open(l).ok()) {
@@ -310,7 +310,7 @@ pub fn commits_since(project: &Path, known: u64) -> (u32, u64) {
     }
     // Switching to another branch is recorded too, but makes nothing new.
     let made = |l: &str| ["commit", "merge", "cherry-pick", "revert", "rebase", "pull", "am"].iter().any(|w| l.starts_with(w));
-    (String::from_utf8_lossy(&new).lines().filter_map(|l| Some(l.split_once('\t')?.1)).filter(|l| made(l)).count() as u32, now)
+    (String::from_utf8_lossy(&new).lines().filter_map(|l| Some(l.split_once('\t')?.1)).filter(|l| made(l)).map(|l| l.split_once(": ").map_or(l, |x| x.1).to_string()).collect(), now)
 }
 
 // ---- separate working copies

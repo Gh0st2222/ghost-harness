@@ -1,6 +1,6 @@
 export type Mode = 'plan' | 'ask' | 'auto' | 'full';
 export interface Settings {
-  provider: string; connected: string[]; own: Omit<Service, 'connected' | 'own'>[]; model: string; effort: string; mode: Mode; theme: string; text_size: number; notify: boolean; score_notice: boolean; updates: boolean; copy_to: string; copy_id: string; web_search: boolean; paid_search: boolean;
+  provider: string; connected: string[]; own: Omit<Service, 'connected' | 'own'>[]; model: string; effort: string; mode: Mode; theme: string; text_size: number; notify: boolean; score_notice: boolean; updates: boolean; copy_to: string; auto_push: string[]; copy_id: string; web_search: boolean; paid_search: boolean;
   final_check: boolean; code_check: boolean; keep_awake: boolean; real_input: boolean; hidden_screen: boolean; compact_at: number; shell_timeout: number; allowed_apps: string[]; allowed_commands: Record<string, string[]>;
   mcp: Record<string, unknown>; allowed_tools: Record<string, string[]>; undo_days: number; recent_projects: string[];
 }
@@ -43,6 +43,8 @@ export interface Model { priced: boolean; id: string; name: string; description:
 export interface Skill { name: string; description: string; category: string; path: string }
 export interface Command { name: string; description: string; body: string }
 export interface Repo { branch: string | null; commits: boolean; upstream: string | null; remote: string | null; ahead: number; behind: number; busy: string | null; files: { path: string; new: boolean }[]; elsewhere: number }
+/** A project whose commits go to its remote by themselves. `who` can put the error right. */
+export interface Upload { project: string; busy: boolean; at: number; sent: number; error: string; who: '' | 'later' | 'agent' | 'user' }
 export interface CopyState { exists: boolean; uncommitted: number; ahead: number; target: string | null }
 export interface Problem { line: number; column: number; text: string; code: string }
 /** A comment on changed code. Without a line it is about the whole file. `old` marks a removed line. */

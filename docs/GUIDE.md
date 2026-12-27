@@ -52,6 +52,8 @@ Two things help Ghost to judge its own work. Both are advice, never rules: they 
 
 If the score stays the same for about three hours of work, Ghost is told so once and decides itself what to do. After that it is left alone for longer each time. If telling it didn't help, you get a notification too. The chat shows every change to a finish line or the score, with the reason. To change or drop one, tell Ghost.
 
+The app also notices when Ghost goes in circles without a score. If hours of work bring many commits of one kind and no stage gets done, Ghost is shown the last commits next to what you asked for, in your own words, and has to ask itself what you can do now that you couldn't before. It decides itself what follows from that. If it goes on for hours after that, you get a notification. Settings can turn that off. Your own words also come back when Ghost wants to stop while the road map is open, so a small last request doesn't replace the large one.
+
 You can talk to Ghost while it works: just send a message. Ghost finishes its thought and what it is writing, and still makes the file changes it had decided on. Then it reads you before it runs anything else, and goes on with the work. If a command is running, Ghost gives it five more seconds and then lets it go on in the background. To break Ghost off at once, press Esc twice.
 
 Waiting messages are listed above the box. The pencil takes one back so you can change it, the cross drops it.
@@ -116,12 +118,19 @@ Ctrl+J opens it. Each tab can hand what it shows to Ghost, as text or as a pictu
 
 **Commit and push.** In a Git repository, the bottom of the Changes tab shows the branch and has the buttons. Files this session changed are ticked. Files that also hold other work aren't, and the rest of your changes stay uncommitted. "Write it for me" sends the ticked changes to the model for a message, without files that usually hold secrets. Nothing is pushed before you confirm it. You can push while Ghost works, because only finished commits go out. To commit, pull or merge, the app waits until Ghost has stopped, and says so. **Pull** appears when others pushed. It only takes over their commits if that needs no merge.
 
+**Auto-push.** Switch it on once for a project, under **Push** in the Changes tab, in the GitHub tab or when you publish. From then on Ghost commits finished work without asking, and the app pushes each commit within about a minute. You don't have to ask for it, and it doesn't cost Ghost any work. It pushes the branch you are on, also `main`, and also commits you made yourself.
+
+- Nothing on the other side is ever overwritten. If others pushed something, Ghost is told to fetch and merge it first.
+- Commits with a file that usually holds secrets, or with something that looks like a key, stay on your computer, and Ghost is told to take it out. This finds the common kinds of keys, not every password. If it is a false alarm, push by hand.
+- Without a connection it tries again later. If something needs you, such as signing in, the sidebar says so.
+- Sessions that work in their own copy aren't pushed until you merge them.
+
 **GitHub.** Ghost uses `gh`, the program from GitHub, which also keeps your sign-in. If it is missing or not signed in, the tab puts the right command into the terminal and you press Enter. Then the tab shows:
 
-- the pull request of your branch with its checks, reviews and conflicts. **Let Ghost fix it** starts with the logs of the failed checks. The fix is committed but not pushed.
+- the pull request of your branch with its checks, reviews and conflicts. **Let Ghost fix it** starts with the logs of the failed checks. The fix is committed, and pushed only if Auto-push is on.
 - **Open one…**, which pushes your branch and opens a pull request. "Write it for me" sends its commits and changes to the model for a title and a description.
 - the other pull requests and the issues. **Review** and **Work on it** put a request into the message box, so you can add to it first.
-- **Publish**, for a project that has no remote yet. It is private unless you choose otherwise. It also works while Ghost does. Only what is committed goes out, and later commits need a push.
+- **Publish**, for a project that has no remote yet. It is private unless you choose otherwise. It also works while Ghost does. Only what is committed goes out. Later commits follow by themselves unless you switch off Auto-push there.
 
 Ghost doesn't comment, merge or close anything on GitHub unless you ask for it.
 

@@ -49,12 +49,14 @@ pub struct Settings {
     pub theme: String,
     pub text_size: u8,
     pub notify: bool,
-    /// Tell the user when the agent's score stands still although it was told so.
+    /// Tell the user when the agent's score stands still, or its commits lead nowhere, although it was told so.
     pub score_notice: bool,
     /// The folder for a second copy of projects, chats and notes. Empty for none.
     pub copy_to: String,
     /// Tells this installation's copy from that of another one.
     pub copy_id: String,
+    /// Projects whose commits go to their remote by themselves.
+    pub auto_push: Vec<String>,
     /// Ask GitHub for a new version of Ghost now and then.
     pub updates: bool,
     pub web_search: bool,
@@ -98,6 +100,7 @@ impl Default for Settings {
             score_notice: true,
             copy_to: String::new(),
             copy_id: String::new(),
+            auto_push: vec![],
             updates: true,
             web_search: true,
             paid_search: false,
