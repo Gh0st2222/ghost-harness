@@ -97,6 +97,13 @@
     {/if}
     <div class="work">
       <Titlebar {toggleSide} />
+      {#if !app.services.some((s) => s.id === 'ghostpro' && s.connected)}
+        <div class="promo" aria-label="Ghost Pro">
+          <span class="spark" aria-hidden="true"><Icon name="bolt" size={14} /></span>
+          <span class="copy"><b>Ghost Pro</b> — DeepSeek V4.1 Flash 1214 included, about $110+ of AI a month, from $20.</span>
+          <button class="btn main small" onclick={() => (app.plans = true)}>See plans</button>
+        </div>
+      {/if}
       <div class="panes">
         <Chat />
         {#if app.stage && app.meta}
@@ -139,6 +146,11 @@
 <style>
   .shell { display: flex; height: 100%; }
   .work { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
+  .promo { display: flex; align-items: center; gap: 10px; flex: none; margin: 10px 12px 0; padding: 6px 6px 6px 9px; border: 1px solid var(--line-strong); border-radius: 12px; background: linear-gradient(90deg, var(--light-wash), transparent 72%), var(--raise); }
+  .promo .spark { width: 25px; height: 25px; border-radius: 7px; display: grid; place-items: center; flex: none; background: var(--light); color: var(--side); }
+  .promo .copy { flex: 1; min-width: 0; color: var(--soft); font-size: 0.93em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .promo .copy b { color: var(--text); font-weight: 600; }
+  .promo .btn { height: 28px; padding: 0 11px; }
   .panes { flex: 1; min-height: 0; display: flex; position: relative; }
   .panes > :global(.chat) { flex: 1; min-width: 0; }
   .panes > :global(.stage) { width: calc(var(--wide) * 100%); flex: none; }
