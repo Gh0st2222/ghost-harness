@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { forget } from './pictures';
-import type { Ask, Changes, Command, CopyState, Entry, Job, Leg, Meta, Mode, Model, Note, Service, Settings, Shot, Skill, Spare, Stage, Waiting, Update, Upload, Win } from './types';
+import type { AccountView, Ask, Changes, Command, CopyState, Entry, Job, Leg, Meta, Mode, Model, Note, Service, Settings, Shot, Skill, Spare, Stage, Waiting, Update, Upload, Win } from './types';
 
 /** What a session is doing right now. Kept for every session, so switching back shows it. */
 export const ESC_HINT = 'Press Esc again to stop the agent.';
@@ -61,6 +61,12 @@ class Store {
   dialog = $state<'settings' | 'palette' | 'closing' | 'update' | null>(null);
   /** The plans dialog (Ghost Pro), over everything else. */
   plans = $state(false);
+  /** The signed-in Ghost Pro account (Google or GitHub), when there is one. */
+  acct = $state<AccountView | null>(null);
+  /** Profile pictures already fetched, by address, as data: addresses the page can show without the web. */
+  pics = $state<Record<string, string>>({});
+  /** Addresses already asked for, so a picture that can't be fetched is never asked for again. */
+  #asked = new Set<string>();
   uploads = $state<Upload[]>([]);
   spare = $state<Spare>({ busy: false, at: 0, error: '', place: '', same_disk: [] });
   update = $state<Update>({ doing: '', found: null, done: 0, error: '', looked: 0, installed: false });
@@ -150,6 +156,7 @@ class Store {
     this.loadExtras();
     this.loadModels();
     this.loadServices();
+    void this.loadAccount();
     // After an update, the work goes on by itself, so show it.
     const on = this.sessions.find((s) => s.running);
     if (on) this.open(on.id);
@@ -165,6 +172,34 @@ class Store {
   }
   async loadServices() {
     this.services = (await this.do<Service[]>('services')) ?? this.services;
+  }
+  /** Reads the signed-in Ghost Pro account; null while signed out. */
+  async loadAccount() {
+    try {
+      this.acct = (await invoke<AccountView | null>('account_status')) ?? null;
+    } catch {
+      /* signed out when it can't be read */
+    }
+  }
+  /** Signs out of the Pro account here and on the gateway, and frees this computer's place in the plan. */
+  async signOutAccount() {
+    await this.do('account_logout');
+    this.acct = null;
+    await this.reload();
+  }
+  /**
+   * The profile picture as a `data:` address, fetched once by the engine. '' until it arrives or when it can't be
+   * fetched — the pages then show the first letter of the name instead.
+   */
+  pic(url: string): string {
+    if (!url) return '';
+    const have = this.pics[url];
+    if (have !== undefined) return have;
+    if (!this.#asked.has(url)) {
+      this.#asked.add(url);
+      invoke<string | null>('account_avatar', { url }).then((d) => { if (d) this.pics[url] = d; }).catch(() => {});
+    }
+    return '';
   }
   /** After a service was connected or removed. */
   async reload() {

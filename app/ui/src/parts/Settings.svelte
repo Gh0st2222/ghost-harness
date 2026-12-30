@@ -42,10 +42,9 @@
   async function openPortal() { const url = await app.do<string>('pro_portal', { tier: null }); if (url) app.do('open_link', { url }); }
   async function addPair() { const r = await app.do<{ pair_code: string; expires_in: number }>('pro_pair_begin'); if (r) pair = `${r.pair_code.slice(0, 4)}-${r.pair_code.slice(4)}`; }
   async function signOut() {
-    await app.do('account_logout');
+    await app.signOutAccount();
     acct = null;
     pair = '';
-    await app.reload();
     const fresh = await app.do<ProMe | null>('pro_status', { force: true });
     if (fresh !== undefined) pro = fresh;
   }
@@ -59,7 +58,7 @@
       // Reading the connected services makes this run again when Pro is connected or disconnected.
       app.services.filter((s) => s.connected).map((s) => s.id).join(',');
       app.do<ProMe | null>('pro_status', { force: true }).then((x) => (pro = x ?? null));
-      app.do<AccountView | null>('account_status').then((x) => (acct = x ?? null));
+      app.do<AccountView | null>('account_status').then((x) => { acct = x ?? null; app.acct = x ?? null; });
     }
     if (app.section === 'servers' && !status) app.do<any[]>('mcp_status').then((x) => (status = x ?? []));
   });
@@ -119,7 +118,7 @@
         <Connect />
         {#if pro}
           <div class="procard">
-            <div class="phead"><b>Ghost Pro · {pro.tier_name}</b>{#if acct}<small class="who">{acct.user.email || acct.user.name}</small>{/if}{#if pro.status !== 'active' && pro.status !== 'canceled'}<small class="bad">{pro.status.replace('_', ' ')}</small>{/if}<span class="grow"></span>{#if acct}<button class="link" onclick={signOut}>Sign out</button>{/if}<button class="link" onclick={openPortal}>Manage subscription</button>{#if pro.upgrade_url}<button class="link" onclick={() => (app.plans = true)}>{pro.tier_key === 'maxx2' ? 'Plans' : 'Upgrade'}</button>{/if}</div>
+            <div class="phead"><b>Ghost Pro · {pro.tier_name}</b>{#if acct}<small class="who">{acct.user.username || acct.user.name || acct.user.email}</small>{/if}{#if pro.status !== 'active' && pro.status !== 'canceled'}<small class="bad">{pro.status.replace('_', ' ')}</small>{/if}<span class="grow"></span>{#if acct}<button class="link" onclick={signOut}>Sign out</button>{/if}<button class="link" onclick={openPortal}>Manage subscription</button>{#if pro.upgrade_url}<button class="link" onclick={() => (app.plans = true)}>{pro.tier_key === 'maxx2' ? 'Plans' : 'Upgrade'}</button>{/if}</div>
             <div class="pbars">
               {#each bars(pro) as [name, used, limit]}
                 <div class="pbar" title="{name} limit: {share(used, limit)} used"><small>{name}</small><div class="ptrack"><i class="pfill" class:phot={pct(used, limit) > 85} style="width: {pct(used, limit)}%"></i></div><small>{share(used, limit)} used</small></div>

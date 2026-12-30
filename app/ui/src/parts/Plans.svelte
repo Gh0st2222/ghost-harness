@@ -14,7 +14,7 @@
   /** While a computer waits for its first plan: the code shown in the browser and the poll that connects it. */
   let wait = $state<{ key: string; code: string; link: string; device: string } | null>(null);
   /** The signed-in account, when there is one. */
-  let account = $state<AccountView | null>(null);
+  let account = $state<AccountView | null>(app.acct);
   /** Signing in through the browser: the code polled and the page opened for it. */
   let signIn = $state<{ provider: 'google' | 'github'; code: string; url: string } | null>(null);
   /** Paying for the account from this window: the tier and the checkout page opened for it. */
@@ -56,13 +56,17 @@
     }
   }
 
-  const who = (v: AccountView) => v.user.email || v.user.name || 'your account';
-  const initial = (v: AccountView) => (v.user.name || v.user.email || '?').trim().charAt(0).toUpperCase();
+  /** What the account is called: its GitHub username, or its name, or its e-mail. */
+  const who = (v: AccountView) => v.user.username || v.user.name || v.user.email || 'your account';
+  const initial = (v: AccountView) => who(v).trim().charAt(0).toUpperCase();
+  /** What a month of a plan's AI is worth, approximately: "$110+". */
+  const worth = (n: number) => `$${Math.round(n).toLocaleString('en-US')}+`;
   const providerName = (p: 'google' | 'github') => (p === 'google' ? 'Google' : 'GitHub');
 
   /** Takes in what the gateway says about the account. When it has a plan, this computer has joined it by now. */
   async function absorb(view: AccountView | null) {
     account = view;
+    app.acct = view;
     const own = view?.subscriptions.find((s) => s.product === 'ghost' && s.usable);
     if (!own) return;
     if (!me) await app.reload();
@@ -75,8 +79,8 @@
     failed = '';
     const p = await app.do<PlanList>('pro_plans');
     // The account first: with a plan on it, this computer is linked before the plan is read.
-    const acc = await ask<AccountView | null>('account_status');
-    if (acc !== undefined) account = acc;
+    await app.loadAccount();
+    account = app.acct;
     const s = await app.do<ProMe | null>('pro_status', { force: true });
     if (s !== undefined) me = s;
     if (account && !me && account.subscriptions.some((x) => x.product === 'ghost' && x.usable)) {
@@ -116,9 +120,9 @@
   const computers = (n: number) => `${n} computer${n === 1 ? '' : 's'}`;
   /** What a plan adds to the one before it, like every other plan page people know. */
   function includes(p: Plan, i: number): string[] {
-    if (i === 0) return [requests(p.max_parallel), computers(p.devices), 'Every model included', 'Limits for 5 hours, week and month', 'Commercial-use licence'];
+    if (i === 0) return [requests(p.max_parallel), computers(p.devices), 'DeepSeek V4.1 Flash 1214 included', 'Limits for 5 hours, week and month', 'Commercial-use licence'];
     const prev = tiers[i - 1];
-    const out = [`${times(p.allowance_usd, prev.allowance_usd)} the AI usage of ${prev.name}`];
+    const out = [`${times(p.worth_usd, prev.worth_usd)} the AI usage of ${prev.name}`];
     if (p.max_parallel !== prev.max_parallel) out.push(requests(p.max_parallel));
     if (p.devices !== prev.devices) out.push(computers(p.devices));
     return out;
@@ -179,11 +183,10 @@
     note = null;
     stopPay();
     pay = null;
-    await app.do('account_logout');
+    await app.signOutAccount();
     busy = '';
     account = null;
     me = null;
-    await app.reload();
     note = { bad: false, text: 'Signed out. This computer left the plan; sign in again at any time.' };
   }
 
@@ -211,10 +214,12 @@
         stopPay();
         pay = null;
         account = null;
+        app.acct = null;
         note = { bad: true, text: 'Your sign-in ended. Sign in again to continue.' };
         return;
       }
       account = v;
+      app.acct = v;
       const own = v.subscriptions.find((s) => s.product === 'ghost' && s.usable);
       if (!own) return;
       stopPay();
@@ -234,7 +239,7 @@
     if (busy || current(p) || wait || pay || signIn) return;
     note = null;
     if (me) {
-      // Already on a plan: the billing portal shows the confirmation (upgrades) or the plan list (downgrades).
+      // Already on a plan: the billing portal (the membership page) is where a higher or lower plan is chosen.
       busy = p.key;
       const url = await app.do<string>('pro_portal', { tier: p.key });
       busy = '';
@@ -244,8 +249,8 @@
       note = {
         bad: false,
         text: up
-          ? `Stripe opens in your browser with the change to ${p.name}. Confirm it there — this card updates as soon as Stripe does.`
-          : `Stripe opens in your browser on your plan options. A change to ${p.name} takes effect at the end of the period you already paid for.`,
+          ? `The billing portal opens in your browser — choose ${p.name} there to switch. This card updates as soon as you do.`
+          : `The billing portal opens in your browser — choose ${p.name} there. A switch to a lower plan takes effect at the end of the period you already paid for.`,
       };
       return;
     }
@@ -323,7 +328,7 @@
         <div class="hero">
           <p class="kicker">Ghost Pro</p>
           <h1>Plans that grow with your work</h1>
-          <p class="lead">Every plan includes every model, one bill and no keys to juggle. Usage is simply three bars — 5 hours, week and month — and each turn says Included in Ghost Pro. Ghost stays free with your own key.</p>
+          <p class="lead">Every plan includes DeepSeek V4.1 Flash 1214, one bill and no keys to juggle. Usage is simply three bars — 5 hours, week and month — and each turn says Included in Ghost Pro. Ghost stays free with your own key.</p>
         </div>
 
         <div class="acct" class:signed={!!account}>
@@ -333,8 +338,9 @@
             <button class="link" onclick={() => app.do('open_link', { url: signIn!.url })}>Open it again</button>
             <button class="link" onclick={cancelSignIn}>Cancel</button>
           {:else if account}
-            <i class="avatar" aria-hidden="true">{initial(account)}</i>
-            <span class="who">Signed in as <b>{who(account)}</b></span>
+            {@const face = app.pic(account.user.picture)}
+            <span class="avatar" aria-hidden="true">{#if face}<img src={face} alt="" />{:else}{initial(account)}{/if}</span>
+            <span class="who"><b>{who(account)}</b>{#if account.user.email && account.user.email !== who(account)}<small class="mail">{account.user.email}</small>{/if}</span>
             {#if mine && mine.usable}
               <small class="meta">{mine.tier_name} plan · {mine.devices.length} of {mine.limits.devices} computer{mine.limits.devices === 1 ? '' : 's'}</small>
             {/if}
@@ -369,6 +375,7 @@
                 <h3>{p.name}</h3>
                 <p class="tag">{p.tagline}</p>
                 <div class="price"><b>{price(p.price_usd)}</b><small> USD / month</small></div>
+                <p class="worth" title="Approximate worth at list prices. How far it goes depends on the size and kind of your tasks.">about {worth(p.worth_usd)} of AI included</p>
                 <p class="fine">Billed monthly · Cancel anytime</p>
                 <button class="btn {p.popular || current(p) ? 'main' : ''}" disabled={!!busy || current(p) || !!wait || !!pay || !!signIn} onclick={() => choose(p)}>{label(p)}</button>
                 <div class="incl">
@@ -382,7 +389,7 @@
               </article>
             {/each}
           </div>
-          <p class="foot">*Usage limits apply: in any 5 hours you can use up to 20% of a week's share, in any week up to 50% of a month's, and each month your full allowance. How far your AI goes depends on the model you pick and the size of your tasks.</p>
+          <p class="foot">*Usage limits apply: in any 5 hours you can use up to 20% of a week's share, in any week up to 50% of a month's, and each month your full allowance. How far your AI goes depends on the size and kind of your tasks.</p>
           <p class="foot">Prices in US dollars. {list?.no_refund} Manage or cancel any time from Manage subscription in your plan card. Where the law gives you a withdrawal right, the service starts immediately at your request and that right ends once it begins.</p>
         {/if}
       {/if}
@@ -407,8 +414,10 @@
   .acct .grow { flex: 1; min-width: 0; }
   .acct .why { color: var(--soft); }
   .acct .who b { color: var(--text); font-weight: 600; }
+  .acct .who .mail { color: var(--faint); margin-left: 7px; font-size: 0.92em; }
   .acct .meta { color: var(--faint); }
-  .avatar { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--light-wash); color: var(--light); font-style: normal; font-weight: 650; font-size: 0.82em; flex: none; }
+  .avatar { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; overflow: hidden; background: var(--light-wash); color: var(--light); font-style: normal; font-weight: 650; font-size: 0.82em; flex: none; }
+  .avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .gbtn { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 13px; border-radius: 9px; border: 1px solid var(--line-strong); background: var(--float); color: var(--text); font-weight: 550; font-size: 0.95em; white-space: nowrap; }
   .gbtn:hover { background: var(--hover); }
   .banner { border: 1px solid var(--light-line); background: var(--light-wash); color: var(--text); border-radius: var(--radius); padding: 9px 13px; margin: 0 0 14px; font-size: 0.95em; }
@@ -433,6 +442,7 @@
   .price { display: flex; align-items: baseline; gap: 6px; }
   .price b { font-size: 2em; font-weight: 650; letter-spacing: -0.03em; }
   .price small { color: var(--faint); font-size: 0.86em; }
+  .worth { color: var(--light); font-weight: 600; font-size: 0.95em; margin: 0; }
   .fine { color: var(--faint); font-size: 0.84em; margin: 2px 0 14px; }
   .plan .btn { width: 100%; height: 36px; border-radius: 9px; font-size: 0.98em; }
   .plan .btn:disabled { opacity: 0.55; }

@@ -37,7 +37,7 @@ pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         boot, sessions, open_session, create_session, delete_session, fork_session, export_session, search_sessions, spent, change_session, send, set_away, wind_down, stop, clear_queue, take_back, show_picture, job_output, stop_job, clear_jobs, set_aside, answer, compact, undo_note, rewind, changes, restore, repo, folder_repo, commit, push, suggest_commit, merge_copy, github, github_lists, create_pull, suggest_pull, pull, publish, copy_state, save_settings, services, connect, disconnect, models, mcp_status, extras, files,
         read_image, load_image, watch_screen, close_hidden, release_screen, browser_input, browser_open, browser_window, browser_size, browser_console, local_pages, open_term, write_term, resize_term, close_term, open_path, open_file, recorded, uploads, set_auto_push, spare, set_spare, copy_now, open_link, try_notice, update_now, update_look, update_go, update_cancel, memory, save_memory, ready, quit,
         pro_begin, pro_poll, pro_pair_begin, pro_pair_redeem, pro_status, pro_plans, pro_portal, pro_revoke, pro_disconnect,
-        account_status, account_start, account_poll, account_checkout, account_logout
+        account_status, account_start, account_poll, account_checkout, account_logout, account_avatar
     ]
 }
 
@@ -390,7 +390,7 @@ async fn pro_plans(app: State<'_, App>) -> Res<ghost_core::pro::PlanList> {
     app.engine.pro_plans().await.map_err(e)
 }
 
-/// The billing portal's address (Manage subscription). With `tier`, the portal opens on a change to that plan.
+/// The billing portal's address (Manage subscription). `tier` is the plan the customer picked in the plans dialog.
 #[tauri::command]
 async fn pro_portal(app: State<'_, App>, tier: Option<String>) -> Res<String> {
     app.engine.pro_portal(tier.as_deref()).await.map_err(e)
@@ -432,6 +432,12 @@ async fn account_poll(app: State<'_, App>, code: String) -> Res<ghost_core::acco
 #[tauri::command]
 async fn account_checkout(app: State<'_, App>, tier: String) -> Res<String> {
     app.engine.account_checkout(&tier).await.map_err(e)
+}
+
+/// The account's picture as a `data:` address the interface can show; None when it can't be fetched.
+#[tauri::command]
+async fn account_avatar(app: State<'_, App>, url: String) -> Res<Option<String>> {
+    Ok(app.engine.account_avatar(&url).await)
 }
 
 /// Signs out of the account and stops using its plan on this computer.

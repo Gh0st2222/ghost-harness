@@ -105,6 +105,17 @@
   {#if app.update.found}{@const u = app.update}
     <button class="row foot new" onclick={() => (app.dialog = 'update')}><i></i><span class="grow">{u.doing === 'loading' ? `Downloading ${u.found!.version}` : u.doing === 'waiting' ? 'Updates at a safe point' : u.error ? 'The update didn’t work' : `Ghost ${u.found!.version} is out`}</span>{#if u.doing === 'loading'}<small>{Math.round((u.done / u.found!.size) * 100)}%</small>{/if}</button>
   {/if}
+  {#if app.acct}
+    {@const u = app.acct.user}
+    {@const face = app.pic(u.picture)}
+    <div class="me" title={[u.name, u.username && `@${u.username}`, u.email].filter(Boolean).join(' · ')}>
+      <span class="face" aria-hidden="true">{#if face}<img src={face} alt="" />{:else}{(u.username || u.name || u.email || '?').trim().charAt(0).toUpperCase()}{/if}</span>
+      <span class="who"><b class="cut">{u.username || u.name || u.email}</b>{#if u.email}<small class="cut">{u.email}</small>{/if}</span>
+      <button class="icon out" aria-label="Sign out" title="Sign out" onclick={() => app.signOutAccount()}><Icon name="exit" size={15} /></button>
+    </div>
+  {:else}
+    <button class="row foot" onclick={() => (app.plans = true)} title="Sign in to Ghost Pro"><Icon name="person" /><span class="grow">Sign in</span></button>
+  {/if}
   <button class="row foot" onclick={() => (app.dialog = 'settings')}><Icon name="gear" /><span class="grow">Settings</span><kbd>Ctrl ,</kbd></button>
 </nav>
 
@@ -140,4 +151,11 @@
   .foot { width: auto; margin: 6px 8px 8px; flex: none; }
   .new { margin-bottom: 0; } .new i { width: 8px; height: 8px; margin: 0 4px; border-radius: 50%; background: var(--light); flex: none; } .new + .foot { margin-top: 2px; } .failed i { background: var(--warn); }
   .foot :global(svg) { color: var(--soft); }
+  /* Who is signed in: their picture, username and e-mail, with Sign out. Sits above Settings, like the way out. */
+  .me { display: flex; align-items: center; gap: 9px; flex: none; margin: 6px 8px 2px; padding: 5px 5px 5px 7px; border: 1px solid var(--line); border-radius: 9px; background: var(--raise); }
+  .me:hover { border-color: var(--line-strong); }
+  .face { width: 26px; height: 26px; flex: none; border-radius: 50%; display: grid; place-items: center; overflow: hidden; background: var(--light-wash); color: var(--light); font-weight: 650; font-size: 0.82em; }
+  .face img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .who { flex: 1; min-width: 0; line-height: 1.25; } .who b, .who small { display: block; } .who b { font-weight: 600; } .who small { color: var(--faint); font-weight: 400; font-size: 0.84em; }
+  .me .out { width: 24px; height: 24px; }
 </style>

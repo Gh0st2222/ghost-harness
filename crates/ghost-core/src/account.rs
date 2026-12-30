@@ -29,6 +29,8 @@ pub struct AccountUser {
     pub id: String,
     pub email: String,
     pub name: String,
+    /// The GitHub login (@username), when the account was signed in with GitHub.
+    pub username: String,
     pub picture: String,
     pub providers: Providers,
 }
@@ -140,6 +142,17 @@ fn signin_error(status: u16, body: &str) -> String {
     }
 }
 
+/// The body of a finished sign-in: the account token, who it belongs to and the plans on the account.
+fn parse_signed_in(v: &Value) -> Option<SignedIn> {
+    let token = v["account_token"].as_str().unwrap_or("").to_string();
+    let view = serde_json::from_value::<AccountView>(json!({
+        "user": v.get("user").cloned().unwrap_or(Value::Null),
+        "subscriptions": v.get("subscriptions").cloned().unwrap_or(json!([])),
+    }))
+    .unwrap_or_default();
+    (!token.is_empty() && !view.user.id.is_empty()).then_some(SignedIn { token, view })
+}
+
 /// Reads one answer of `/api/auth/token`: 202 waits, 200 signs in, anything else says why not.
 pub fn parse_auth_poll(status: u16, body: &str) -> AuthPoll {
     if status == 202 {
@@ -147,14 +160,8 @@ pub fn parse_auth_poll(status: u16, body: &str) -> AuthPoll {
     }
     if status == 200 {
         let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
-        let token = v["account_token"].as_str().unwrap_or("").to_string();
-        let view = serde_json::from_value::<AccountView>(json!({
-            "user": v.get("user").cloned().unwrap_or(Value::Null),
-            "subscriptions": v.get("subscriptions").cloned().unwrap_or(json!([])),
-        }))
-        .unwrap_or_default();
-        if !token.is_empty() && !view.user.id.is_empty() {
-            return AuthPoll::SignedIn(SignedIn { token, view });
+        if let Some(done) = parse_signed_in(&v) {
+            return AuthPoll::SignedIn(done);
         }
         return AuthPoll::Failed { message: "The gateway did not finish the sign-in. Try again.".into() };
     }
@@ -238,6 +245,40 @@ pub async fn auth_poll(http: &reqwest::Client, code: &str) -> AuthPoll {
     }
 }
 
+/// Signs in with the GitHub account the app already uses: the token of its own `gh` login. The gateway asks GitHub
+/// who it belongs to and returns an ordinary account session — no browser and no second GitHub sign-in.
+pub async fn github_signin(http: &reqwest::Client, access_token: &str) -> Result<SignedIn, ProError> {
+    let (status, text) = call(http, reqwest::Method::POST, "/api/auth/github/token", None, Some(&json!({ "access_token": access_token }))).await?;
+    if status != 200 {
+        return Err(parse_error(status, &text));
+    }
+    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    parse_signed_in(&v).ok_or_else(|| ProError { code: "invalid".into(), message: "The gateway did not finish the sign-in. Try again.".into(), ..Default::default() })
+}
+
+/// The account's picture as a `data:` address, so the page can show it without loading anything from the web.
+pub async fn avatar(http: &reqwest::Client, url: &str) -> Option<String> {
+    const BIGGEST: usize = 512 * 1024;
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return None;
+    }
+    let res = http.get(url).timeout(Duration::from_secs(10)).send().await.ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let mime = res.headers().get("content-type").and_then(|v| v.to_str().ok())?.split(';').next()?.trim().to_ascii_lowercase();
+    if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/jpg" | "image/webp" | "image/gif") {
+        return None;
+    }
+    let bytes = res.bytes().await.ok()?;
+    if bytes.is_empty() || bytes.len() > BIGGEST {
+        return None;
+    }
+    use base64::Engine as _;
+    let kind = if mime == "image/jpg" { "image/jpeg" } else { mime.as_str() };
+    Some(format!("data:{kind};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)))
+}
+
 /// The account and its plans as they are now.
 pub async fn account(http: &reqwest::Client, token: &str) -> Result<AccountView, ProError> {
     let (status, text) = call(http, reqwest::Method::GET, "/api/account", Some(token), None).await?;
@@ -294,9 +335,9 @@ mod tests {
     #[test]
     fn an_account_is_read_from_the_gateway_json() {
         let sub = sub_json(crate::PRODUCT);
-        let body = format!(r#"{{"user":{{"id":"usr_1","email":"rixban@gmail.com","name":"Rixban","picture":"https://pic.test/a.png","providers":{{"google":true,"github":true}}}},"subscriptions":[{sub}]}}"#);
+        let body = format!(r#"{{"user":{{"id":"usr_1","email":"rixban@gmail.com","name":"Rixban","username":"Gh0st2222","picture":"https://pic.test/a.png","providers":{{"google":true,"github":true}}}},"subscriptions":[{sub}]}}"#);
         let view = parse_account(200, &body).unwrap();
-        assert_eq!((view.user.email.as_str(), view.user.name.as_str()), ("rixban@gmail.com", "Rixban"));
+        assert_eq!((view.user.email.as_str(), view.user.name.as_str(), view.user.username.as_str()), ("rixban@gmail.com", "Rixban", "Gh0st2222"));
         assert!(view.user.providers.google && view.user.providers.github);
         assert_eq!(view.subscriptions.len(), 1);
         let own = view.own_plan().unwrap();
@@ -354,6 +395,19 @@ mod tests {
         assert_eq!(wire["state"], "signed_in");
         assert_eq!(wire["view"]["subscriptions"][0]["tier_key"], "pro");
         assert_eq!(serde_json::to_value(AccountPoll::Pending).unwrap()["state"], "pending");
+    }
+
+    #[test]
+    fn github_token_sign_in_reads_the_same_session_as_a_browser_sign_in() {
+        let body = format!(r#"{{"account_token":"ghs_gh","provider":"github","user":{{"id":"usr_1","email":"ada@example.com","name":"Ada L.","username":"ada","providers":{{"github":true}}}},"subscriptions":[{}]}}"#, sub_json(crate::PRODUCT));
+        let done = parse_signed_in(&serde_json::from_str(&body).unwrap()).unwrap();
+        assert_eq!(done.token, "ghs_gh");
+        assert_eq!((done.view.user.name.as_str(), done.view.user.username.as_str(), done.view.user.email.as_str()), ("Ada L.", "ada", "ada@example.com"));
+        assert!(done.view.own_plan().is_some());
+        // An error body is never a sign-in, and an account without a username still reads (older answers, Google).
+        assert!(parse_signed_in(&json!({"error":{"code":"bad_github_token"}})).is_none());
+        let bare = parse_signed_in(&json!({"account_token":"ghs_x","user":{"id":"usr_2"},"subscriptions":[]})).unwrap();
+        assert_eq!(bare.view.user.username, "");
     }
 
     #[test]

@@ -15,7 +15,7 @@ export default async (t) => {
   const plans = await t.js(`[...document.querySelectorAll('${dialog} .plan')].map(e => e.textContent).join(' || ')`);
   t.check('four plans with their prices', ['Starter', 'Pro', 'Max', 'Max X2'].every((n) => plans.includes(n)) && ['$20', '$50', '$100', '$200'].every((p) => plans.includes(p)));
   t.check('Pro is marked most popular and every plan offers Get', plans.includes('Most popular') && plans.includes('Get Starter') && plans.includes('Get Pro') && plans.includes('Get Max') && plans.includes('Get Max X2'));
-  t.check('each plan lists what it adds', plans.includes('Everything in Free, and:') && plans.includes('Every model included') && plans.includes('Commercial-use licence') && plans.includes('1 request at a time') && plans.includes('Everything in Starter, and:') && plans.includes('2.6× the AI usage of Starter') && plans.includes('Everything in Pro, and:') && plans.includes('2× the AI usage of Pro') && plans.includes('2 requests at once') && plans.includes('Everything in Max, and:') && plans.includes('8 requests at once') && plans.includes('5 computers'));
+  t.check('each plan lists what it adds', plans.includes('Everything in Free, and:') && plans.includes('DeepSeek V4.1 Flash 1214 included') && plans.includes('Commercial-use licence') && plans.includes('1 request at a time') && plans.includes('Everything in Starter, and:') && plans.includes('2.6× the AI usage of Starter') && plans.includes('Everything in Pro, and:') && plans.includes('2× the AI usage of Pro') && plans.includes('2 requests at once') && plans.includes('Everything in Max, and:') && plans.includes('8 requests at once') && plans.includes('5 computers'));
   t.check('the plans dialog shows no usage money', !plans.includes('left this month') && !plans.includes('of $30') && !plans.includes('% used'));
   await t.shot('p2-plans');
 
@@ -44,17 +44,17 @@ export default async (t) => {
   t.check('renew date and limits are shown', card.includes('Renews') && card.includes('2 requests at once') && card.includes('2 computers'));
   t.check('no money counter while only Pro was used', !(await t.js("document.body.innerText.includes('Spent on your own services')")));
 
-  // Upgrade and downgrade from the plans dialog open Stripe on the right page (the stand-in only returns a URL).
+  // Upgrade and downgrade from the plans dialog open the billing portal (the stand-in only returns a URL).
   await t.click('Upgrade', '.procard button');
   await t.until(`document.querySelectorAll('${dialog} .plan').length === 4`);
   await t.click('Upgrade to Max', `${dialog} .plan button`);
-  await t.until(`document.querySelector('${dialog} .banner')?.innerText.includes('Stripe opens in your browser with the change to Max')`, 10000);
+  await t.until(`document.querySelector('${dialog} .banner')?.innerText.includes('The billing portal opens in your browser — choose Max there to switch')`, 10000);
   const upNote = await t.js(`document.querySelector('${dialog} .banner')?.innerText ?? ''`);
-  t.check('an upgrade opens Stripe with the change to Max', upNote.includes('Stripe opens in your browser with the change to Max') && upNote.includes('updates as soon as Stripe does'), upNote);
+  t.check('an upgrade opens the billing portal to switch to Max', upNote.includes('choose Max there to switch') && upNote.includes('updates as soon as you do'), upNote);
   await t.shot('p5-upgrade');
   await t.click('Switch to Starter', `${dialog} .plan button`);
   await t.until(`document.querySelector('${dialog} .banner')?.innerText.includes('takes effect at the end of the period')`, 10000);
-  t.check('a downgrade opens Stripe on the plan options and says it waits for the period end', (await t.js(`document.querySelector('${dialog} .banner')?.innerText ?? ''`)).includes('A change to Starter takes effect at the end of the period you already paid for.'));
+  t.check('a downgrade opens the billing portal to switch to Starter and says it waits for the period end', (await t.js(`document.querySelector('${dialog} .banner')?.innerText ?? ''`)).includes('A switch to a lower plan takes effect at the end of the period you already paid for.'));
   await t.js(`document.querySelector('[aria-label="Close plans"]').click()`); await t.sleep(400);
 
   await t.click('Add a device', '.procard button');

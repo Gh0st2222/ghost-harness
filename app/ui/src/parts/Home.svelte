@@ -41,6 +41,13 @@
 
 <div class="home">
   <div class="in">
+    {#if !app.services.some((s) => s.id === 'ghostpro' && s.connected)}
+      <div class="promo" aria-label="Ghost Pro">
+        <span class="spark" aria-hidden="true"><Icon name="bolt" size={14} /></span>
+        <span class="copy"><b>Ghost Pro</b> — DeepSeek V4.1 Flash 1214 included, about $110+ of AI a month, from $20.</span>
+        <button class="btn main small" onclick={() => (app.plans = true)}>See plans</button>
+      </div>
+    {/if}
     <div class="mark"><Mark size={46} glow /></div>
     {#if !app.hasKey}
       <h1>Connect your model</h1>
@@ -83,4 +90,9 @@
   li button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 10px 4px; border-bottom: 1px solid var(--line); color: var(--soft); }
   li button :global(svg) { color: var(--faint); }
   li button:hover { color: var(--text); }
+  .promo { display: flex; align-items: center; gap: 10px; margin: 0 0 30px; padding: 6px 6px 6px 9px; border: 1px solid var(--line-strong); border-radius: 12px; background: linear-gradient(90deg, var(--light-wash), transparent 72%), var(--raise); }
+  .promo .spark { width: 25px; height: 25px; border-radius: 7px; display: grid; place-items: center; flex: none; background: var(--light); color: var(--side); }
+  .promo .copy { flex: 1; min-width: 0; color: var(--soft); font-size: 0.93em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .promo .copy b { color: var(--text); font-weight: 600; }
+  .promo .btn { height: 28px; padding: 0 11px; }
 </style>

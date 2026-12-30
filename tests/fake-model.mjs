@@ -438,7 +438,7 @@ function other(format, service, res, reply, n, size, old) {
 const proToken = 'ghp_fake_pro_token';
 // The account: one person who signs in with Google or GitHub, and the plan they buy for it.
 const acct = { token: 'ghs_fake_account_token', signedIn: false, pending: null, polls: 0, provider: '', deviceRevoked: false, checkouts: [],
-  user: { id: 'usr_fake', email: 'ada@example.com', name: 'Ada Lovelace', picture: '', providers: { google: false, github: false } }, plan: null, devices: [] };
+  user: { id: 'usr_fake', email: 'ada@example.com', name: 'Ada Lovelace', username: '', picture: '', providers: { google: false, github: false } }, plan: null, devices: [] };
 const ACCT_TIERS = { starter: { name: 'Starter', allowance: 11, parallel: 1, devices: 1 }, pro: { name: 'Pro', allowance: 28.5, parallel: 2, devices: 2 }, max: { name: 'Max', allowance: 57.5, parallel: 4, devices: 3 }, maxx2: { name: 'Max X2', allowance: 116, parallel: 8, devices: 5 } };
 /** Buys a plan for the account the way the gateway's checkout + webhook would. */
 function acctPlan(key) {
@@ -464,13 +464,13 @@ function pro(req, res) {
     if (req.method === 'POST' && url === '/api/device/start') return send(201, { device_code: 'dev_code_1', user_code: 'ABCD-EFGH', verification_uri: `http://127.0.0.1:${port}/pro/start?code=ABCD-EFGH`, interval: 3, expires_in: 900 });
     // The plans as the gateway describes them to the in-app plans dialog (no key needed).
     if (req.method === 'GET' && url.startsWith('/api/plans')) return send(200, {
-      product: 'ghost', pro_name: 'Ghost Pro', currency: 'usd', interval: 'month', total_models: 335,
+      product: 'ghost', pro_name: 'Ghost Pro', currency: 'usd', interval: 'month', total_models: 1,
       no_refund: 'All payments are non-refundable. Cancel any time; your plan stays active until the end of the paid period. Unused AI does not roll over.',
       tiers: [
-        { key: 'starter', name: 'Starter', price_usd: 20, popular: false, tagline: 'For evenings and side projects.', allowance_usd: 11.5, max_parallel: 1, max_repos: null, devices: 1 },
-        { key: 'pro', name: 'Pro', price_usd: 50, popular: true, tagline: 'For every day.', allowance_usd: 30, max_parallel: 2, max_repos: null, devices: 2 },
-        { key: 'max', name: 'Max', price_usd: 100, popular: false, tagline: 'For heavy days, across several projects.', allowance_usd: 60, max_parallel: 4, max_repos: null, devices: 3 },
-        { key: 'maxx2', name: 'Max X2', price_usd: 200, popular: false, tagline: 'For overnight runs and the heaviest days.', allowance_usd: 120, max_parallel: 8, max_repos: null, devices: 5 },
+        { key: 'starter', name: 'Starter', price_usd: 20, popular: false, tagline: 'For evenings and side projects.', worth_usd: 110, max_parallel: 1, max_repos: null, devices: 1 },
+        { key: 'pro', name: 'Pro', price_usd: 50, popular: true, tagline: 'For every day.', worth_usd: 290, max_parallel: 2, max_repos: null, devices: 2 },
+        { key: 'max', name: 'Max', price_usd: 100, popular: false, tagline: 'For heavy days, across several projects.', worth_usd: 590, max_parallel: 4, max_repos: null, devices: 3 },
+        { key: 'maxx2', name: 'Max X2', price_usd: 200, popular: false, tagline: 'For overnight runs and the heaviest days.', worth_usd: 1190, max_parallel: 8, max_repos: null, devices: 5 },
       ],
     });
     if (req.method === 'POST' && url === '/api/device/token') return send(200, { device_token: proToken, product: 'ghost', tier_key: 'pro' });

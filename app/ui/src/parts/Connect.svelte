@@ -36,15 +36,15 @@
     void (async () => {
       try {
         account = (await invoke<AccountView | null>('account_status')) ?? null;
+        app.acct = account;
       } catch {
         /* signed out when it can't be read */
       }
     })();
   });
   async function signOutPro() {
-    await app.do('account_logout');
+    await app.signOutAccount();
     account = null;
-    await app.reload();
     show(null);
     said = { ok: true, text: 'Signed out. Ghost Pro is no longer connected on this computer.' };
   }
@@ -160,7 +160,7 @@
       {:else}
         <div class="grow">
           <b>Ghost Pro</b>
-          <small>{account ? `Signed in as ${account.user.email || account.user.name} · pick a plan for this computer` : 'Included AI from $20 a month · all models · free with your own key'}</small>
+          <small>{account ? `Signed in as ${account.user.username || account.user.name || account.user.email} · pick a plan for this computer` : 'Included AI from $20 a month · DeepSeek V4.1 Flash 1214 · free with your own key'}</small>
         </div>
         <div class="pacts">
           <button type="button" class="btn main" onclick={() => (app.plans = true)}>{account ? 'See plans' : 'Subscribe or sign in'}</button>

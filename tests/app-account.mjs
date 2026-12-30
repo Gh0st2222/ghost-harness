@@ -17,9 +17,9 @@ export default async (t) => {
   await t.click('Continue with Google', `${acct} button`);
   await t.until(`document.querySelector('${acct}')?.innerText.includes('Finish signing in with Google')`, 8000);
   await t.shot('a2-waiting');
-  await t.until(`document.querySelector('${dialog} .banner')?.innerText.includes('Signed in as ada@example.com')`, 30000);
+  await t.until(`document.querySelector('${dialog} .banner')?.innerText.includes('Signed in as Ada Lovelace')`, 30000);
   const strip1 = await t.js(`document.querySelector('${acct}')?.innerText ?? ''`);
-  t.check('signed in: the strip shows the account and a way out', strip1.includes('Signed in as ada@example.com') && strip1.includes('Sign out'), strip1);
+  t.check('signed in: the strip shows the account and a way out', strip1.includes('Ada Lovelace') && strip1.includes('ada@example.com') && strip1.includes('Sign out'), strip1);
   t.check('signed in without a plan: every plan is still offered', (await t.js(`document.querySelector('${dialog} .banner')?.innerText ?? ''`)).includes('Pick a plan and it stays with your account'));
   t.check('no plan is marked current yet', !(await t.js(`[...document.querySelectorAll('${dialog} .plan')].some(e => e.textContent.includes('Current plan'))`)));
 
@@ -29,7 +29,7 @@ export default async (t) => {
   const paying = await t.js(`document.querySelector('${dialog} .waiting')?.innerText ?? ''`);
   t.check('paying for the account waits in the browser and names the plan', paying.includes('Pro — $50 a month') && paying.includes('The plan goes to your account'));
   await t.shot('a3-paying');
-  await t.until(`document.querySelector('${dialog} .banner')?.innerText.includes("You're in — the Pro plan is on ada@example.com")`, 40000);
+  await t.until(`document.querySelector('${dialog} .banner')?.innerText.includes("You're in — the Pro plan is on Ada Lovelace")`, 40000);
   await t.sleep(500);
   const strip2 = await t.js(`document.querySelector('${acct}')?.innerText ?? ''`);
   t.check('the strip shows the plan and its computers', strip2.includes('Pro plan · 1 of 2 computers'), strip2);
@@ -39,14 +39,14 @@ export default async (t) => {
 
   // Signed in and on a plan, the dialog is the same as before: changes go through the billing portal.
   await t.click('Upgrade to Max', `${dialog} .plan button`);
-  await t.until(`document.querySelector('${dialog} .banner')?.innerText.includes('Stripe opens in your browser with the change to Max')`, 10000);
+  await t.until(`document.querySelector('${dialog} .banner')?.innerText.includes('The billing portal opens in your browser — choose Max there to switch')`, 10000);
   t.check('upgrades still go to the billing portal', true);
 
   // The plan card in Settings says whose plan it is, and offers Sign out.
   await t.js(`document.querySelector('[aria-label="Close plans"]').click()`); await t.sleep(600);
   await t.until("document.querySelectorAll('.procard .pbar').length === 3", 15000);
   const card = await t.js("[...document.querySelectorAll('.procard')].map(e => e.innerText).join(' || ')");
-  t.check('the plan card shows the plan, its account and Sign out without money', card.includes('Ghost Pro · Pro') && card.includes('ada@example.com') && card.includes('Sign out') && !card.includes('$'), card);
+  t.check('the plan card shows the plan, its account and Sign out without money', card.includes('Ghost Pro · Pro') && card.includes('Ada Lovelace') && card.includes('Sign out') && !card.includes('$'), card);
   await t.shot('a5-card');
 
   // Sign out: the account session ends, the computer leaves the plan, and the offer is back.

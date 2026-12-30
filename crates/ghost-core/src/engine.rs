@@ -3218,7 +3218,7 @@ impl Engine {
         crate::pro::plans(&self.provider.http).await
     }
 
-    /// The billing portal's address. With `tier`, the portal opens on a change to that plan.
+    /// The billing portal's address. `tier` names the plan the customer picked (providers that can pre-select the change use it).
     pub async fn pro_portal(&self, tier: Option<&str>) -> anyhow::Result<String> {
         let token = self.pro_token().ok_or_else(|| anyhow::anyhow!("Connect {} first.", crate::services::pro_name()))?;
         crate::pro::portal(&self.provider.http, &token, tier).await
@@ -3276,6 +3276,25 @@ impl Engine {
                 crate::account::AccountPoll::SignedIn { view }
             }
         }
+    }
+
+    /// Signs in with the GitHub account this computer already uses (PullPatrol hands over the token of its own `gh`
+    /// login): the account is remembered here and this computer joins its plan, like after a browser sign-in.
+    pub async fn account_github(&self, access_token: &str) -> anyhow::Result<crate::account::AccountView> {
+        let done = crate::account::github_signin(&self.provider.http, access_token).await.map_err(anyhow::Error::from)?;
+        let session = crate::account::Session { token: done.token, user: done.view.user.clone() };
+        self.save_account(Some(session.clone()))?;
+        let mut view = done.view;
+        if self.link_account_device(&session.token, &mut view).await {
+            view = self.account_again(&session.token, view).await;
+        }
+        crate::account::save_saved(Some(&view));
+        Ok(view)
+    }
+
+    /// The account's picture as a `data:` address the interface can show; `None` when it can't be fetched.
+    pub async fn account_avatar(&self, url: &str) -> Option<String> {
+        crate::account::avatar(&self.provider.http, url).await
     }
 
     /// The account and its plans as the gateway has them now; the last known copy when offline. `None` while signed out.
