@@ -102,7 +102,7 @@ pub enum Entry {
     },
     Summary { id: String, ts: i64, text: String, /** The files whose content it holds, for the interface. */ #[serde(default)] kept: Vec<String> },
     /// Marks the end of a turn, for the review pane and undo.
-    Turn { id: String, ts: i64, ms: u64, before: Option<String>, after: Option<String>, files: Vec<FileStat>, #[serde(default)] cost: f64, /** Why this turn can't be undone, if it may have changed files. */ #[serde(default)] no_undo: Option<String> },
+    Turn { id: String, ts: i64, ms: u64, before: Option<String>, after: Option<String>, files: Vec<FileStat>, #[serde(default)] cost: f64, /** Why this turn can't be undone, if it may have changed files. */ #[serde(default)] no_undo: Option<String>, /** The Pro plan's receipt for this turn (what it cost and what is left), when it ran on Pro. */ #[serde(default)] pro: Option<crate::pro::ProUse> },
     Error { id: String, ts: i64, text: String },
 }
 

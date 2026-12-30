@@ -388,6 +388,12 @@ pub struct Engine {
     servers: tokio::sync::Mutex<HashMap<String, Result<Arc<mcp::Client>, String>>>,
     spare: Mutex<Spare>,
     uploads: Mutex<std::collections::BTreeMap<String, Upload>>,
+    /// The Pro plan as last known. Cached from the gateway and kept in pro.json for offline display.
+    pro: Mutex<Option<crate::pro::ProMe>>,
+    /// Pro receipts collected during the current turn, for the turn's own receipt line.
+    pro_turn: Mutex<Option<crate::pro::ProUse>>,
+    /// The signed-in Pro account, when there is one. Its token also lives in Windows Credential Manager.
+    account: Mutex<Option<crate::account::Session>>,
 }
 
 /// The second copy on another drive: what waits to be copied, and how it went.
@@ -438,6 +444,11 @@ fn touches(entries: &[Entry]) -> Vec<Touch> {
         .collect()
 }
 
+/// How many calls the app lets through its Pro gateway at once: the plan's `max_parallel`, or 0 when no plan is known.
+fn pro_parallel(me: Option<&crate::pro::ProMe>) -> usize {
+    me.map_or(0, |m| m.limits.max_parallel.clamp(1, 64) as usize)
+}
+
 impl Engine {
     pub fn new(sink: Sink) -> Arc<Self> {
         let s = sink.clone();
@@ -450,10 +461,14 @@ impl Engine {
                 s(Event { session: tab, kind: Kind::Browser { live } })
             }),
         );
+        let saved = crate::pro::load_saved();
+        let account = crate::config::account_token().map(|token| crate::account::Session { token, user: crate::account::load_saved().map(|v| v.user).unwrap_or_default() });
+        let provider = Provider::new();
+        provider.set_pro_parallel(pro_parallel(saved.as_ref()));
         Arc::new(Self {
             settings: RwLock::new(Settings::load()),
             models: Default::default(),
-            provider: Provider::new(),
+            provider,
             live: Default::default(),
             sink,
             browser,
@@ -464,6 +479,9 @@ impl Engine {
             servers: Default::default(),
             spare: Default::default(),
             uploads: Default::default(),
+            pro: Mutex::new(saved),
+            pro_turn: Default::default(),
+            account: Mutex::new(account),
         })
     }
 
@@ -1940,7 +1958,8 @@ impl Engine {
         let before = before.and_then(Result::ok);
         // With helpers, condensing and the name, which aren't in the entries.
         let cost = (l.peek(|s| s.meta.total.cost) - spent).max(0.0);
-        self.push(l, &mut t, Entry::Turn { id: id("turn"), ts: now_ms(), ms: start.elapsed().as_millis() as u64, before, after, files, cost, no_undo });
+        let pro = self.pro_turn.lock().unwrap().take();
+        self.push(l, &mut t, Entry::Turn { id: id("turn"), ts: now_ms(), ms: start.elapsed().as_millis() as u64, before, after, files, cost, no_undo, pro });
         l.with(|s| s.meta.unfinished = None);
         self.send_meta(l);
         self.keep_up(l);
@@ -1956,7 +1975,7 @@ impl Engine {
             s.files(&before, &now).await.map_err(|e| e.to_string())
         };
         let (files, no_undo) = found.await.map_or_else(|e| (vec![], Some(e)), |f| (f, None));
-        let entry = Entry::Turn { id: id("turn"), ts: now_ms(), ms: 0, before: Some(before), after: None, files, cost: 0.0, no_undo };
+        let entry = Entry::Turn { id: id("turn"), ts: now_ms(), ms: 0, before: Some(before), after: None, files, cost: 0.0, no_undo, pro: None };
         l.with(|s| {
             s.meta.unfinished = None;
             s.push(entry.clone())
@@ -2125,6 +2144,9 @@ impl Engine {
                 }
             });
             self.send_meta(l);
+            if let Some(u) = &reply.pro {
+                self.note_pro_use(&model.id, u);
+            }
 
             if calls.is_empty() {
                 if t.helper.is_none() && self.take_queue(l, t, false, true).await {
@@ -2602,7 +2624,9 @@ impl Engine {
 
     async fn name_session(&self, l: &Live, request: &str) {
         let settings = self.settings();
-        let model = self.model(&settings.model);
+        // The session's own model, like every other call made for it: a session on Pro stays on Pro, a session on the
+        // user's own key stays on that key.
+        let model = self.model(&l.peek(|s| s.meta.model.clone()));
         let entries = [Entry::User { id: String::new(), ts: 0, text: clip(request, 2000), images: vec![], files: vec![], context: String::new(), auto: true, checkpoint: None }];
         let r = Request {
             settings: &settings,
@@ -3036,8 +3060,14 @@ impl Engine {
         Ok(model.name)
     }
 
-    /// Forgets a service and its key.
+    /// Forgets a service and its key. A Pro token is revoked on the gateway first, so the plan frees its computer slot.
     pub async fn disconnect(&self, id: &str) -> anyhow::Result<()> {
+        if id == crate::services::pro_id() {
+            if let Some(token) = self.pro_token() {
+                let _ = crate::pro::revoke(&self.provider.http, &token).await;
+            }
+            self.save_pro(None);
+        }
         let mut s = self.settings();
         let Some(service) = s.service(id) else { return Ok(()) };
         s.connected.retain(|c| c != id);
@@ -3056,6 +3086,271 @@ impl Engine {
             self.update_settings(|now| now.model = model)?;
         }
         Ok(())
+    }
+
+    // ---- Pro subscription
+
+    fn pro_token(&self) -> Option<String> {
+        let s = self.settings();
+        // Only a connected Pro service has a plan token; the environment key of tests stands in for every service.
+        if !s.connected.iter().any(|c| c == crate::services::pro_id()) {
+            return None;
+        }
+        s.key(&crate::services::pro_row())
+    }
+
+    /// Stores the plan in memory and in pro.json (or removes it).
+    fn save_pro(&self, me: Option<crate::pro::ProMe>) {
+        self.provider.set_pro_parallel(pro_parallel(me.as_ref()));
+        match &me {
+            Some(m) => crate::pro::save_saved(Some(m)),
+            None => crate::pro::save_saved(None),
+        }
+        *self.pro.lock().unwrap() = me;
+    }
+
+    /// Keeps the cached plan current after a reply that carried the gateway's receipt, and adds the receipt to this turn's.
+    fn note_pro_use(&self, model_id: &str, u: &crate::pro::ProUse) {
+        if !model_id.starts_with(&format!("{}:", crate::services::pro_id())) {
+            return;
+        }
+        {
+            let mut turn = self.pro_turn.lock().unwrap();
+            let cost = turn.as_ref().map_or(0.0, |t| t.cost_usd) + u.cost_usd;
+            *turn = Some(crate::pro::ProUse { cost_usd: cost, ..u.clone() });
+        }
+        let mut guard = self.pro.lock().unwrap();
+        if let Some(me) = guard.as_mut() {
+            me.note_use(u);
+            crate::pro::save_saved(Some(me));
+        }
+    }
+
+    /// Starts linking this computer to a Pro plan. The interface opens `verification_uri` and shows `user_code`.
+    pub async fn pro_begin(&self, device_name: &str) -> anyhow::Result<crate::pro::DeviceStart> {
+        crate::pro::device_start(&self.provider.http, crate::PRODUCT, device_name).await
+    }
+
+    /// One poll of the device flow. Returns the plan's tier once linked, and connects the Pro service with its token.
+    pub async fn pro_poll(&self, device_code: &str) -> anyhow::Result<Option<String>> {
+        match crate::pro::device_poll(&self.provider.http, device_code).await? {
+            crate::pro::Poll::Pending { .. } => Ok(None),
+            crate::pro::Poll::Token { token, tier_key } => {
+                self.finish_pro_connect(&token).await?;
+                Ok(Some(tier_key))
+            }
+        }
+    }
+
+    /// Stores a device token and connects the Pro service with it, the same way a pasted API key is connected.
+    async fn finish_pro_connect(&self, token: &str) -> anyhow::Result<()> {
+        let service = crate::services::pro_row();
+        let mut s = self.settings();
+        let before = s.key(&service);
+        s.set_key(&service, token)?;
+        if !s.connected.contains(&service.id) {
+            s.connected.push(service.id.clone());
+        }
+        match self.try_service(&mut s, &service).await {
+            Ok(_) => {
+                let (connected, model) = (s.connected.clone(), s.model.clone());
+                self.update_settings(|now| {
+                    now.connected = connected;
+                    now.model = model;
+                })?;
+                let _ = self.refresh_models().await;
+                let _ = self.pro_refresh().await;
+                Ok(())
+            }
+            Err(e) => {
+                let _ = s.set_key(&service, before.as_deref().unwrap_or(""));
+                Err(e)
+            }
+        }
+    }
+
+    /// A code to show on this computer so another one can join the same plan.
+    pub async fn pro_pair_begin(&self) -> anyhow::Result<crate::pro::PairStart> {
+        let token = self.pro_token().ok_or_else(|| anyhow::anyhow!("Connect {} first.", crate::services::pro_name()))?;
+        crate::pro::pair_start(&self.provider.http, &token).await
+    }
+
+    /// Redeems a pairing code from another computer and connects this one to the same plan.
+    pub async fn pro_pair_redeem(&self, code: &str, device_name: &str) -> anyhow::Result<()> {
+        let token = crate::pro::pair_redeem(&self.provider.http, code, device_name).await?;
+        self.finish_pro_connect(&token).await
+    }
+
+    /// Reads the plan from the gateway and caches it. Without a Pro token there is nothing to read.
+    pub async fn pro_refresh(&self) -> anyhow::Result<Option<crate::pro::ProMe>> {
+        let Some(token) = self.pro_token() else {
+            self.save_pro(None);
+            return Ok(None);
+        };
+        let me = crate::pro::me(&self.provider.http, &token).await?;
+        self.save_pro(Some(me.clone()));
+        Ok(Some(me))
+    }
+
+    /// The cached plan without asking the gateway (for limits the app checks locally, such as concurrency).
+    pub fn pro_cached(&self) -> Option<crate::pro::ProMe> {
+        self.pro.lock().unwrap().clone()
+    }
+
+    /// The plan, re-read when older than `max_age_ms` (or always with `force`). The last known copy is returned when the gateway can't be reached.
+    pub async fn pro_status(&self, max_age_ms: i64, force: bool) -> Option<crate::pro::ProMe> {
+        if self.pro_token().is_none() {
+            return None;
+        }
+        let cached = self.pro.lock().unwrap().clone();
+        let fresh = cached.as_ref().is_some_and(|m| now_ms() - m.checked_ms < max_age_ms);
+        if !force && fresh {
+            return cached;
+        }
+        match self.pro_refresh().await {
+            Ok(m) => m,
+            Err(_) => cached,
+        }
+    }
+
+    /// The plans of this app's product, for the in-app plans dialog. No token is needed: prices and limits are public.
+    pub async fn pro_plans(&self) -> anyhow::Result<crate::pro::PlanList> {
+        crate::pro::plans(&self.provider.http).await
+    }
+
+    /// The billing portal's address. With `tier`, the portal opens on a change to that plan.
+    pub async fn pro_portal(&self, tier: Option<&str>) -> anyhow::Result<String> {
+        let token = self.pro_token().ok_or_else(|| anyhow::anyhow!("Connect {} first.", crate::services::pro_name()))?;
+        crate::pro::portal(&self.provider.http, &token, tier).await
+    }
+
+    /// Signs this computer out of Pro. The subscription keeps running on the gateway until it is cancelled there.
+    pub async fn pro_disconnect(&self) -> anyhow::Result<()> {
+        let id = crate::services::pro_id().to_string();
+        self.disconnect(&id).await?;
+        self.save_pro(None);
+        Ok(())
+    }
+
+    /// Revokes this computer's Pro token on the gateway, then forgets it here.
+    pub async fn pro_revoke(&self) -> anyhow::Result<()> {
+        if let Some(token) = self.pro_token() {
+            crate::pro::revoke(&self.provider.http, &token).await?;
+        }
+        self.pro_disconnect().await
+    }
+
+    // ---- Pro account (Continue with Google / GitHub)
+
+    fn account_token(&self) -> Option<String> {
+        self.account.lock().unwrap().as_ref().map(|s| s.token.clone()).filter(|t| !t.is_empty())
+    }
+
+    /// Remembers a signed-in account here and in Windows Credential Manager (nothing there in tests).
+    fn save_account(&self, session: Option<crate::account::Session>) -> anyhow::Result<()> {
+        crate::config::set_account_token(session.as_ref().map_or("", |s| s.token.as_str()))?;
+        *self.account.lock().unwrap() = session;
+        Ok(())
+    }
+
+    /// Starts "Continue with Google / GitHub": the interface opens the returned address in the browser and polls `account_poll`.
+    pub async fn account_start(&self, provider: &str) -> anyhow::Result<crate::account::AuthStart> {
+        crate::account::auth_start(&self.provider.http, provider).await.map_err(Into::into)
+    }
+
+    /// One poll of the browser sign-in. When it finishes, the account is remembered and this computer joins its plan.
+    pub async fn account_poll(&self, code: &str) -> crate::account::AccountPoll {
+        match crate::account::auth_poll(&self.provider.http, code).await {
+            crate::account::AuthPoll::Pending => crate::account::AccountPoll::Pending,
+            crate::account::AuthPoll::Failed { message } => crate::account::AccountPoll::Failed { message },
+            crate::account::AuthPoll::SignedIn(done) => {
+                let session = crate::account::Session { token: done.token, user: done.view.user.clone() };
+                if let Err(e) = self.save_account(Some(session.clone())) {
+                    return crate::account::AccountPoll::Failed { message: format!("The sign-in could not be saved: {e:#}") };
+                }
+                let mut view = done.view;
+                if self.link_account_device(&session.token, &mut view).await {
+                    view = self.account_again(&session.token, view).await;
+                }
+                crate::account::save_saved(Some(&view));
+                crate::account::AccountPoll::SignedIn { view }
+            }
+        }
+    }
+
+    /// The account and its plans as the gateway has them now; the last known copy when offline. `None` while signed out.
+    pub async fn account_status(&self) -> anyhow::Result<Option<crate::account::AccountView>> {
+        let Some(session) = self.account.lock().unwrap().clone() else { return Ok(None) };
+        match crate::account::account(&self.provider.http, &session.token).await {
+            Ok(mut view) => {
+                if self.link_account_device(&session.token, &mut view).await {
+                    view = self.account_again(&session.token, view).await;
+                }
+                crate::account::save_saved(Some(&view));
+                Ok(Some(view))
+            }
+            // The session was ended on the gateway: signed out here too.
+            Err(e) if e.code == "bad_account_token" => {
+                self.forget_account().await;
+                Ok(None)
+            }
+            Err(e) => match crate::account::load_saved() {
+                Some(view) => Ok(Some(view)),
+                None => Err(e.into()),
+            },
+        }
+    }
+
+    /// Links this computer to the account's plan for this product, once. True when it joined just now.
+    async fn link_account_device(&self, token: &str, view: &mut crate::account::AccountView) -> bool {
+        view.device_error.clear();
+        if view.own_plan().is_none() || self.pro_token().is_some() {
+            return false;
+        }
+        let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Computer".into());
+        match crate::account::account_device(&self.provider.http, token, crate::PRODUCT, &name).await {
+            Ok(device) => match self.finish_pro_connect(&device).await {
+                Ok(_) => true,
+                Err(e) => {
+                    view.device_error = format!("{e:#}");
+                    false
+                }
+            },
+            Err(e) => {
+                view.device_error = e.friendly();
+                false
+            }
+        }
+    }
+
+    /// The account as it is now, after this computer joined it (the gateway lists the new computer too).
+    async fn account_again(&self, token: &str, was: crate::account::AccountView) -> crate::account::AccountView {
+        match crate::account::account(&self.provider.http, token).await {
+            Ok(view) => view,
+            Err(_) => was,
+        }
+    }
+
+    /// Buys a plan for the signed-in account: the checkout page to open in the browser.
+    pub async fn account_checkout(&self, tier: &str) -> anyhow::Result<String> {
+        let token = self.account_token().ok_or_else(|| anyhow::anyhow!("Sign in first."))?;
+        crate::account::checkout(&self.provider.http, &token, crate::PRODUCT, tier).await.map_err(Into::into)
+    }
+
+    /// Signs out of the account here and on the gateway, and stops using its plan on this computer.
+    pub async fn account_logout(&self) -> anyhow::Result<()> {
+        if let Some(token) = self.account_token() {
+            let _ = crate::account::logout(&self.provider.http, &token).await;
+        }
+        self.forget_account().await;
+        Ok(())
+    }
+
+    /// Forgets the account and unlinks this computer from the plan; the device stops counting against it.
+    async fn forget_account(&self) {
+        let _ = self.pro_disconnect().await;
+        let _ = self.save_account(None);
+        crate::account::save_saved(None);
     }
 
     pub fn usage_of(entries: &[Entry]) -> Usage {
@@ -3140,7 +3435,7 @@ fn list_hint(open: bool, steps: usize) -> Option<&'static str> {
 mod tests {
     #[test]
     fn a_round_is_what_happened_since_the_last_stop() {
-        let turn = |n: usize| Entry::Turn { id: "t".into(), ts: 0, ms: 0, before: None, after: None, files: (0..n).map(|i| serde_json::from_value(json!({"path": i.to_string(), "added": 1, "removed": 0, "kind": "changed"})).unwrap()).collect(), cost: 0.0, no_undo: None };
+        let turn = |n: usize| Entry::Turn { id: "t".into(), ts: 0, ms: 0, before: None, after: None, files: (0..n).map(|i| serde_json::from_value(json!({"path": i.to_string(), "added": 1, "removed": 0, "kind": "changed"})).unwrap()).collect(), cost: 0.0, no_undo: None, pro: None };
         let tool = || Entry::Tool { id: "r".into(), ts: 0, call_id: "c".into(), name: "read".into(), ok: true, output: String::new(), images: vec![], view: json!({}), ms: 0 };
         let r = last_round(&[tool(), tool(), Entry::Error { id: "e".into(), ts: 0, text: "old".into() }, turn(3), tool(), turn(2)]);
         assert_eq!((r.calls, r.files, r.error), (1, 2, None));

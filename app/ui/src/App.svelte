@@ -7,6 +7,7 @@
   import Update from './parts/Update.svelte';
   import Icon from './parts/Icon.svelte';
   import Palette from './parts/Palette.svelte';
+  import Plans from './parts/Plans.svelte';
   import Settings from './parts/Settings.svelte';
   import Sidebar from './parts/Sidebar.svelte';
   import Stage from './parts/Stage.svelte';
@@ -76,6 +77,7 @@
     else if (c && e.key === 'j') hit(() => app.meta && app.showStage(app.stage ? null : 'changes'));
     else if (e.key === 'Tab' && e.shiftKey && !app.dialog && app.meta && document.activeElement?.id === 'prompt')
       hit(() => app.change({ mode: modes[(modes.findIndex((m) => m.id === app.meta!.mode) + 1) % 3].id }));
+    else if (e.key === 'Escape' && app.plans) hit(() => (app.plans = false));
     else if (e.key === 'Escape' && app.dialog) hit(() => (app.dialog = null));
     else if (c && (e.key === 'r' || e.key === 'p' || e.key === 'f' && !app.meta)) e.preventDefault();
   }
@@ -110,6 +112,7 @@
   {#if app.dialog === 'closing'}<Closing />{/if}
   {#if app.dialog === 'update'}<Update />{/if}
 {/if}
+{#if app.plans}<Plans />{/if}
 {#if app.zoom}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="zoom" onclick={(e) => (e.target as HTMLElement).tagName !== 'IMG' && (app.zoom = null)}>

@@ -59,8 +59,25 @@ const KNOWN: &[Row] = &[
     ("lmstudio", "LM Studio", "Models on this computer", "http://127.0.0.1:1234/v1", Api::Chat, ""),
 ];
 
+/// The Pro subscription service of this app. It is not in `KNOWN`: every known row comes from a public service list,
+/// while Pro is this product's own gateway.
+pub fn pro_row() -> Service {
+    let (id, name) = if crate::PRODUCT == "patrol" { ("patrolpro", "PullPatrol Pro") } else { ("ghostpro", "Ghost Pro") };
+    Service { id: id.into(), name: name.into(), about: "Included AI, one bill".into(), url: format!("{}/v1", crate::pro::PRO_URL), api: Api::Chat, keys: format!("{}/", crate::pro::PRO_URL), keyless: false }
+}
+
+/// The product's name for sentences, such as "Ghost Pro".
+pub fn pro_name() -> &'static str {
+    if crate::PRODUCT == "patrol" { "PullPatrol Pro" } else { "Ghost Pro" }
+}
+
+/// The Pro service's id in this app ("ghostpro" or "patrolpro").
+pub fn pro_id() -> &'static str {
+    if crate::PRODUCT == "patrol" { "patrolpro" } else { "ghostpro" }
+}
+
 pub fn known() -> impl Iterator<Item = Service> {
-    KNOWN.iter().map(|(id, name, about, url, api, keys)| Service { id: (*id).into(), name: (*name).into(), about: (*about).into(), url: (*url).into(), api: *api, keys: (*keys).into(), keyless: keys.is_empty() })
+    KNOWN.iter().map(|(id, name, about, url, api, keys)| Service { id: (*id).into(), name: (*name).into(), about: (*about).into(), url: (*url).into(), api: *api, keys: (*keys).into(), keyless: keys.is_empty() }).chain(std::iter::once(pro_row()))
 }
 
 pub fn find(id: &str) -> Option<Service> {
@@ -72,12 +89,27 @@ impl Service {
         matches!(self.id.as_str(), "go" | "zen")
     }
 
+    /// The app's own Pro subscription service, reached through its gateway.
+    pub fn pro(&self) -> bool {
+        matches!(self.id.as_str(), "ghostpro" | "patrolpro")
+    }
+
     /// Go and pay as you go use the same key.
     pub fn account(&self) -> &str {
         if self.opencode() { "opencode" } else { &self.id }
     }
 
     pub fn base(&self) -> String {
+        if self.pro() {
+            // The Pro gateway's address: the built-in one, or GHOST_PRO_URL for tests and local gateways.
+            if let Ok(pro) = std::env::var("GHOST_PRO_URL") {
+                let t = pro.trim().trim_end_matches('/');
+                if !t.is_empty() {
+                    return format!("{t}/v1");
+                }
+            }
+            return format!("{}/v1", crate::pro::PRO_URL);
+        }
         let url = self.url.trim().trim_end_matches('/');
         // For tests: everything goes to one server, and each service but the first has its own path there.
         match std::env::var("GHOST_BASE_URL") {

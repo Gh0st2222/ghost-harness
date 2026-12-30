@@ -38,6 +38,9 @@ pub struct Model {
     /// For what is put into the cache, if that costs extra.
     pub price_write: f64,
     pub price_out: f64,
+    /// The maker's list price per 1M tokens, when the service is a market with a list to compare against.
+    pub list_in: f64,
+    pub list_out: f64,
     pub tiers: Vec<Tier>,
     /// The prices are known.
     pub priced: bool,
@@ -193,6 +196,66 @@ fn opencode(list: &Value, service: &Service) -> Vec<Model> {
         .collect()
 }
 
+/// A market's own list, such as the Pro gateway's: every chat model that can
+/// use tools, with live prices and the maker's list prices. The first models are featured.
+fn market(list: &Value, service: &Service) -> Vec<Model> {
+    let items = list["data"].as_array().cloned().unwrap_or_default();
+    let price = |v: &Value| v.as_f64().filter(|x| x.is_finite() && *x >= 0.0);
+    let mut out: Vec<Model> = items
+        .iter()
+        .filter_map(|m| {
+            if m["type"].as_str().is_some_and(|t| t != "chat") || m["supports_tools"] != true || m["available"] == false {
+                return None;
+            }
+            let id = m["id"].as_str().filter(|s| !s.is_empty())?;
+            let p = &m["pricing"];
+            let (price_in, price_out) = (price(&p["input_usd"])?, price(&p["output_usd"])?);
+            let low = id.to_lowercase();
+            let efforts: Vec<String> = if strings(&m["supported_parameters"]).iter().any(|x| x == "reasoning_effort") {
+                let family: &[&str] = if low.contains("deepseek") {
+                    &["low", "high", "max"]
+                } else if low.contains("claude") {
+                    &["low", "medium", "high", "max"]
+                } else if low.contains("gemini") {
+                    &["low", "high"]
+                } else if low.contains("gpt") || low.contains("/o1") || low.contains("/o3") || low.contains("/o4") {
+                    &["low", "medium", "high"]
+                } else {
+                    &[]
+                };
+                family.iter().map(|s| s.to_string()).collect()
+            } else {
+                vec![]
+            };
+            let vision = m["supports_vision"].as_bool().unwrap_or(false) || strings(&m["input_modalities"]).iter().any(|x| x == "image");
+            Some(Model {
+                id: format!("{}:{id}", service.id),
+                name: m["display_name"].as_str().unwrap_or(id).into(),
+                description: m["owned_by"].as_str().map(|o| format!("by {o}")).unwrap_or_default(),
+                context: m["context_length"].as_u64().unwrap_or(128_000),
+                output: m["max_output_tokens"].as_u64().unwrap_or(32_000),
+                vision,
+                efforts,
+                price_in,
+                price_cached: price(&p["cache_read_usd"]).unwrap_or(price_in),
+                price_write: price(&p["cache_write_usd"]).unwrap_or(0.0),
+                price_out,
+                list_in: price(&p["list_input_usd"]).unwrap_or(0.0),
+                list_out: price(&p["list_output_usd"]).unwrap_or(0.0),
+                priced: true,
+                api: Api::Chat,
+                echo: low.contains("deepseek"),
+                ..Default::default()
+            })
+        })
+        .collect();
+    // The gateway puts the featured models first; the picker shows the first few without searching.
+    for m in out.iter_mut().take(8) {
+        m.featured = true;
+    }
+    out
+}
+
 /// What models.dev knows about a model, added to what is known already.
 fn describe(mut m: Model, d: &Value) -> Model {
     let n = |v: &Value| v.as_f64().unwrap_or(0.0);
@@ -233,7 +296,7 @@ async fn catalog(http: &reqwest::Client) -> HashMap<String, Vec<Value>> {
     let get = async { http.get(url).timeout(Duration::from_secs(40)).send().await?.error_for_status()?.json::<Value>().await };
     let Ok(all) = get.await else { return read().unwrap_or_default() };
     let mut out = HashMap::new();
-    for s in services::known().filter(|s| !s.opencode()) {
+    for s in services::known().filter(|s| !s.opencode() && !s.pro()) {
         let mut list: Vec<Value> = all[&s.id]["models"].as_object().into_iter().flatten().filter(|(_, m)| m["tool_call"] == true && m["status"] != "deprecated").map(|(_, m)| {
             let keep = ["id", "name", "description", "release_date", "limit", "modalities", "reasoning_options", "interleaved", "cost"];
             Value::Object(keep.iter().map(|k| (k.to_string(), m[*k].clone())).filter(|(_, v)| !v.is_null()).collect())
@@ -298,6 +361,8 @@ async fn of_service(http: &reqwest::Client, s: &Settings, service: &Service, cat
     let mut out: Vec<Model> = vec![];
     if service.opencode() {
         out = live.as_ref().map(|l| opencode(l, service)).unwrap_or_default();
+    } else if service.pro() {
+        out = live.as_ref().map(|l| market(l, service)).unwrap_or_default();
     } else if let Ok(live) = &live {
         let make = |id: &str| Model::unknown(&format!("{}:{id}", service.id), Some(service));
         // Most say "data". Together sends the bare list.
@@ -348,7 +413,7 @@ async fn of_service(http: &reqwest::Client, s: &Settings, service: &Service, cat
 
 pub async fn load(http: &reqwest::Client, s: &Settings) -> Vec<Model> {
     let services: Vec<Service> = s.connected.iter().filter_map(|id| s.service(id)).collect();
-    let catalog = if services.iter().any(|s| !s.opencode()) { catalog(http).await } else { Default::default() };
+    let catalog = if services.iter().any(|s| !s.opencode() && !s.pro()) { catalog(http).await } else { Default::default() };
     let mut out: Vec<Model> = join_all(services.iter().map(|x| of_service(http, s, x, &catalog))).await.into_iter().flatten().collect();
     // The chosen model is always there, also when its service can't be asked.
     if !out.iter().any(|m| m.id == s.model) {
@@ -392,5 +457,34 @@ mod tests {
         assert_eq!(m(&["low", "high", "max"]).effort("medium").as_deref(), Some("high"));
         assert_eq!(m(&["high"]).effort("low").as_deref(), Some("high"));
         assert_eq!(m(&[]).effort("low"), None);
+    }
+
+    #[test]
+    fn a_market_list_keeps_tool_models_with_live_and_list_prices() {
+        let service = services::pro_row();
+        let list = json!({"object":"list","data":[
+            {"id":"acme/no-tools","type":"chat","supports_tools":false,"pricing":{"input_usd":0.1,"output_usd":0.2}},
+            {"id":"acme/gone","type":"chat","supports_tools":true,"available":false,"pricing":{"input_usd":0.1,"output_usd":0.2}},
+            {"id":"acme/unpriced","type":"chat","supports_tools":true,"pricing":{}},
+            {"id":"deepseek/deepseek-v4.1-flash-1214","type":"chat","display_name":"DeepSeek V4.1 Flash 1214","owned_by":"DeepSeek","available":true,"context_length":1048576,"max_output_tokens":393216,"supports_tools":true,"supports_vision":true,"supported_parameters":["tools","reasoning_effort"],"pricing":{"input_usd":0.01755,"output_usd":0.0702,"cache_read_usd":0.000351,"cache_write_usd":0.01755,"list_input_usd":0.15,"list_output_usd":0.6}},
+            {"id":"openai/gpt-6.3-astra","type":"chat","display_name":"GPT-6.3 Astra","available":true,"context_length":400000,"max_output_tokens":64000,"supports_tools":true,"supports_vision":true,"supported_parameters":["reasoning_effort"],"pricing":{"input_usd":0.694,"output_usd":3.4699,"list_input_usd":1.388,"list_output_usd":6.9398}}
+        ]});
+        let models = market(&list, &service);
+        assert_eq!(models.len(), 2);
+        let ds = &models[0];
+        assert_eq!(ds.id, format!("{}:deepseek/deepseek-v4.1-flash-1214", service.id));
+        assert_eq!((ds.name.as_str(), ds.description.as_str()), ("DeepSeek V4.1 Flash 1214", "by DeepSeek"));
+        assert_eq!((ds.context, ds.output, ds.vision, ds.echo, ds.featured), (1_048_576, 393_216, true, true, true));
+        assert_eq!((ds.price_in, ds.price_out, ds.price_cached, ds.price_write), (0.01755, 0.0702, 0.000351, 0.01755));
+        assert_eq!((ds.list_in, ds.list_out), (0.15, 0.6));
+        assert!(ds.priced);
+        assert_eq!(ds.efforts, ["low", "high", "max"].map(String::from).to_vec());
+        assert_eq!(ds.effort("high").as_deref(), Some("high"));
+        let astra = &models[1];
+        assert_eq!((astra.echo, astra.featured, astra.list_in, astra.list_out), (false, true, 1.388, 6.9398));
+        assert_eq!(astra.efforts, ["low", "medium", "high"].map(String::from).to_vec());
+        // A model without cache prices falls back to its input price.
+        assert_eq!(service.name, "Ghost Pro");
+        assert!(service.pro() && service.url.starts_with("https://"));
     }
 }

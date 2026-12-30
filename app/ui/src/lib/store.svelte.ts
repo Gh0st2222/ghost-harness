@@ -59,6 +59,8 @@ class Store {
   stage = $state<Stage | null>(null);
   stageTurn = $state<string | null>(null);
   dialog = $state<'settings' | 'palette' | 'closing' | 'update' | null>(null);
+  /** The plans dialog (Ghost Pro), over everything else. */
+  plans = $state(false);
   uploads = $state<Upload[]>([]);
   spare = $state<Spare>({ busy: false, at: 0, error: '', place: '', same_disk: [] });
   update = $state<Update>({ doing: '', found: null, done: 0, error: '', looked: 0, installed: false });

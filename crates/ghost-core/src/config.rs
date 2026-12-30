@@ -206,6 +206,28 @@ impl Settings {
     }
 }
 
+/// The account session token (Continue with Google / GitHub). Lives in Windows Credential Manager like the service keys.
+/// In tests nothing is stored there: the key comes from the environment and an account lasts as long as the app runs.
+pub fn account_token() -> Option<String> {
+    if std::env::var_os("GHOST_API_KEY").is_some() {
+        return None;
+    }
+    keyring::Entry::new(SERVICE, "account").ok()?.get_password().ok().filter(|t| !t.is_empty())
+}
+
+pub fn set_account_token(token: &str) -> anyhow::Result<()> {
+    if std::env::var_os("GHOST_API_KEY").is_some() {
+        return Ok(());
+    }
+    let entry = keyring::Entry::new(SERVICE, "account")?;
+    if token.trim().is_empty() {
+        let _ = entry.delete_credential();
+    } else {
+        entry.set_password(token.trim())?;
+    }
+    Ok(())
+}
+
 pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> anyhow::Result<()> {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, data)?;

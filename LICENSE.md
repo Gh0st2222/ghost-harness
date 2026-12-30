@@ -1,91 +1,48 @@
 Required Notice: Copyright 2026 Gh0st2222 (https://github.com/Gh0st2222/ghost-harness)
 
-The software is licensed under the PolyForm Noncommercial License 1.0.0, printed in full below, together with this additional permission.
+# Ghost Source Licence 1.0
 
-# Additional permission: use at work
+**Free for personal use. Pro for work.**
 
-In addition to the terms below, the licensor grants you a copyright license and a patent license to use the software, and to make changes and new works based on it, for your own work and for the internal business of your company. This includes paid work for clients. Within your company you may also share copies of the software and of your changes.
+This licence covers the Ghost software: its source code, documentation and every release that ships with this file. Releases published earlier stay under the licence they shipped with.
 
-What you make by using the software, such as code, designs and documents, is yours as far as the licensor is concerned. You may sell it.
+## 1. Free for personal use
 
-This additional permission doesn't cover:
+You may read, copy, change, run and share the software, and make new works based on it, for **personal, educational and evaluation use**: your own projects, study, research, hobby work, testing and trying it out, without a commercial purpose. You may share copies and changed versions for those purposes, free of charge.
 
-- selling, renting out or licensing the software, or a changed version of it, for payment
-- including the software or any part of its code in a product or service that others pay for
-- offering the software to others as a paid hosted service
+What you make with the software (code, designs, documents and other output) is yours. You may sell it. This licence covers the software itself, not your work.
 
-Each of these needs a separate written agreement with the licensor. All other terms below, such as Notices, Patent Defense, Violations and No Liability, apply to this additional permission too.
+## 2. Pro for work
 
-# PolyForm Noncommercial License 1.0.0
+Use at work, for a business, for clients or for any other commercial purpose is allowed when, for each person using the software, at least one of these applies:
 
-<https://polyformproject.org/licenses/noncommercial/1.0.0>
+- **An active Ghost Pro subscription**, any plan (Starter, Pro, Max or Max X2), bought through the official checkout. The plan's number of computers is the number of computers it covers for that person. Ghost Pro includes a commercial-use licence for the person named on the subscription.
+- **A written commercial licence** from the licensor (see [COMMERCIAL.md](COMMERCIAL.md)).
 
-## Acceptance
+A personal project that starts to earn money needs a plan from the moment the use becomes commercial.
 
-In order to get any license under these terms, you must agree to them as both strict obligations and conditions to all your licenses.
+## 3. What needs a written agreement
 
-## Copyright License
+Without a written agreement from the licensor, you may not:
 
-The licensor grants you a copyright license for the software to do everything you might do with the software that would otherwise infringe the licensor's copyright in it for any permitted purpose.  However, you may only distribute the software according to [Distribution License](#distribution-license) and make changes or new works based on the software according to [Changes and New Works License](#changes-and-new-works-license).
+- sell, rent, sublicense or otherwise charge others for the software or a changed version of it;
+- include the software or any part of its code in a product or service that others pay for;
+- offer the software, or a changed version of it, to others as a paid or managed hosted service;
+- remove or hide this licence, the Required Notice lines, or the checks that ask for a Pro plan.
 
-## Distribution License
+To ask for an agreement, see [COMMERCIAL.md](COMMERCIAL.md).
 
-The licensor grants you an additional copyright license to distribute copies of the software.  Your license to distribute covers distributing the software with changes and new works permitted by [Changes and New Works License](#changes-and-new-works-license).
+## 4. Conditions
 
-## Notices
+- **Notices.** Anyone who gets a copy of the software or a changed version from you must also get this licence or its address, and the Required Notice lines above.
+- **Changes.** You may change the software. Changed versions stay under this licence, and must say plainly that they were changed and are not the original.
+- **Patent licence.** The licensor grants you a patent licence for patent claims the licensor can license, or becomes able to license, that you would infringe by using the software as allowed here. It ends at once if you claim in writing that the software infringes a patent.
+- **No other rights.** These terms do not allow you to sublicense or transfer any licence to anyone else, and imply no other licences.
+- **Violations.** The first time you are told in writing that you have violated these terms, your licences continue if you come into full compliance and take practical steps to correct past violations within 32 days of the notice. Otherwise all your licences end immediately.
+- **No liability.** ***As far as the law allows, the software comes as is, without any warranty or condition, and the licensor will not be liable to you for any damages arising out of these terms or the use or nature of the software, under any kind of legal claim.***
 
-You must ensure that anyone who gets a copy of any part of the software from you also gets a copy of these terms or the URL for them above, as well as copies of any plain-text lines beginning with `Required Notice:` that the licensor provided with the software.  For example:
+## 5. Definitions
 
-> Required Notice: Copyright Yoyodyne, Inc. (http://example.com)
+The **licensor** is Gh0st2222, the individual offering these terms. The **software** is Ghost, made available under these terms, including its source code and documentation. **You** is the individual agreeing to these terms. **Use** means anything you do with the software that would otherwise infringe the licensor's copyright in it. A **commercial purpose** is any use aimed at earning money or saving costs for a business, including work for an employer or a client.
 
-## Changes and New Works License
-
-The licensor grants you an additional copyright license to make changes and new works based on the software for any permitted purpose.
-
-## Patent License
-
-The licensor grants you a patent license for the software that covers patent claims the licensor can license, or becomes able to license, that you would infringe by using the software.
-
-## Noncommercial Purposes
-
-Any noncommercial purpose is a permitted purpose.
-
-## Personal Uses
-
-Personal use for research, experiment, and testing for the benefit of public knowledge, personal study, private entertainment, hobby projects, amateur pursuits, or religious observance, without any anticipated commercial application, is use for a permitted purpose.
-
-## Noncommercial Organizations
-
-Use by any charitable organization, educational institution, public research organization, public safety or health organization, environmental protection organization, or government institution is use for a permitted purpose regardless of the source of funding or obligations resulting from the funding.
-
-## Fair Use
-
-You may have "fair use" rights for the software under the law. These terms do not limit them.
-
-## No Other Rights
-
-These terms do not allow you to sublicense or transfer any of your licenses to anyone else, or prevent the licensor from granting licenses to anyone else.  These terms do not imply any other licenses.
-
-## Patent Defense
-
-If you make any written claim that the software infringes or contributes to infringement of any patent, your patent license for the software granted under these terms ends immediately. If your company makes such a claim, your patent license ends immediately for work on behalf of your company.
-
-## Violations
-
-The first time you are notified in writing that you have violated any of these terms, or done anything with the software not covered by your licenses, your licenses can nonetheless continue if you come into full compliance with these terms, and take practical steps to correct past violations, within 32 days of receiving notice.  Otherwise, all your licenses end immediately.
-
-## No Liability
-
-***As far as the law allows, the software comes as is, without any warranty or condition, and the licensor will not be liable to you for any damages arising out of these terms or the use or nature of the software, under any kind of legal claim.***
-
-## Definitions
-
-The **licensor** is the individual or entity offering these terms, and the **software** is the software the licensor makes available under these terms.
-
-**You** refers to the individual or entity agreeing to these terms.
-
-**Your company** is any legal entity, sole proprietorship, or other kind of organization that you work for, plus all organizations that have control over, are under the control of, or are under common control with that organization.  **Control** means ownership of substantially all the assets of an entity, or the power to direct its management and policies by vote, contract, or otherwise.  Control can be direct or indirect.
-
-**Your licenses** are all the licenses granted to you for the software under these terms.
-
-**Use** means anything you do with the software requiring one of your licenses.
+Contact and agreements: [COMMERCIAL.md](COMMERCIAL.md).

@@ -434,7 +434,128 @@ function other(format, service, res, reply, n, size, old) {
   res.end();
 }
 
+// ---- Ghost Pro gateway stand-in, under /pro. The app reaches it through GHOST_PRO_URL.
+const proToken = 'ghp_fake_pro_token';
+// The account: one person who signs in with Google or GitHub, and the plan they buy for it.
+const acct = { token: 'ghs_fake_account_token', signedIn: false, pending: null, polls: 0, provider: '', deviceRevoked: false, checkouts: [],
+  user: { id: 'usr_fake', email: 'ada@example.com', name: 'Ada Lovelace', picture: '', providers: { google: false, github: false } }, plan: null, devices: [] };
+const ACCT_TIERS = { starter: { name: 'Starter', allowance: 11, parallel: 1, devices: 1 }, pro: { name: 'Pro', allowance: 28.5, parallel: 2, devices: 2 }, max: { name: 'Max', allowance: 57.5, parallel: 4, devices: 3 }, maxx2: { name: 'Max X2', allowance: 116, parallel: 8, devices: 5 } };
+/** Buys a plan for the account the way the gateway's checkout + webhook would. */
+function acctPlan(key) {
+  const t = ACCT_TIERS[key] ?? ACCT_TIERS.pro;
+  return { subscription_id: `mem_fake_${key}`, tier_key: key, tier_name: t.name, status: 'active', allowance_usd: t.allowance,
+    limits: { five_hour_usd: t.allowance / 10, week_usd: t.allowance / 2, month_usd: t.allowance, max_parallel: t.parallel, max_repos: null, devices: t.devices },
+    period_start: '2026-12-30T00:00:00.000Z', period_end: '2027-01-30T00:00:00.000Z', cancel_at_period_end: false,
+    portal_url: `http://127.0.0.1:${port}/pro/portal`, upgrade_url: `http://127.0.0.1:${port}/pro/#ghost` };
+}
+/** One plan as GET /api/account lists it: the /v1/me fields, plus whether it is usable and its computers. */
+function acctSub() {
+  const p = acct.plan;
+  return { subscription_id: p.subscription_id, product: 'ghost', tier_key: p.tier_key, tier_name: p.tier_name, status: p.status, commercial_licence: true, allowance_usd: p.allowance_usd, used_period_usd: 0.4, used_week_usd: 0.2, used_5h_usd: 0.05, limits: p.limits, period_start: p.period_start, period_end: p.period_end, cancel_at_period_end: false, remaining_usd: p.allowance_usd - 0.4, portal_url: p.portal_url, upgrade_url: p.upgrade_url, usable: true, devices: acct.devices };
+}
+function pro(req, res) {
+  const url = req.url.slice(4);
+  const send = (status, obj) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(obj));
+  let body = '';
+  req.setEncoding('utf8');
+  req.on('data', (d) => (body += d)).on('end', () => {
+    let q = {};
+    try { q = body ? JSON.parse(body) : {}; } catch {}
+    if (req.method === 'POST' && url === '/api/device/start') return send(201, { device_code: 'dev_code_1', user_code: 'ABCD-EFGH', verification_uri: `http://127.0.0.1:${port}/pro/start?code=ABCD-EFGH`, interval: 3, expires_in: 900 });
+    // The plans as the gateway describes them to the in-app plans dialog (no key needed).
+    if (req.method === 'GET' && url.startsWith('/api/plans')) return send(200, {
+      product: 'ghost', pro_name: 'Ghost Pro', currency: 'usd', interval: 'month', total_models: 335,
+      no_refund: 'All payments are non-refundable. Cancel any time; your plan stays active until the end of the paid period. Unused AI does not roll over.',
+      tiers: [
+        { key: 'starter', name: 'Starter', price_usd: 20, popular: false, tagline: 'For evenings and side projects.', allowance_usd: 11.5, max_parallel: 1, max_repos: null, devices: 1 },
+        { key: 'pro', name: 'Pro', price_usd: 50, popular: true, tagline: 'For every day.', allowance_usd: 30, max_parallel: 2, max_repos: null, devices: 2 },
+        { key: 'max', name: 'Max', price_usd: 100, popular: false, tagline: 'For heavy days, across several projects.', allowance_usd: 60, max_parallel: 4, max_repos: null, devices: 3 },
+        { key: 'maxx2', name: 'Max X2', price_usd: 200, popular: false, tagline: 'For overnight runs and the heaviest days.', allowance_usd: 120, max_parallel: 8, max_repos: null, devices: 5 },
+      ],
+    });
+    if (req.method === 'POST' && url === '/api/device/token') return send(200, { device_token: proToken, product: 'ghost', tier_key: 'pro' });
+    if (req.method === 'POST' && url === '/api/pair/redeem') {
+      const code = String(q.pair_code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (code.length !== 8) return send(400, { error: 'invalid' });
+      return send(200, { device_token: proToken, product: 'ghost', tier_key: 'pro' });
+    }
+    // ---- the account: Continue with Google / GitHub. The browser part finishes by itself on the second poll.
+    if (req.method === 'POST' && url === '/api/auth/start') {
+      if (q.provider !== 'google' && q.provider !== 'github') return send(400, { error: { code: 'invalid_request', message: "provider must be 'google' or 'github'." } });
+      acct.provider = q.provider;
+      acct.pending = 'ghl_fake_1';
+      acct.polls = 0;
+      return send(201, { code: acct.pending, url: `http://127.0.0.1:${port}/pro/auth/${q.provider}/start?code=${acct.pending}`, interval: 2, expires_in: 900 });
+    }
+    if (req.method === 'POST' && url === '/api/auth/token') {
+      if (q.code !== acct.pending) return send(400, { error: 'invalid' });
+      if (++acct.polls < 2) return send(202, { status: 'pending' });
+      acct.pending = null;
+      acct.signedIn = true;
+      acct.user.providers[acct.provider] = true;
+      return send(200, { account_token: acct.token, provider: acct.provider, user: acct.user, subscriptions: acct.plan ? [acctSub()] : [] });
+    }
+    if (url === '/api/account' || url.startsWith('/api/account/')) {
+      if (req.headers.authorization !== `Bearer ${acct.token}` || !acct.signedIn) return send(401, { error: { code: 'bad_account_token', message: 'This account session is not valid. Sign in again.' } });
+      if (req.method === 'GET' && url === '/api/account') return send(200, { user: acct.user, subscriptions: acct.plan ? [acctSub()] : [] });
+      if (req.method === 'POST' && url === '/api/account/device') {
+        if (!acct.plan) return send(402, { error: { code: 'no_plan', message: 'No active Ghost Pro plan is linked to this account yet.', type: 'insufficient_quota', upgrade_url: `http://127.0.0.1:${port}/pro/#ghost` } });
+        if (acct.devices.length >= acct.plan.limits.devices) return send(409, { error: { code: 'device_limit', message: 'This plan already has its maximum number of computers linked.', type: 'invalid_request_error', upgrade_url: `http://127.0.0.1:${port}/pro/#ghost` } });
+        acct.devices.push({ id: `dev_${acct.devices.length + 1}`, name: String(q.device_name || 'Computer'), created_at: '2026-12-30T00:00:00.000Z', last_seen_at: '2026-12-30T00:00:00.000Z' });
+        acct.deviceRevoked = false;
+        return send(200, { device_token: proToken, subscription_id: acct.plan.subscription_id, product: 'ghost', tier_key: acct.plan.tier_key, tier_name: acct.plan.tier_name });
+      }
+      if (req.method === 'POST' && url === '/api/account/checkout') {
+        if (!ACCT_TIERS[q.tier]) return send(400, { error: { code: 'invalid_request', message: 'Pick one of Starter, Pro, Max or Max X2.' } });
+        acct.plan = acctPlan(q.tier);
+        acct.devices = [];
+        acct.checkouts.push(q.tier);
+        return send(200, { url: `http://127.0.0.1:${port}/pro/whop/return` });
+      }
+      if (req.method === 'POST' && url === '/api/account/logout') {
+        acct.signedIn = false;
+        return send(200, { ok: true });
+      }
+      return send(404, { error: { code: 'not_found', message: 'no such route' } });
+    }
+    // Window tests set GHOST_API_KEY, which stands in for every service's key, so the paired token arrives as that value.
+    const auth = req.headers.authorization;
+    if (auth !== `Bearer ${proToken}` && auth !== 'Bearer test-key') return send(401, { error: { code: 'bad_device_token', message: 'This device is not signed in.' } });
+    if (acct.deviceRevoked) return send(401, { error: { code: 'bad_device_token', message: 'This device is not signed in.' } });
+    if (req.method === 'POST' && url === '/v1/me/revoke') {
+      acct.deviceRevoked = true;
+      acct.devices = [];
+      return send(200, { ok: true });
+    }
+    if (req.method === 'POST' && url === '/api/pair/start') return send(200, { pair_code: 'WXYZ2345', expires_in: 600 });
+    if (req.method === 'GET' && url === '/v1/me') {
+      if (acct.plan && !acct.deviceRevoked) { const p = acct.plan; return send(200, { product: 'ghost', tier_key: p.tier_key, tier_name: p.tier_name, status: 'active', commercial_licence: true, allowance_usd: p.allowance_usd, used_period_usd: 0.4, used_week_usd: 0.2, used_5h_usd: 0.05, limits: p.limits, period_start: p.period_start, period_end: p.period_end, cancel_at_period_end: false, remaining_usd: p.allowance_usd - 0.4, portal_url: p.portal_url, upgrade_url: p.upgrade_url }); }
+      return send(200, { product: 'ghost', tier_key: 'pro', tier_name: 'Pro', status: 'active', commercial_licence: true, allowance_usd: 30, used_period_usd: 1.25, used_week_usd: 0.6, used_5h_usd: 0.1, limits: { five_hour_usd: 3, week_usd: 15, month_usd: 30, max_parallel: 2, max_repos: null, devices: 2 }, period_start: '2026-12-28T00:00:00.000Z', period_end: '2027-01-28T00:00:00.000Z', cancel_at_period_end: false, remaining_usd: 28.75, portal_url: `http://127.0.0.1:${port}/pro/portal`, upgrade_url: `http://127.0.0.1:${port}/pro/#ghost` });
+    }
+    if (req.method === 'POST' && url === '/v1/me/portal') return send(200, { url: `http://127.0.0.1:${port}/pro/portal` });
+    if (req.method === 'GET' && url === '/v1/models') return send(200, { object: 'list', data: [
+      { id: 'deepseek/deepseek-v4.1-flash-1214', type: 'chat', display_name: 'DeepSeek V4.1 Flash 1214', owned_by: 'DeepSeek', available: true, context_length: 1048576, max_output_tokens: 393216, supports_tools: true, supports_reasoning: true, supports_vision: true, supported_parameters: ['tools', 'reasoning_effort'], pricing: { input_usd: 0.01755, output_usd: 0.0702, cache_read_usd: 0.000351, cache_write_usd: 0.01755, list_input_usd: 0.15, list_output_usd: 0.6 } },
+      { id: 'openai/gpt-6.3-astra', type: 'chat', display_name: 'GPT-6.3 Astra', owned_by: 'OpenAI', available: true, context_length: 400000, max_output_tokens: 64000, supports_tools: true, supports_vision: true, supported_parameters: ['tools', 'reasoning_effort'], pricing: { input_usd: 0.694, output_usd: 3.4699, list_input_usd: 1.388, list_output_usd: 6.9398 } },
+    ] });
+    if (req.method === 'POST' && url === '/v1/chat/completions') {
+      if (!Array.isArray(q.messages)) return send(400, { error: { code: 'invalid_request', message: 'no messages' } });
+      const last = JSON.stringify(q.messages.at(-1)?.content ?? '');
+      const reply = last.includes('ready') ? 'ready' : 'Hello from Ghost Pro.';
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      const ev = (o) => res.write(`data: ${JSON.stringify(o)}\n\n`);
+      ev({ id: 'pro-chat-1', object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant', content: reply } }] });
+      ev({ id: 'pro-chat-1', object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+      ev({ id: 'pro-chat-1', object: 'chat.completion.chunk', choices: [], usage: { prompt_tokens: 120, completion_tokens: 8, total_tokens: 128, cost_usd: 0.0014, prompt_tokens_details: { cached_tokens: 100 } } });
+      ev({ ghost_usage: { cost_usd: 0.0014, used_period_usd: 1.2514, used_week_usd: 0.6014, used_5h_usd: 0.1014, remaining_usd: 28.7486 } });
+      res.end('data: [DONE]\n\n');
+      return;
+    }
+    send(404, { error: { code: 'not_found', message: 'no such route' } });
+  });
+}
+
 http.createServer((req, res) => {
+  if (req.url.startsWith('/pro/')) { pro(req, res); return; }
   if (req.url === '/catalog.json') { res.end(JSON.stringify(catalog)); return; }
   // Every service but the first has its own address here.
   const [, service = 'go', path] = req.url.match(/^\/at\/([\w-]+)(\/.*)$/) ?? [, 'go', req.url];

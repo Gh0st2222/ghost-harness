@@ -217,4 +217,28 @@ pub mod tests {
         let b = chat::body(&request(&m, &e, &[], &s), "groq", &Quirks::from(["reasoning_effort".to_string(), "max_tokens".into(), "stream_options".into()]));
         assert!(b["reasoning_effort"].is_null() && b["max_tokens"].is_null() && b["stream_options"].is_null() && b["max_completion_tokens"] == 64_000);
     }
+
+    #[test]
+    fn a_pro_receipt_rides_along_and_other_streams_have_none() {
+        let (m, s) = (model("ghostpro:deepseek/deepseek-v4.1-flash-1214", Api::Chat), crate::Settings::default());
+        let r = request(&m, &[], &[], &s);
+        let reply = read(
+            &mut chat::Read::default(),
+            &r,
+            &[
+                json!({"id": "x", "choices": [{"delta": {"content": "Hi"}}]}),
+                json!({"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 2, "cost_usd": 0.00042}}),
+                json!({"ghost_usage": {"cost_usd": 0.00042, "used_period_usd": 1.5, "used_week_usd": 1.2, "used_5h_usd": 0.3, "remaining_usd": 28.5}}),
+                json!({"choices": [{"delta": {}, "finish_reason": "stop"}]}),
+            ],
+        );
+        assert_eq!(reply.text, "Hi");
+        let receipt = reply.pro.clone().unwrap();
+        assert_eq!((receipt.cost_usd, receipt.used_period_usd, receipt.used_week_usd, receipt.used_5h_usd, receipt.remaining_usd), (0.00042, 1.5, 1.2, 0.3, 28.5));
+        assert_eq!(reply.billed, Some(0.00042));
+        // An ordinary stream carries no receipt and costs the estimated price as before.
+        let plain = read(&mut chat::Read::default(), &r, &[json!({"choices": [{"delta": {"content": "Hi"}, "finish_reason": "stop"}]})]);
+        assert!(plain.pro.is_none());
+        assert_eq!(plain.billed, None);
+    }
 }

@@ -6,7 +6,11 @@
   let { value, pick, up = false, end = false, cls = 'pick model' }: { value: string; pick: (id: string) => void; up?: boolean; end?: boolean; cls?: string } = $props();
   const now = $derived(app.model(value));
   const from = (m: Model) => m.id.slice(0, m.id.indexOf(':'));
-  const about = (m: Model) => [m.vision ? '' : 'No pictures', `${tokens(m.context)} context`, m.priced ? (m.price_in || m.price_out ? `$${m.price_in} in, $${m.price_out} out` : 'Free') : ''].filter(Boolean).join(', ');
+  const pro = (m: Model) => m.id.startsWith('ghostpro:');
+  const about = (m: Model) =>
+    pro(m)
+      ? [m.vision ? '' : 'No pictures', 'included in Ghost Pro', `${tokens(m.context)} context`].filter(Boolean).join(', ')
+      : [m.vision ? '' : 'No pictures', `${tokens(m.context)} context`, m.priced ? (m.price_in || m.price_out ? `$${m.price_in} in, $${m.price_out} out` : 'Free') : ''].filter(Boolean).join(', ');
   const several = $derived(new Set(app.models.map(from)).size > 1);
   const items = $derived.by(() => {
     let last = '';

@@ -10,6 +10,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 pub enum Delta<'a> {
@@ -33,6 +34,8 @@ pub struct Reply {
     pub native: Option<Native>,
     /// The price, if the service names it.
     pub billed: Option<f64>,
+    /// The Pro gateway's receipt for this call, when it came through the gateway.
+    pub pro: Option<crate::pro::ProUse>,
 }
 
 pub struct Request<'a> {
@@ -49,6 +52,55 @@ pub struct Provider {
     pub http: reqwest::Client,
     /// What each model's service has refused, so the next request leaves it out from the start.
     quirks: Mutex<HashMap<String, Quirks>>,
+    /// How many calls may be in flight through a Pro plan's gateway at once.
+    pro_gate: ProGate,
+}
+
+/// How many model calls may be on their way through a Pro plan's gateway at once. The gateway refuses more than the
+/// plan's `max_parallel` with 429, and a PullPatrol review makes several calls at once (three reviewers, then a lead),
+/// so calls wait here for a free slot instead of running into that refusal. Zero means no plan is known and nothing waits.
+#[derive(Default)]
+struct ProGate {
+    /// (limit, calls inside).
+    state: Mutex<(usize, usize)>,
+    free: Notify,
+}
+
+/// A call's place in the gate; leaving gives it back.
+struct ProPlace<'a>(&'a ProGate);
+
+impl Drop for ProPlace<'_> {
+    fn drop(&mut self) {
+        self.0.state.lock().unwrap().1 -= 1;
+        self.0.free.notify_waiters();
+    }
+}
+
+impl ProGate {
+    fn set_limit(&self, limit: usize) {
+        self.state.lock().unwrap().0 = limit;
+        self.free.notify_waiters();
+    }
+
+    /// Waits for a free slot. None when the work was stopped while waiting.
+    async fn enter(&self, cancel: &CancellationToken) -> Option<ProPlace<'_>> {
+        loop {
+            let wake = self.free.notified();
+            tokio::pin!(wake);
+            wake.as_mut().enable();
+            {
+                let mut s = self.state.lock().unwrap();
+                if s.0 == 0 || s.1 < s.0 {
+                    s.1 += 1;
+                    return Some(ProPlace(self));
+                }
+            }
+            tokio::select! {
+                _ = &mut wake => {}
+                _ = cancel.cancelled() => return None,
+            }
+        }
+    }
 }
 
 const TRIES: u32 = 6;
@@ -61,7 +113,12 @@ impl Provider {
             .tcp_keepalive(Duration::from_secs(30))
             .build()
             .expect("http client");
-        Self { http, quirks: Default::default() }
+        Self { http, quirks: Default::default(), pro_gate: Default::default() }
+    }
+
+    /// Sets how many calls may be in flight through the Pro gateway at once: the plan's `max_parallel`, or 0 for no plan.
+    pub fn set_pro_parallel(&self, limit: usize) {
+        self.pro_gate.set_limit(limit);
     }
 
     pub async fn stream(&self, r: &Request<'_>, cancel: &CancellationToken, on: &mut (dyn FnMut(Delta) + Send)) -> anyhow::Result<Reply> {
@@ -72,6 +129,15 @@ impl Provider {
         if key.is_none() && !service.keyless {
             anyhow::bail!("There is no API key for {} yet. Open Settings and connect it.", service.name);
         }
+        // A call through the Pro gateway keeps its place for the whole stream, retries included.
+        let _place = if service.pro() {
+            match self.pro_gate.enter(cancel).await {
+                Some(p) => Some(p),
+                None => return Ok(Reply { stopped: true, ..Default::default() }),
+            }
+        } else {
+            None
+        };
         let mut attempt = 0;
         loop {
             attempt += 1;
@@ -183,7 +249,10 @@ impl Provider {
         if reply.finish.is_empty() {
             return Err(Failure::soft("The reply was cut off."));
         }
-        reply.usage.cost = price(reply.billed, r.model.cost(&reply.usage));
+        let listed = r.model.cost(&reply.usage);
+        // A Pro call is part of the plan and costs the user nothing extra, so the app's own money counters (session spend,
+        // the sleeping budget, the "spent" totals) only ever count their own services. The gateway settles the real bill.
+        reply.usage.cost = if service.pro() { 0.0 } else { price(reply.billed, listed) };
         Ok(reply)
     }
 }
@@ -238,6 +307,12 @@ impl Failure {
             said = format!("{said}: {}", crate::util::clip(raw, 300));
         }
         let low = said.to_lowercase();
+        // The Pro gateway names the reason in `error.code` with sentences meant for the user. Those are final.
+        if service.pro() {
+            if let Some(f) = pro_failure(&v["error"]) {
+                return f;
+            }
+        }
         let limit = code == 429 && (after.is_some_and(|a| a.as_secs() > 90) || low.contains("insufficient_quota") || low.contains("exceeded your current quota"));
         let hint = match code {
             401 => format!("The API key for {} was refused. Check it in Settings.", service.name),
@@ -254,6 +329,33 @@ impl Failure {
             quirk: if matches!(code, 400 | 422) { quirk(&low, r, sent, quirks) } else { None },
         }
     }
+}
+
+/// A Pro gateway refusal with its own code (plan limits, billing, sign-out). Never retried.
+fn pro_failure(err: &Value) -> Option<Failure> {
+    let kind = err["code"].as_str().unwrap_or("");
+    let message = err["message"].as_str().unwrap_or("").trim();
+    let reset = err["reset_at"].as_str();
+    let text = match kind {
+        "limit_5h" | "limit_week" | "limit_month" => {
+            if !message.is_empty() {
+                message.to_string()
+            } else {
+                format!("You've reached this plan's AI limit.{}{}", if reset.is_some() { " It frees up at " } else { "" }, reset.unwrap_or(""))
+            }
+        }
+        "subscription_paused" => format!("Your {} subscription is paused. Check billing in Settings.", crate::services::pro_name()),
+        "plan_concurrency_limit" => {
+            if message.is_empty() {
+                "This plan is running as many requests at once as it allows. Wait for one to finish or upgrade.".into()
+            } else {
+                message.to_string()
+            }
+        }
+        "bad_device_token" => format!("{} was signed out. Reconnect it in Settings.", crate::services::pro_name()),
+        _ => return None,
+    };
+    Some(Failure { text, retry: false, after: None, quirk: None })
 }
 
 /// The part of the request that the service complains about, if it can do without it.
@@ -294,5 +396,25 @@ mod tests {
         assert_eq!(super::price(Some(0.0), 0.02), 0.02);
         assert_eq!(super::price(Some(0.01), 0.02), 0.01);
         assert_eq!((super::price(None, 0.02), super::price(Some(0.0), 0.0)), (0.02, 0.0));
+    }
+
+    #[test]
+    fn pro_refusals_are_final_and_readable() {
+        let limit = serde_json::json!({"code":"limit_5h","message":"You've reached this plan's 5-hour AI limit. It frees up at 2026-12-28T17:00:00.000Z.","reset_at":"2026-12-28T17:00:00.000Z"});
+        let f = super::pro_failure(&limit).unwrap();
+        assert!(!f.retry && f.quirk.is_none());
+        assert!(f.text.contains("5-hour AI limit") && f.text.contains("17:00"));
+        // A limit without a sentence still says when it frees up.
+        let bare = super::pro_failure(&serde_json::json!({"code":"limit_week","reset_at":"2027-01-02T00:00:00Z"})).unwrap();
+        assert!(bare.text.contains("weekly") == false && bare.text.contains("frees up at 2027-01-02"));
+        let paused = super::pro_failure(&serde_json::json!({"code":"subscription_paused"})).unwrap();
+        assert_eq!(paused.text, format!("Your {} subscription is paused. Check billing in Settings.", crate::services::pro_name()));
+        let out = super::pro_failure(&serde_json::json!({"code":"bad_device_token"})).unwrap();
+        assert!(out.text.contains("signed out"));
+        let busy = super::pro_failure(&serde_json::json!({"code":"plan_concurrency_limit","message":"This plan runs 2 requests at once. Wait for one to finish or upgrade."})).unwrap();
+        assert!(busy.text.contains("2 requests at once") && !busy.retry);
+        // Other errors keep the usual handling.
+        assert!(super::pro_failure(&serde_json::json!({"code":"invalid_request"})).is_none());
+        assert!(super::pro_failure(&serde_json::json!("plain")).is_none());
     }
 }

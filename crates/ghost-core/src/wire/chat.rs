@@ -212,6 +212,12 @@ impl Read {
 
 impl Reader for Read {
     fn take(&mut self, v: &Value, reply: &mut Reply, on: On<'_>) -> Result<(), Failure> {
+        // The Pro gateway adds one line with the receipt of this call before [DONE].
+        if let Some(g) = v.get("ghost_usage").filter(|g| g.is_object()) {
+            if let Ok(u) = serde_json::from_value::<crate::pro::ProUse>(g.clone()) {
+                reply.pro = Some(u);
+            }
+        }
         let u = &v["usage"];
         if u.is_object() {
             let n = |v: &Value| v.as_u64().unwrap_or(0);
@@ -220,7 +226,7 @@ impl Reader for Read {
             reply.usage.output = n(&u["completion_tokens"]);
             reply.usage.cached = u["prompt_cache_hit_tokens"].as_u64().or(more["cached_tokens"].as_u64()).unwrap_or(0);
             reply.usage.written = n(&more["cache_write_tokens"]);
-            reply.billed = u["cost"].as_f64();
+            reply.billed = u["cost"].as_f64().or_else(|| u["cost_usd"].as_f64());
         }
         let choice = &v["choices"][0];
         let d = &choice["delta"];

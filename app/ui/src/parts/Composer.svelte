@@ -288,9 +288,9 @@
     {/if}
     <span class="grow"></span>
     {#if app.meta && app.meta.context > 0}
-      <span class="use" title="{tokens(app.meta.context)} tokens in this conversation. It is condensed at {tokens(limit)}.&#10;This session cost about {money(app.meta.total.cost)}.{(model?.factor ?? 1) > 1 ? `&#10;Busy hours: prices are ${model!.factor} times higher right now.` : ''}">
+      <span class="use" title={`${tokens(app.meta.context)} tokens in this conversation. It is condensed at ${tokens(limit)}.${app.meta.total.cost > 0 ? `\nThis session cost about ${money(app.meta.total.cost)}.` : ''}${(model?.factor ?? 1) > 1 ? `\nBusy hours: prices are ${model!.factor} times higher right now.` : ''}`}>
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" /><circle class="f" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="{Math.max(2, full * 100)} 100" /></svg>
-        {money(app.meta.total.cost)}
+        {app.meta.total.cost > 0 ? money(app.meta.total.cost) : `${Math.round(full * 100)}%`}
       </span>
     {/if}
     {#if live.running && !live.winding}

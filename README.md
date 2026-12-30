@@ -2,6 +2,7 @@
 
 <p align="center">
   <a href="https://github.com/Gh0st2222/ghost-harness/releases/latest"><b>Download for Windows</b></a> &nbsp;·&nbsp;
+  <a href="docs/PRO.md">Ghost Pro</a> &nbsp;·&nbsp;
   <a href="docs/GUIDE.md">Guide</a> &nbsp;·&nbsp;
   <a href="skills/INDEX.md">145 skills</a> &nbsp;·&nbsp;
   <a href="docs/BUILDING.md">Build it</a>
@@ -61,7 +62,7 @@ You choose how much it may do alone, and switch at any time with Shift+Tab.
 
 ## And also
 
-- **Your choice of model.** OpenCode, Anthropic, OpenAI, Google, OpenRouter and many more, models on your own computer with Ollama or LM Studio, or any server with a compatible address. Change it in the middle of a session.
+- **Your choice of model.** OpenCode, Anthropic, OpenAI, Google, OpenRouter and many more, models on your own computer with Ollama or LM Studio, any server with a compatible address, or **Ghost Pro** with the AI included. Change it in the middle of a session.
 - **Commits and pushes by itself.** Switch on Auto-push once for a project, and finished work goes to GitHub without you asking. It never overwrites anything there, and commits that seem to hold a key stay on your computer.
 - **GitHub.** Open a pull request, let Ghost fix its failed checks, or hand it an issue.
 - **Talk to it while it works.** Just send a message. It finishes its thought, reads you before its next step, and goes on from there.
@@ -80,10 +81,33 @@ You choose how much it may do alone, and switch at any time with Shift+Tab.
 
 [The guide](docs/GUIDE.md) covers all of it, with the shortcuts.
 
+## Ghost Pro: the AI included
+
+Ghost stays free with your own key. **Ghost Pro** is the same app on one bill: no keys to juggle, every model on every plan, and usage limits you can see at a glance.
+
+| | **Starter** $20/mo | **Pro** $50/mo · *Most popular* | **Max** $100/mo | **Max X2** $200/mo |
+|---|---|---|---|---|
+| For | Evenings and side projects | Every day | Heavy days, across several projects | Overnight runs and the heaviest days |
+| AI included / month · approx. | **≈ $110+ worth** | **≈ $290+ worth** | **≈ $590+ worth** | **≈ $1,190+ worth** |
+| In any 5 hours | 10% of the month | 10% of the month | 10% of the month | 10% of the month |
+| In any week | 50% of the month | 50% of the month | 50% of the month | 50% of the month |
+| Models | All | All | All | All |
+| Requests at once | 1 | 2 | 4 | 8 |
+| Computers | 1 | 2 | 3 | 5 |
+| Commercial-use licence | ✓ | ✓ | ✓ | ✓ |
+
+- **Plans right in the app.** **Subscribe or sign in** under Settings opens the four plans as cards — the price, what each plan includes, and what it adds to the plan before it (Pro: *2.6× the AI usage of Starter*). Pick one and Ghost shows a code and takes you to checkout. Once you are on a plan, **Upgrade** opens the same screen; Stripe's own page confirms upgrades (with the prorated total) and schedules downgrades for the end of the period. Your current plan is marked. **Continue with Google** or **Continue with GitHub** at the top of the plans dialog links the plan to your account instead of one computer: buy once, and every computer where you sign in to that account joins the plan by itself.
+- **Every plan gets every model** (335 at launch, including DeepSeek V4.1 Flash 1214, the default). Plans differ only in how much AI you get and how much can run at once.
+- **Visible limits, simple percentages.** In any 5 hours up to 10% of your month's AI (20% of a week's share), in any week up to 50%, and each month the full allowance — checked on the gateway before every call, so nothing can overshoot. In the app the plan card shows three bars (5 hours, week, month) with the percentage used, and each turn on Pro says `Included in Ghost Pro`. Dollars appear only for services you pay for yourself (your own API keys and local models).
+- **One bill through Stripe.** Cancel any time; the plan runs to the end of the period. Payments are non-refundable, like other AI providers, and unused AI does not roll over. Every plan includes a commercial-use licence for one person on the plan's computers.
+- **Or stay free:** OpenCode, Anthropic, OpenAI, Google, Ollama, LM Studio and any compatible server keep working, with or without Pro.
+
+[Plans, limits, privacy and how connecting works](docs/PRO.md) · [Pricing page and checkout](https://pro.gh0sting.dev/) (the Pro gateway address; your Ghost shows it too).
+
 ## Install
 
-1. Download `Ghost_0.1.9_x64-setup.exe` from the [latest release](https://github.com/Gh0st2222/ghost-harness/releases/latest) and run it. It installs for your user only. The installer isn't signed, so Windows may warn about an unknown publisher. After that, Ghost tells you about new versions and updates itself with one click.
-2. Choose where your models come from and paste your key. For OpenCode you create one in its Console, under API keys. Ghost keeps it in Windows Credential Manager.
+1. Download `Ghost_0.1.10_x64-setup.exe` from the [latest release](https://github.com/Gh0st2222/ghost-harness/releases/latest) and run it. It installs for your user only. The installer isn't signed, so Windows may warn about an unknown publisher. After that, Ghost tells you about new versions and updates itself with one click.
+2. Choose where your models come from and paste your key, or choose [Ghost Pro](docs/PRO.md) to have the AI included. For OpenCode you create a key in its Console, under API keys. Ghost keeps it in Windows Credential Manager.
 3. If DeepSeek is refused on OpenCode, switch on the Global region in the Console, under Settings, Privacy.
 4. Choose a project folder and say what you want.
 
@@ -113,4 +137,4 @@ Fork it, report bugs, send pull requests. [Contributing](CONTRIBUTING.md) says h
 
 ## Licence
 
-Free to use, also at work, and free to change and to share for noncommercial purposes. The [licence](LICENSE.md) is the PolyForm Noncommercial License 1.0.0 with an extra permission for use at work. Selling Ghost or putting it into a paid product needs an [agreement](COMMERCIAL.md), with a share of the earnings. The source is open to read and change, but this isn't an open source licence in the strict sense.
+**Free for personal use. Pro for work.** The [Ghost Source Licence 1.0](LICENSE.md) lets you read, change, run and share Ghost for personal, educational and evaluation use. Use at work, for a business or for clients needs any [Ghost Pro](docs/PRO.md) plan (one per person, covering the plan's computers) or a written commercial licence. Selling Ghost or offering it as a hosted service needs an [agreement](COMMERCIAL.md). The source is open to read and change, but this isn't an open source licence in the strict sense.

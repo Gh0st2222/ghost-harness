@@ -171,7 +171,7 @@
                   <button class="files" onclick={() => app.showStage('changes', t.end!.id)}>{t.end.files.length} file{t.end.files.length === 1 ? '' : 's'} changed {#if sum(t.end.files, 'added') || sum(t.end.files, 'removed')}<span class="mono"><i class="a">+{sum(t.end.files, 'added')}</i> <i class="d">−{sum(t.end.files, 'removed')}</i></span>{/if}</button>
                 {/if}
                 <span>{t.stopped ? 'Stopped after' : 'Took'} {span(t.end.ms)}</span>
-                {#if t.end.cost > 0}<span>{money(t.end.cost)}</span>{/if}
+                {#if t.end.pro}<span class="pro-receipt" title="Included in Ghost Pro. This turn used your plan's AI; Settings shows how much of each limit is used.">Included in Ghost Pro</span>{:else if t.end.cost > 0}<span>{money(t.end.cost)}</span>{/if}
                 {#if say(t)}<button class="icon" aria-label="Copy the answer" title="Copy the answer" onclick={() => (navigator.clipboard.writeText(say(t)), app.say('Copied.'))}><Icon name="copy" size={14} /></button>{/if}
                 {#if !app.meta.copy && !live.running}<button class="icon later" aria-label="Go on from here in a new session" title="Go on from here in a new session" onclick={() => app.fork(t.end!.id)}><Icon name="split" size={14} /></button>{/if}
                 {#if t.end.no_undo}<span class="wide">This turn can’t be undone: {t.end.no_undo}.</span>{/if}

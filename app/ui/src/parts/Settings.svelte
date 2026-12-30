@@ -3,6 +3,7 @@
   import Connect from './Connect.svelte';
   import Icon from './Icon.svelte';
   import ModelPick from './ModelPick.svelte';
+  import type { AccountView, ProMe } from '../lib/types';
   const s = $derived(app.settings);
   const u = $derived(app.update);
   const parts = [
@@ -27,14 +28,39 @@
   const where = $derived(app.meta ? home(app.meta) : app.project);
   let mcp = $state(JSON.stringify(app.settings.mcp, null, 2));
   let spent = $state<number[] | null>(null);
+  let pro = $state<ProMe | null>(null);
+  /** The signed-in Pro account, when there is one. */
+  let acct = $state<AccountView | null>(null);
+  let pair = $state('');
   let mcpBad = $state('');
   let status = $state<any[] | null>(null);
+  const pct = (used: number, limit: number) => (limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0);
+  /** How much of a limit is used, as a percentage: what users see instead of money. */
+  const share = (used: number, limit: number) => { const p = pct(used, limit); return used > 0 && p === 0 ? '<1%' : `${p}%`; };
+  const day = (iso: string) => { const d = new Date(iso); return isNaN(d.getTime()) ? '' : d.toLocaleDateString([], { day: 'numeric', month: 'short' }); };
+  const bars = (p: ProMe): [string, number, number][] => [['5 hours', p.used_5h_usd, p.limits.five_hour_usd], ['Week', p.used_week_usd, p.limits.week_usd], ['Month', p.used_period_usd, p.limits.month_usd]];
+  async function openPortal() { const url = await app.do<string>('pro_portal', { tier: null }); if (url) app.do('open_link', { url }); }
+  async function addPair() { const r = await app.do<{ pair_code: string; expires_in: number }>('pro_pair_begin'); if (r) pair = `${r.pair_code.slice(0, 4)}-${r.pair_code.slice(4)}`; }
+  async function signOut() {
+    await app.do('account_logout');
+    acct = null;
+    pair = '';
+    await app.reload();
+    const fresh = await app.do<ProMe | null>('pro_status', { force: true });
+    if (fresh !== undefined) pro = fresh;
+  }
   $effect(() => {
     if (app.section === 'memory' && user === null) {
       app.do<string>('memory', { project: null }).then((t) => (user = t ?? ''));
       if (where) app.do<string>('memory', { project: where }).then((t) => (proj = t ?? ''));
     }
-    if (app.section === 'account' && !spent) app.do<number[]>('spent').then((x) => (spent = x ?? null));
+    if (app.section === 'account') {
+      if (!spent) app.do<number[]>('spent').then((x) => (spent = x ?? null));
+      // Reading the connected services makes this run again when Pro is connected or disconnected.
+      app.services.filter((s) => s.connected).map((s) => s.id).join(',');
+      app.do<ProMe | null>('pro_status', { force: true }).then((x) => (pro = x ?? null));
+      app.do<AccountView | null>('account_status').then((x) => (acct = x ?? null));
+    }
     if (app.section === 'servers' && !status) app.do<any[]>('mcp_status').then((x) => (status = x ?? []));
   });
   async function saveMcp() {
@@ -91,11 +117,22 @@
       {#if app.section === 'account'}
         <h2>Services</h2>
         <Connect />
-        {#if spent}<h2>Spent, by Ghost's own count</h2>
+        {#if pro}
+          <div class="procard">
+            <div class="phead"><b>Ghost Pro · {pro.tier_name}</b>{#if acct}<small class="who">{acct.user.email || acct.user.name}</small>{/if}{#if pro.status !== 'active' && pro.status !== 'canceled'}<small class="bad">{pro.status.replace('_', ' ')}</small>{/if}<span class="grow"></span>{#if acct}<button class="link" onclick={signOut}>Sign out</button>{/if}<button class="link" onclick={openPortal}>Manage subscription</button>{#if pro.upgrade_url}<button class="link" onclick={() => (app.plans = true)}>{pro.tier_key === 'maxx2' ? 'Plans' : 'Upgrade'}</button>{/if}</div>
+            <div class="pbars">
+              {#each bars(pro) as [name, used, limit]}
+                <div class="pbar" title="{name} limit: {share(used, limit)} used"><small>{name}</small><div class="ptrack"><i class="pfill" class:phot={pct(used, limit) > 85} style="width: {pct(used, limit)}%"></i></div><small>{share(used, limit)} used</small></div>
+              {/each}
+            </div>
+            <div class="phead"><small>{pro.cancel_at_period_end ? 'Cancels' : 'Renews'} {day(pro.period_end)} · {pro.limits.max_parallel} request{pro.limits.max_parallel === 1 ? '' : 's'} at once · {pro.limits.devices} computer{pro.limits.devices === 1 ? '' : 's'}</small><span class="grow"></span>{#if pair}<small class="ok">On the other computer: <b>I use Pro on another device</b>, then <b class="mono">{pair}</b> (10 minutes)</small>{/if}<button class="link" onclick={addPair}>Add a device</button></div>
+          </div>
+        {/if}
+        {#if spent && spent.some((x) => x > 0)}<h2>Spent on your own services</h2>
         <div class="spent">{#each ['Today', 'Last 7 days', 'This month'] as name, i}<div><b>{money(spent[i])}</b><small>{name}</small></div>{/each}</div>
-        <p class="tiny">Without deleted sessions and other apps. The site of each service has the exact figures.</p>{/if}
+        <p class="tiny">Your own API keys and local models only — Ghost Pro turns are part of your plan and are not counted here. Without deleted sessions and other apps. The site of each service has the exact figures.</p>{/if}
         <h2>New sessions</h2>
-        <div class="opt"><span class="grow"><b>Model</b><small>{#if model}{tokens(model.context)} context{model.vision ? ', sees pictures' : ', no pictures, so no computer control'}{model.priced ? `, $${model.price_in} in and $${model.price_out} out per million${model.factor > 1 ? `, ${model.factor} times that right now` : ''}` : ''}{:else}Not in the list of its service{/if}</small></span>
+        <div class="opt"><span class="grow"><b>Model</b><small>{#if model}{tokens(model.context)} context{model.vision ? ', sees pictures' : ', no pictures, so no computer control'}{#if model.id.startsWith('ghostpro:')}, included in Ghost Pro{:else if model.priced}, ${model.price_in} in and ${model.price_out} out per million{model.factor > 1 ? `, ${model.factor} times that right now` : ''}{/if}{:else}Not in the list of its service{/if}</small></span>
           <ModelPick end cls="btn" value={s.model} pick={(id) => ((s.model = id), save(), app.meta && app.change({ model: id }))} /></div>
       {:else if app.section === 'agent'}
         <h2>New sessions start with</h2>
@@ -213,5 +250,10 @@
   .glass { background: linear-gradient(130deg, #4a5f63, #23282f 55%, #5b5262); } .glass i { background: #f4f4f2; }
   .gh { display: flex; align-items: center; gap: 14px; margin: 24px 0 12px; color: var(--faint); white-space: nowrap; }
   textarea { user-select: text; } .btn.main { margin-top: 10px; }
+  .procard { border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 12px 14px; margin: 12px 0 4px; display: flex; flex-direction: column; gap: 8px; }
+  .procard .phead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .procard .pnum b { font-size: 1.25em; } .procard .soft { color: var(--soft); } .procard .who { color: var(--soft); }
+  .pbars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; } .pbar small { display: block; color: var(--faint); font-size: 0.9em; }
+  .ptrack { height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 3px 0; } .pfill { display: block; height: 100%; background: var(--add, #2fd07a); border-radius: 3px; } .phot { background: var(--danger); }
+  @media (max-width: 560px) { .pbars { grid-template-columns: 1fr; } }
   @media (max-width: 720px) { .card { flex-direction: column; } nav { width: auto; flex-direction: row; flex-wrap: wrap; border: 0; border-bottom: 1px solid var(--line); padding: 10px 44px 8px 10px; max-height: 120px; } nav h1, nav small, nav .grow { display: none; } nav .row { width: auto; } .opt { flex-wrap: wrap; } }
 </style>

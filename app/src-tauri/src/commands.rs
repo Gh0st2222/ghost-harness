@@ -35,7 +35,9 @@ fn e(x: impl std::fmt::Display) -> String {
 pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         boot, sessions, open_session, create_session, delete_session, fork_session, export_session, search_sessions, spent, change_session, send, set_away, wind_down, stop, clear_queue, take_back, show_picture, job_output, stop_job, clear_jobs, set_aside, answer, compact, undo_note, rewind, changes, restore, repo, folder_repo, commit, push, suggest_commit, merge_copy, github, github_lists, create_pull, suggest_pull, pull, publish, copy_state, save_settings, services, connect, disconnect, models, mcp_status, extras, files,
-        read_image, load_image, watch_screen, close_hidden, release_screen, browser_input, browser_open, browser_window, browser_size, browser_console, local_pages, open_term, write_term, resize_term, close_term, open_path, open_file, recorded, uploads, set_auto_push, spare, set_spare, copy_now, open_link, try_notice, update_now, update_look, update_go, update_cancel, memory, save_memory, ready, quit
+        read_image, load_image, watch_screen, close_hidden, release_screen, browser_input, browser_open, browser_window, browser_size, browser_console, local_pages, open_term, write_term, resize_term, close_term, open_path, open_file, recorded, uploads, set_auto_push, spare, set_spare, copy_now, open_link, try_notice, update_now, update_look, update_go, update_cancel, memory, save_memory, ready, quit,
+        pro_begin, pro_poll, pro_pair_begin, pro_pair_redeem, pro_status, pro_plans, pro_portal, pro_revoke, pro_disconnect,
+        account_status, account_start, account_poll, account_checkout, account_logout
     ]
 }
 
@@ -348,6 +350,96 @@ async fn mcp_status(app: State<'_, App>) -> Res<Vec<Value>> {
     Ok(app.engine.mcp_status().await)
 }
 
+// ---- Pro subscription (Ghost Pro)
+
+/// Starts linking this computer to a Ghost Pro plan. The interface opens `verification_uri` and shows `user_code`.
+#[tauri::command]
+async fn pro_begin(app: State<'_, App>) -> Res<ghost_core::pro::DeviceStart> {
+    let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Computer".into());
+    app.engine.pro_begin(&name).await.map_err(e)
+}
+
+/// One poll of the device flow: `None` while waiting, the tier's name once linked and connected.
+#[tauri::command]
+async fn pro_poll(app: State<'_, App>, code: String) -> Res<Option<String>> {
+    app.engine.pro_poll(&code).await.map_err(e)
+}
+
+/// A code to show on this computer so another one can join the same plan.
+#[tauri::command]
+async fn pro_pair_begin(app: State<'_, App>) -> Res<ghost_core::pro::PairStart> {
+    app.engine.pro_pair_begin().await.map_err(e)
+}
+
+/// Joins the plan of another computer with the code it shows.
+#[tauri::command]
+async fn pro_pair_redeem(app: State<'_, App>, code: String) -> Res<()> {
+    let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Computer".into());
+    app.engine.pro_pair_redeem(&code, &name).await.map_err(e)
+}
+
+/// The plan and its usage. Cached for 30 seconds unless `force` is set; the last known copy offline.
+#[tauri::command]
+async fn pro_status(app: State<'_, App>, force: Option<bool>) -> Res<Option<ghost_core::pro::ProMe>> {
+    Ok(app.engine.pro_status(30_000, force.unwrap_or(false)).await)
+}
+
+/// The plans (prices, limits, taglines) for the in-app plans dialog.
+#[tauri::command]
+async fn pro_plans(app: State<'_, App>) -> Res<ghost_core::pro::PlanList> {
+    app.engine.pro_plans().await.map_err(e)
+}
+
+/// The billing portal's address (Manage subscription). With `tier`, the portal opens on a change to that plan.
+#[tauri::command]
+async fn pro_portal(app: State<'_, App>, tier: Option<String>) -> Res<String> {
+    app.engine.pro_portal(tier.as_deref()).await.map_err(e)
+}
+
+/// Revokes this computer's token on the gateway and signs it out here.
+#[tauri::command]
+async fn pro_revoke(app: State<'_, App>) -> Res<()> {
+    app.engine.pro_revoke().await.map_err(e)
+}
+
+/// Signs this computer out of Pro; the subscription keeps running until cancelled in the portal.
+#[tauri::command]
+async fn pro_disconnect(app: State<'_, App>) -> Res<()> {
+    app.engine.pro_disconnect().await.map_err(e)
+}
+
+// ---- Pro account (Continue with Google / GitHub)
+
+/// The signed-in account and its plans; None while signed out. Links this computer to the plan when the account has one.
+#[tauri::command]
+async fn account_status(app: State<'_, App>) -> Res<Option<ghost_core::account::AccountView>> {
+    app.engine.account_status().await.map_err(e)
+}
+
+/// Starts "Continue with Google / GitHub": the interface opens `url` in the browser and polls `account_poll`.
+#[tauri::command]
+async fn account_start(app: State<'_, App>, provider: String) -> Res<ghost_core::account::AuthStart> {
+    app.engine.account_start(&provider).await.map_err(e)
+}
+
+/// One poll of the sign-in: pending, signed in with the account and its plans, or why it failed.
+#[tauri::command]
+async fn account_poll(app: State<'_, App>, code: String) -> Res<ghost_core::account::AccountPoll> {
+    Ok(app.engine.account_poll(&code).await)
+}
+
+/// Buys a plan for the signed-in account: the checkout page to open in the browser.
+#[tauri::command]
+async fn account_checkout(app: State<'_, App>, tier: String) -> Res<String> {
+    app.engine.account_checkout(&tier).await.map_err(e)
+}
+
+/// Signs out of the account and stops using its plan on this computer.
+#[tauri::command]
+async fn account_logout(app: State<'_, App>) -> Res<()> {
+    app.engine.account_logout().await.map_err(e)
+}
+
 /// Guides and saved prompts for the slash menu.
 #[tauri::command]
 async fn extras(project: String) -> Res<Value> {
@@ -622,6 +714,10 @@ async fn copy_now(app: State<'_, App>) -> Res<()> {
 async fn open_link(app: AppHandle, url: String) -> Res<()> {
     if !url.starts_with("https://") && !url.starts_with("http://") && !url.starts_with("mailto:") {
         return Err("Only web links can be opened.".into());
+    }
+    // The window tests click the same buttons; they must not open a browser on the desktop.
+    if std::env::var_os("GHOST_QUIET").is_some() {
+        return Ok(());
     }
     app.opener().open_url(url, None::<&str>).map_err(e)
 }
