@@ -24,6 +24,6 @@ A release needs a tag such as `v0.2.0` and the installer under its original name
 
 A few window tests need a setting, which their first lines name: `NO_KEY=1`, `GHOST_GRACE=2`, `GHOST_PATIENCE`, `GHOST_NAP` or `GHOST_TARGET`.
 
-Give each check its own empty scratch folder. The checks clear it before a new run. The pictures in the README come from `docs/pictures/source`, where `shoot.mjs` says how to take them again.
+Give each check its own empty scratch folder. The checks clear it before a new run. The pictures in the README come from `docs/pictures/source`, where `film.mjs` and `titles.mjs` say how to take them again.
 
 [The plan](PLAN.md) explains why Ghost is built the way it is.

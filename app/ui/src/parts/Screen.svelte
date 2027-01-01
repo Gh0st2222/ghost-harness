@@ -30,13 +30,14 @@
   {/if}
   {#if own || used}
     <div class="head">
-      <div class="grow"><b class="cut">{own ? own.title || own.app : s.title || s.app}</b><small>{own ? 'On Ghost’s own screen. It stays out of your way.' : 'Ghost sees and uses only this window. Your mouse and keyboard stay yours.'}</small></div>
+      <div class="grow"><b class="cut">{own ? own.title || own.app : s.title || s.app}</b></div>
       {#if s.frame}<button class="icon" class:on={full} title={full ? 'Fit to the pane' : 'Actual size'} aria-label="Actual size" aria-pressed={full} onclick={() => (full = !full)}><Icon name="max" size={14} /></button>
         <button class="icon" title="Put a picture into the message" aria-label="Put a picture into the message" onclick={() => (app.draft = { text: '', images: [{ src: s.frame! }] })}><Icon name="image" size={14} /></button>{/if}
       {#if own}
         <button class="btn small" title="Puts the request into the message box" onclick={() => (app.draft = { text: `Open ${own.title || own.app} on my screen, so I can use it myself.` })}>I want to use it</button>
         <button class="btn small quiet" onclick={() => app.do('close_hidden', { window: own.id })}>Close it</button>
       {:else}<button class="btn small" onclick={() => app.do('release_screen', { id })}>Take it back</button>{/if}
+      <small>{own ? 'On Ghost’s own screen. It stays out of your way.' : 'Ghost sees and uses only this window. Your mouse and keyboard stay yours.'}</small>
     </div>
     {#if s.frame}<div class="pic" class:full><img src={s.frame} alt={own ? 'A window on Ghost’s own screen' : 'The window the agent is using'} draggable="false" /></div>{:else}<p>Waiting for the first picture</p>{/if}
   {:else}
@@ -48,9 +49,9 @@
   .view { flex: 1; min-height: 0; overflow: auto; padding: 12px; }
   .all { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
   .all .btn { max-width: 200px; min-width: 0; color: var(--soft); } .all .on { color: var(--text); border-color: var(--light-line); background: var(--light-wash); }
-  .head { display: flex; align-items: center; gap: 4px; margin-bottom: 11px; }
-  .head .grow { margin-right: 8px; min-width: 0; } .head .btn { margin-left: 6px; flex: none; }
-  .head b { display: block; font-weight: 600; } small { color: var(--faint); display: block; line-height: 1.4; }
+  .head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 11px; }
+  .head .grow { margin-right: 8px; min-width: 0; flex: 1 1 0; } .head .btn { margin-left: 6px; flex: none; }
+  .head b { display: block; font-weight: 600; } small { color: var(--faint); flex: 1 0 100%; line-height: 1.4; }
   img { display: block; max-width: 100%; border: 1px solid var(--light-line); border-radius: var(--radius); }
   .full { overflow: auto; border-radius: var(--radius); } .full img { max-width: none; }
   p { color: var(--faint); }

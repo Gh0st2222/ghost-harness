@@ -11,12 +11,12 @@ Everything Ghost can do, in detail. The [README](../README.md) has the overview.
 
 ## Models and services
 
-Settings, under Account, lists the services you connected. You can connect several at once and change the model in the middle of a session.
+Settings, under **Models and accounts**, lists the services you connected. You can connect several at once and change the model in the middle of a session.
 
 - **With a key:** OpenCode, Anthropic, OpenAI, Google, OpenRouter, DeepSeek, xAI, Mistral, Z.ai, Moonshot AI, MiniMax, Alibaba, Groq, Cerebras, Together, Fireworks, DeepInfra, Hugging Face, NVIDIA, Vercel and Ollama Cloud. Ghost checks a key with one short request before it keeps it. A key only goes to its own service.
 - **On your computer:** Ollama and LM Studio, without a key. Choose a model that can use tools and give it at least 64,000 tokens of context, or it forgets what it is doing. Small models often can't do this work.
 - **Another server:** anything that speaks the format of OpenAI or Anthropic. Addresses have to begin with `https://`, except in your own network.
-- **Ghost Pro:** DeepSeek V4.1 Flash 1214 with the AI included, from $20 a month — every plan gets DeepSeek V4.1 Flash 1214, a monthly AI allowance (approx. $110+ to $1,190+ worth, depending on the plan) and higher limits for requests and computers. Choose **Subscribe or sign in** in Settings under Account: the plans open right there, four cards side by side, and picking one shows a code and takes you to checkout in the browser. With a plan, **Upgrade** (on Max X2: **Plans**) opens the same screen; upgrades are confirmed in the billing portal, downgrades wait for the end of the period. Or join with **I use Pro on another device** and a code from a computer that already has Pro. The plan card shows three bars — 5 hours, week, month — with the percentage used of each limit, and each turn on Pro ends with `Included in Ghost Pro`. Money in dollars is shown only for your own services (your own API keys and local models). Plans, limits, privacy and the licence are in [PRO.md](PRO.md). Free with your own key stays exactly as it was.
+- **Ghost Pro:** DeepSeek V4.1 Flash 1214 with the AI included, from $20 a month — every plan gets DeepSeek V4.1 Flash 1214, a monthly AI allowance (approx. $110+ to $1,190+ worth, depending on the plan) and higher limits for requests and computers. Choose **Subscribe or sign in** in Settings under **Models and accounts**: the plans open right there, four cards side by side, and picking one shows a code and takes you to checkout in the browser. With a plan, **Upgrade** (on Max X2: **Plans**) opens the same screen; upgrades are confirmed in the billing portal, downgrades wait for the end of the period. Or join with **I use Pro on another device** and a code from a computer that already has Pro. The plan card shows three bars — 5 hours, week, month — with the percentage used of each limit, and each turn on Pro ends with `Included in Ghost Pro`. Money in dollars is shown only for your own services (your own API keys and local models). Plans, limits, privacy and the licence are in [PRO.md](PRO.md). Free with your own key stays exactly as it was.
 
 The model menu under the message box has a search. It shows a few models of each service, and the search finds the rest. If a model is too new for the list, type its exact name and choose **Use**. Models differ a lot. Ghost was built and tuned with DeepSeek V4.1 Flash. Prices and the spending limit rely on the price lists of the services, and models without a known price count as $0.
 
@@ -88,7 +88,7 @@ Ghost keeps short notes about how you like it to work, for every project, and ab
 
 ### Long conversations
 
-When a conversation reaches the length in Settings, under Agent, Ghost replaces it with notes for itself and goes on. What you said in this chat stays word for word, with its date, and counts more than Ghost's own notes. In a very long chat, older messages are shortened first. Ghost also keeps the parts of files it needs next, as they are at that moment, so it doesn't have to read them again. The chat shows when this happens and which files stayed open. You still see the whole conversation.
+When a conversation reaches the length in Settings, under **How Ghost works**, Ghost replaces it with notes for itself and goes on. What you said in this chat stays word for word, with its date, and counts more than Ghost's own notes. In a very long chat, older messages are shortened first. Ghost also keeps the parts of files it needs next, as they are at that moment, so it doesn't have to read them again. The chat shows when this happens and which files stayed open. You still see the whole conversation, and Ghost can look up anything in it: what was said, what a command printed, what it found out.
 
 ### Pictures and documents
 
@@ -119,7 +119,7 @@ Ctrl+J opens it. Each tab can hand what it shows to Ghost, as text or as a pictu
 - The branch icon under an answer goes on from there in a new session, and the old one stays as it is. Files aren't copied or put back.
 - The menu of a session can pin, rename, archive or delete it, and save it as Markdown.
 - What you typed but didn't send stays with its session. After a restart only the text is kept, not the pictures.
-- Settings, under Account, shows what Ghost spent today, in the last 7 days and this month.
+- Settings, under **Models and accounts**, shows what Ghost spent today, in the last 7 days and this month.
 
 ### Comments, commits and copies
 
@@ -133,6 +133,7 @@ Ctrl+J opens it. Each tab can hand what it shows to Ghost, as text or as a pictu
 - Commits with a file that usually holds secrets, or with something that looks like a key, stay on your computer, and Ghost is told to take it out. This finds the common kinds of keys, not every password. If it is a false alarm, push by hand.
 - Without a connection it tries again later. If something needs you, such as signing in, the sidebar says so.
 - Sessions that work in their own copy aren't pushed until you merge them.
+- **A second reader** looks at new commits first when they add up to more than a few lines. It hasn't seen the chat, only the changes and the project. Ghost hears what it found. Commits with a serious mistake wait for a repair, half an hour at most, and **Push now** sends them at once. Without a session open in the project there is no reader, and the commits go out unread. This costs a few cents each time. Switch it off in Settings, under How Ghost works: **Review before pushing**.
 
 **GitHub.** Ghost uses `gh`, the program from GitHub, which also keeps your sign-in. If it is missing or not signed in, the tab puts the right command into the terminal and you press Enter. Then the tab shows:
 
@@ -170,7 +171,7 @@ Programs that Ghost starts, for example to test what it built, open on a second 
 - A console program that a script or another program opens in a window of its own can still appear in your Windows Terminal.
 - What is open there ends with Ghost.
 
-Switch it off in Settings, under Agent: **A screen of its own**.
+Switch it off in Settings, under Browser and apps: **A screen of its own**.
 
 Good to know:
 
@@ -179,11 +180,17 @@ Good to know:
 - Apps that run as administrator are out of reach, and password managers are always off limits.
 - **Ctrl+Alt+Esc stops every agent, from any app.**
 
-For websites it uses its own hidden browser with a separate profile. None of your sign-ins are in it.
+### Its browser
+
+For websites Ghost opens a second, hidden copy of the browser you use most. Yours stays untouched and can stay open. Pages look and behave there as they do for you.
+
+- In Firefox and browsers made from it, such as Floorp, Zen and LibreWolf, Ghost is signed in where you are. Saved passwords aren't copied.
+- Chrome, Edge and their relatives protect their sign-ins. Sign in once in Ghost's copy where it needs that: the Browser tab shows the page, and you can type in it.
+- What Ghost does on a page where it is signed in happens in your name. To keep your accounts out of it, switch off **Use your browser** in Settings, under Browser and apps. Ghost then uses a plain browser of its own.
 
 ## While you sleep
 
-Click **I'm sleeping** below the message box. If you like, say what should be reached by the time you're back, for example "until all tests pass". Then choose what it may spend: one of the amounts, your own, or no limit. From then on Ghost doesn't stop when it would normally end its turn. It is sent on until it says itself that everything you asked for is finished and checked. Then it writes a report and the mode switches itself off.
+Click **I'm sleeping** below the message box. If you like, say what should be reached by the time you're back, for example "until all tests pass". Then choose what it may spend: one of the amounts, your own, or no limit. From then on Ghost doesn't stop when it would normally end its turn. It is sent on until it says itself that everything you asked for is finished and checked. Then it writes a report and the mode switches itself off. A card, **While you slept**, sums up the night: what is done, what it decided for you, and what waits for you.
 
 - Switch it on or off whenever you like, also while Ghost works. Nothing is interrupted: Ghost hears of it with its next step. After **I'm back** it finishes what it's doing and stops as usual. You can also write to it as always.
 - **Your permissions stay as they are.** What needs your OK waits a minute and a half in case you're still there. After that Ghost leaves it undone, goes on with the rest and names it in the report. Questions it answers itself where the choice can be changed later.
@@ -241,7 +248,7 @@ When the window isn't in front, a Windows notification says that work is finishe
 
 Ghost asks its page on GitHub for a new version when it starts and twice a day. Nothing about you is sent. When there is one, a line above Settings says so and shows what's new. **Update now** downloads the installer, compares it with the checksum on GitHub, closes Ghost, and opens the new version. While work is running, choose **Update, then carry on**: Ghost brings every session to a safe point, updates, and goes on where it stopped, also while you sleep. Background commands and open programs end, and Ghost starts again what it needs. You can call it off until Ghost closes. If the update fails, the version you had stays.
 
-Switch this off or look by hand in Settings, under Agent. A copy you built yourself only links to the page.
+Switch this off or look by hand in Settings, under Updates. A copy you built yourself only links to the page.
 
 **Removing Ghost** works from the Windows settings, like any app. Your sessions and settings stay unless you tick the box.
 
@@ -253,6 +260,17 @@ If the drive with your projects breaks, everything on it is gone. In Settings, u
 - your chats and Ghost's notes
 
 It copies what is new after each commit and at the end of each turn, at most once a minute. Files that Git ignores, such as build output and `.env`, are left out, and so are the keys saved in Ghost. If a copy fails, for example because the drive isn't connected, a line above Settings says so. A note in the folder explains how to get things back. Ghost only ever reads the originals, and another Ghost that uses the same folder gets a copy of its own there. When you delete a chat, its copy goes too.
+
+## Disk space
+
+Builds leave gigabytes behind. In Settings, **Storage** shows how full the drive is, what in your projects can be made again and is safe to clear, and how much Ghost itself keeps. Large files that aren't build output, such as the disk of a virtual machine, are only shown.
+
+- **Tidy up after Rust builds** is on. In projects Ghost works in, it clears the compiler's notes that weren't used for three days. The next build of those parts takes longer, nothing else changes.
+- Ghost hears of it when much lies around or the drive is nearly full.
+
+## Looks
+
+**Blood** is the look Ghost starts with: black and red, after the [Blood language](https://blood-lang.org). **Graphite**, **Paper** and the see-through **Glass** are in Settings, under General, or type *theme* after Ctrl+K. Ghost's cursor wears the colour of the theme.
 
 ## Where things are kept
 

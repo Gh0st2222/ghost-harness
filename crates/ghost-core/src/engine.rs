@@ -534,6 +534,7 @@ impl Engine {
             }),
         );
         let settings = Settings::load();
+        ghost_screen::cursor::red(settings.theme == "blood");
         if let Some(f) = settings.your_browser.then(yours).flatten() {
             browser.start_as(f);
         }
@@ -598,6 +599,7 @@ impl Engine {
         let same = |n: &String| s.mcp.get(n).zip(before.get(n)).is_some_and(|(a, b)| McpServer { disabled: false, ..a.clone() } == McpServer { disabled: false, ..b.clone() });
         let keep: Vec<String> = s.allowed_tools.keys().filter(|n| same(n)).cloned().collect();
         s.allowed_tools.retain(|n, l| keep.contains(n) && !l.is_empty());
+        ghost_screen::cursor::red(s.theme == "blood");
         s.save()
     }
 

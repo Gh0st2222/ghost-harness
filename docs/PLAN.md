@@ -77,8 +77,8 @@ Web pages go through the private browser instead, where input is complete and no
 **Idea: foxfire.** The pale light that ghosts carry in folklore. Neutral graphite surfaces and one light color, used only where the agent is present: its cursor on your screen, the line it is working on, its caret as it writes. If something glows, the agent is there. Everything else stays quiet.
 
 - Three panes: sessions, conversation, and a stage that shows what the agent is doing (changes, browser, screen, terminal).
-- Hanken Grotesk for reading, Commit Mono for code and data.
-- Themes: Graphite, Paper, and Glass with real window translucency.
+- Hanken Grotesk for reading, Commit Mono for code and data. Under Blood the app around the chat is set in IBM Plex Mono and the name in Anton.
+- Themes: Blood, which is where everybody starts, Graphite, Paper, and Glass with real window translucency. Blood keeps the same rule with one red: it marks where the agent is and what you can act on.
 - Tool activity is one line per step that opens on click. Reading twelve files doesn't fill the screen.
 
 ## Second look at this plan

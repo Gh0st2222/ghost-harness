@@ -165,12 +165,35 @@ fn paint(c: Color) -> Paint<'static> {
     Paint { shader: Shader::SolidColor(c), anti_alias: true, ..Default::default() }
 }
 
+/// The cursor wears the colours of the theme: light mint, or red under Blood.
+struct Tone {
+    light: [u8; 3],
+    ring: [u8; 3],
+    echo: [u8; 3],
+    body: [[u8; 3]; 3],
+    edge: [u8; 3],
+    eyes: [u8; 3],
+}
+const MINT: Tone = Tone { light: [150, 236, 205], ring: [176, 246, 219], echo: [160, 238, 210], body: [[246, 255, 251], [190, 247, 225], [112, 212, 176]], edge: [14, 32, 27], eyes: [16, 40, 33] };
+const BLOOD: Tone = Tone { light: [237, 43, 72], ring: [255, 92, 114], echo: [237, 60, 86], body: [[255, 96, 116], [237, 43, 72], [190, 18, 46]], edge: [16, 4, 6], eyes: [16, 4, 6] };
+static RED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn red(on: bool) {
+    RED.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+fn tone() -> &'static Tone {
+    if RED.load(std::sync::atomic::Ordering::Relaxed) { &BLOOD } else { &MINT }
+}
+fn of([r, g, b]: [u8; 3], a: f32) -> Color {
+    rgba(r, g, b, a)
+}
+
 fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
     Color::from_rgba8(r, g, b, (a.clamp(0.0, 1.0) * 255.0) as u8)
 }
 
 pub fn draw(px: &mut Pixmap, l: &Look) {
     px.fill(Color::TRANSPARENT);
+    let c = tone();
     let s = l.scale;
     let mid = SIZE * s / 2.0;
     let base = Transform::from_translate(mid, mid);
@@ -182,7 +205,7 @@ pub fn draw(px: &mut Pixmap, l: &Look) {
         Point::from_xy(9.0 * s, 11.0 * s),
         Point::from_xy(9.0 * s, 11.0 * s),
         radius,
-        vec![GradientStop::new(0.0, rgba(150, 236, 205, glow * a)), GradientStop::new(0.5, rgba(150, 236, 205, glow * 0.35 * a)), GradientStop::new(1.0, rgba(150, 236, 205, 0.0))],
+        vec![GradientStop::new(0.0, of(c.light, glow * a)), GradientStop::new(0.5, of(c.light, glow * 0.35 * a)), GradientStop::new(1.0, of(c.light, 0.0))],
         SpreadMode::Pad,
         Transform::identity(),
     ) {
@@ -193,15 +216,15 @@ pub fn draw(px: &mut Pixmap, l: &Look) {
         let e = 1.0 - (1.0 - t).powi(3);
         let ring = dot(0.0, 0.0, (5.0 + 24.0 * e) * s);
         let k = (1.0 - t) * a;
-        px.stroke_path(&ring, &paint(rgba(12, 28, 23, 0.35 * k)), &Stroke { width: (4.4 - 2.6 * t) * s, ..Default::default() }, base, None);
-        px.stroke_path(&ring, &paint(rgba(176, 246, 219, 0.95 * k)), &Stroke { width: (2.6 - 1.6 * t) * s, ..Default::default() }, base, None);
+        px.stroke_path(&ring, &paint(of(c.edge, 0.35 * k)), &Stroke { width: (4.4 - 2.6 * t) * s, ..Default::default() }, base, None);
+        px.stroke_path(&ring, &paint(of(c.ring, 0.95 * k)), &Stroke { width: (2.6 - 1.6 * t) * s, ..Default::default() }, base, None);
     }
 
     let body = shape();
     let put = |dx: f32, dy: f32, k: f32| base.pre_translate(dx, dy).pre_rotate(l.tilt).pre_scale(s * k * l.squeeze, s * k * l.squeeze);
     for (dx, dy, k) in l.echo.iter().rev() {
         if *k > 0.01 {
-            px.fill_path(&body, &paint(rgba(160, 238, 210, k * a)), FillRule::Winding, put(*dx, *dy, 0.97), None);
+            px.fill_path(&body, &paint(of(c.echo, k * a)), FillRule::Winding, put(*dx, *dy, 0.97), None);
         }
     }
 
@@ -209,11 +232,11 @@ pub fn draw(px: &mut Pixmap, l: &Look) {
     for (w, k) in [(6.0, 0.05), (4.2, 0.08), (2.8, 0.12)] {
         px.stroke_path(&body, &paint(rgba(0, 0, 0, k * a)), &Stroke { width: w, line_join: LineJoin::Round, ..Default::default() }, here.pre_translate(0.4, 1.4), None);
     }
-    px.stroke_path(&body, &paint(rgba(14, 32, 27, 0.95 * a)), &Stroke { width: 2.9, line_join: LineJoin::Round, ..Default::default() }, here, None);
+    px.stroke_path(&body, &paint(of(c.edge, 0.95 * a)), &Stroke { width: 2.9, line_join: LineJoin::Round, ..Default::default() }, here, None);
     if let Some(sh) = LinearGradient::new(
         Point::from_xy(1.0, 0.0),
         Point::from_xy(15.0, 25.0),
-        vec![GradientStop::new(0.0, rgba(246, 255, 251, a)), GradientStop::new(0.45, rgba(190, 247, 225, a)), GradientStop::new(1.0, rgba(112, 212, 176, a))],
+        vec![GradientStop::new(0.0, of(c.body[0], a)), GradientStop::new(0.45, of(c.body[1], a)), GradientStop::new(1.0, of(c.body[2], a))],
         SpreadMode::Pad,
         Transform::identity(),
     ) {
@@ -221,7 +244,7 @@ pub fn draw(px: &mut Pixmap, l: &Look) {
     }
     // Two eyes, slightly apart, looking where the tip points.
     for (x, y) in [(8.3, 12.6), (12.7, 11.5)] {
-        px.fill_path(&dot(0.0, 0.0, 1.0), &paint(rgba(16, 40, 33, 0.92 * a)), FillRule::Winding, here.pre_translate(x, y).pre_scale(1.15, 1.75), None);
+        px.fill_path(&dot(0.0, 0.0, 1.0), &paint(of(c.eyes, 0.92 * a)), FillRule::Winding, here.pre_translate(x, y).pre_scale(1.15, 1.75), None);
     }
 
     if let Some(t) = l.typing {
@@ -235,10 +258,10 @@ pub fn draw(px: &mut Pixmap, l: &Look) {
         pill.line_to(x + r, y + h);
         pill.quad_to(x, y + h, x, y + r);
         pill.quad_to(x, y, x + r, y);
-        px.fill_path(&pill.finish().unwrap(), &paint(rgba(14, 32, 27, 0.94 * a)), FillRule::Winding, base, None);
+        px.fill_path(&pill.finish().unwrap(), &paint(of(c.edge, 0.94 * a)), FillRule::Winding, base, None);
         for i in 0..3 {
             let k = ((t * 6.5 - i as f32 * 0.9).sin() * 0.5 + 0.5).powi(2);
-            px.fill_path(&dot(x + (7.5 + 6.0 * i as f32) * s, y + (6.7 - 1.3 * k) * s, 1.75 * s), &paint(rgba(176, 246, 219, (0.4 + 0.6 * k) * a)), FillRule::Winding, base, None);
+            px.fill_path(&dot(x + (7.5 + 6.0 * i as f32) * s, y + (6.7 - 1.3 * k) * s, 1.75 * s), &paint(of(c.ring, (0.4 + 0.6 * k) * a)), FillRule::Winding, base, None);
         }
     }
 }
@@ -246,6 +269,7 @@ pub fn draw(px: &mut Pixmap, l: &Look) {
 /// A thin light outline around the window in use, so it's clear where the agent is.
 fn draw_frame(px: &mut Pixmap, s: f32, a: f32) {
     px.fill(Color::TRANSPARENT);
+    let c = tone();
     let (w, h) = (px.width() as f32, px.height() as f32);
     let pad = GLOW * s;
     for (grow, width, k) in [(3.0, 5.0, 0.10), (1.5, 3.0, 0.20), (0.0, 1.6, 0.85)] {
@@ -262,7 +286,7 @@ fn draw_frame(px: &mut Pixmap, s: f32, a: f32) {
         p.line_to(x, y + r);
         p.quad_to(x, y, x + r, y);
         p.close();
-        px.stroke_path(&p.finish().unwrap(), &paint(rgba(150, 236, 205, k * a)), &Stroke { width: width * s, ..Default::default() }, Transform::identity(), None);
+        px.stroke_path(&p.finish().unwrap(), &paint(of(c.light, k * a)), &Stroke { width: width * s, ..Default::default() }, Transform::identity(), None);
     }
 }
 

@@ -47,7 +47,7 @@ impl Colours {
                 return Self { back, text, soft: text, line: text, raised: face, hover: face, light: high, eyes: on_high, act: high, act_hover: high, on_act: on_high, plain: true };
             }
         }
-        Self { back: 0x161616, text: 0xebeae7, soft: 0xb0aea9, line: 0x3a3a38, raised: 0x262625, hover: 0x30302e, light: 0x96eccd, eyes: 0x10201b, act: 0xebeae7, act_hover: 0xffffff, on_act: 0x161616, plain: false }
+        Self { back: 0x0a0a0a, text: 0xf2f0f0, soft: 0xaaa5a5, line: 0x3f3939, raised: 0x1f1b1b, hover: 0x2b2626, light: 0xed2b48, eyes: 0x0a0a0a, act: 0xed2b48, act_hover: 0xff4b63, on_act: 0x0a0a0a, plain: false }
     }
 }
 
