@@ -25,20 +25,20 @@ fn State.tabs(s: State) -> Vec<Tab> {
 pub fn stage(s: State, mut v: ui.View<Msg>) {
     let k = s.k
     let (w, tabs) = (s.stage_px(), s.tabs())
-    let edge = v.style(ui.Style { bg: .Some(color(k, .Line)), hover_bg: .Some(color(k, .Light)) })
+    let edge = v.style(ui.Style { bg: .Some(if s.rim() > 0.0 { ui.Color.clear() } else { color(k, .Line) }), hover_bg: .Some(color(k, if s.rim() > 0.0 { .Strong } else { .Light })), radius: 4.0 })
     if s.w >= 1000.0 {
-        v.rect("grip", ui.Box { style: edge, w: .Fixed(3.0), h: .Fill })
+        v.rect("grip", ui.Box { style: edge, w: .Fixed(s.grip()), h: .Fill })
         v.on_input(|move e| match move e.kind { .Down { .. } => .Take, .Move => .Send(.Size { what: "stage", x: e.rect.x + e.x, ends: false }), .Up { .. } => .Send(.Size { what: "stage", x: e.rect.x + e.x, ends: true }), _ => .Pass })
         v.cursor(.ResizeEW)
     }
-    let st = ground(mut v, k, .Side)
+    let st = if s.rim() > 0.0 { framed_as(mut v, k, .Bg, .Line, .Panel) } else { ground(mut v, k, .Side) }
     v.col("stage", ui.Box { style: st, w: .Fixed(w - if s.w >= 1000.0 { 3.0 } else { 0.0 }), h: .Fill }) { v =>
         v.row("tabs", ui.Box { h: .Fixed(HEAD), align: .Center, gap: 1.0, pad: ui.Insets { left: 8.0, right: 8.0 } }) { v =>
             let tight = w < 92.0 * tabs.len().to_f32() + 40.0
             for t in tabs {
                 let on = s.stage == t.id
-                let st = live(mut v, k, on)
-                v.row(t.id, ui.Box { style: st, w: .Hug, h: .Fixed(30.0), align: .Center, gap: 5.0, pad: ui.Insets.xy(if tight { 6.0 } else { 9.0 }, 0.0) }) { v =>
+                let st = live_as(mut v, k, on, .Button)
+                v.row(t.id, ui.Box { style: st, w: .Hug, h: .Fixed(30.0), align: .Center, gap: 5.0, pad: ui.Insets.xy(if tight { 7.0 } else { 10.0 }, 0.0) }) { v =>
                     v.on_click(.Do("stage_on:${t.id}"))
                     word(mut v, k, "n", if tight && !on && t.id == "jobs" { "Jobs" } else { t.name }, .Ui, if tight { k.small() - 0.5 } else { k.small() + 0.5 }, if on { .Text } else { .Soft })
                     if t.n > 0 && !tight { word(mut v, k, "c", "${t.n}", .Ui, k.small() - 0.5, .Faint) }
@@ -405,7 +405,7 @@ fn commit(s: State, mut v: ui.View<Msg>) {
     let up = s.upload()
     let (ahead, behind, remote) = (ji(repo, "ahead"), ji(repo, "behind"), js(repo, "remote"))
     let target = if js(copy, "target").is_empty() { "the project" } else { js(copy, "target") }
-    let st = v.style(ui.Style { bg: .Some(color(k, .Side)) })
+    let st = v.style(ui.Style { bg: .Some(color(k, if s.rim() > 0.0 { .Bg } else { .Side })) })
     rule(mut v, k, "over")
     v.col("git", ui.Box { style: st, gap: 8.0, pad: ui.Insets.all(10.0) }) { v =>
         match s.card {
@@ -479,13 +479,13 @@ fn commit(s: State, mut v: ui.View<Msg>) {
 }
 pub fn join(l: Vec<str>) -> str { let t = ""; for x in l { if !t.is_empty() { t.push(", ") }; t.push(x) }; move t }
 pub fn tick(mut v: ui.View<Msg>, k: Look, on: bool) {
-    let st = v.style(ui.Style { bg: .Some(color(k, if on { .Button } else { .Raise })), border: .Some(color(k, if on { .Button } else { .Strong })), border_w: 1.0 })
+    let st = v.style(ui.Style { bg: .Some(color(k, if on { .Button } else { .Raise })), border: .Some(color(k, if on { .Button } else { .Strong })), border_w: 1.0, radius: 5.0 })
     v.col("tick", ui.Box { style: st, w: .Fixed(15.0), h: .Fixed(15.0), align: .Center, justify: .Center }) { v => if on { icon(mut v, k, "c", "check", 11.0, .ButtonText) } }
 }
 /// Several lines of text to write.
 pub fn area(s: State, mut v: ui.View<Msg>, name: str, hint: str) {
     let k = s.k
-    let st = v.style(ui.Style { bg: .Some(color(k, .Raise)), hover_bg: .Some(color(k, .Raise)), pressed_bg: .Some(color(k, .Raise)), border: .Some(color(k, .Strong)), border_w: 1.0, pad: ui.Insets.all(8.0), font: font(k, .Ui, k.ui()), color: .Some(color(k, if s.written(name).is_empty() { .Faint } else { .Text })), caret_ink: .Some(color(k, .Light)) })
+    let st = v.style(ui.Style { bg: .Some(color(k, .Raise)), hover_bg: .Some(color(k, .Raise)), pressed_bg: .Some(color(k, .Raise)), border: .Some(color(k, .Strong)), border_w: 1.0, radius: k.r(.Card), pad: ui.Insets.all(10.0), font: font(k, .Ui, k.ui()), color: .Some(color(k, if s.written(name).is_empty() { .Faint } else { .Text })), caret_ink: .Some(color(k, .Light)) })
     if s.paper_at(name) is .Some(i) { v.editor("area", hint, s.papers[i].doc, s.papers[i].owner, ui.EditorSpec { h: .Fill, style: st }, |move change| .Edit { name: name.clone(), change: move change }) }
 }
 /// Why something has to wait, while Ghost works.
@@ -646,12 +646,12 @@ fn browser(s: State, mut v: ui.View<Msg>, w: f32) {
     if there && at is .Some(i) {
         let p = s.photos[i]
         let talk = s.open.contains_str("console")
-        let (room_w, room_h) = (w - 20.0, std.num.max(s.h - HEAD - 44.0 - 46.0 - if talk { 220.0 } else { 0.0 }, 80.0))
+        let (room_w, room_h) = (w - 20.0, std.num.max(s.tall() - HEAD - 44.0 - 46.0 - if talk { 220.0 } else { 0.0 }, 80.0))
         let scale = std.num.min(std.num.min(room_w / l.pw, room_h / l.ph), 1.0)
         let (iw, ih) = (std.f32.floor(l.pw * scale), std.f32.floor(l.ph * scale))
         v.col("view", ui.Box { h: .Fill, align: .Center, gap: 7.0, pad: ui.Insets.xy(8.0, 2.0) }) { v =>
             v.stack("page", ui.Box { w: .Fixed(iw), h: .Fixed(ih) }) { v =>
-                v.image("i", ui.Size { w: iw, h: ih }, ui.ImageId { raw: p.id })
+                rounded(mut v, "i", p.id, iw, ih, k.r(.Row))
                 if l.px >= 0.0 && l.running { v.col("cur", ui.Box { pad: ui.Insets { left: std.num.clamp(l.px * scale - 3.0, 0.0, iw - 24.0), top: std.num.clamp(l.py * scale - 3.0, 0.0, ih - 24.0) } }) { v => mark(mut v, k, if s.now - l.press < 250 { 19.0 } else { 24.0 }) } }
             }
             v.on_input(|move e| hand(move e, scale))
@@ -698,8 +698,8 @@ fn screen(s: State, mut v: ui.View<Msg>, w: f32) {
     }
     if s.photo("live:screen") is .Some(i) {
         let p = s.photos[i]
-        let m = std.num.min(std.num.min((w - 24.0) / p.w, (s.h - HEAD - 130.0) / p.h), 1.0)
-        v.col("pic", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.all(8.0) }) { v => v.image("i", ui.Size { w: std.f32.floor(p.w * m), h: std.f32.floor(p.h * m) }, ui.ImageId { raw: p.id }) }
+        let m = std.num.min(std.num.min((w - 24.0) / p.w, (s.tall() - HEAD - 130.0) / p.h), 1.0)
+        v.col("pic", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.all(8.0) }) { v => rounded(mut v, "i", p.id, std.f32.floor(p.w * m), std.f32.floor(p.h * m), k.r(.Row)) }
     } else { nothing(mut v, k, "", "Waiting for the first picture") }
 }
 /// The window in view: the picked one, else the one in use, else the first on the hidden screen.
@@ -846,7 +846,7 @@ fn terminal(s: State, mut v: ui.View<Msg>, w: f32) {
     let k = s.k
     v.row("bar", ui.Box { h: .Fixed(40.0), align: .Center, gap: 3.0, pad: ui.Insets.xy(8.0, 0.0) }) { v =>
         for i in 0..s.terms.len() {
-            let st = live(mut v, k, i == s.term)
+            let st = live_as(mut v, k, i == s.term, .Button)
             v.row_ix(i, ui.Box { style: st, w: .Hug, h: .Fixed(28.0), align: .Center, gap: 2.0, pad: ui.Insets { left: 9.0, right: 2.0 } }) { v => v.on_click(.Do("term:$i")); word(mut v, k, "t", if s.terms.len() > 1 { s.terms[i].title } else { "PowerShell" }, .Ui, k.small() + 0.5, if i == s.term { .Text } else { .Soft }); press(mut v, k, "x", "close", "", .Quiet, true, .Do("term_close:$i")) }
             v.cursor(.Pointer)
         }

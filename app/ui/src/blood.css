@@ -1,5 +1,5 @@
-/* The Blood theme, after the look of the Blood language: a black ground, type like a terminal, no round corners, and one red that marks
-   where Ghost is and what you can act on. Long answers keep the typeface made for reading. Everything that differs from the other themes is here. */
+/* The Blood theme, after the look of the Blood language: a black ground, type like a terminal, and one red that marks
+   where Ghost is and what you can act on. Everything is round: buttons end in half circles, and boxes have wide corners. Long answers keep the typeface made for reading. Everything that differs from the other themes is here. */
 @font-face { font-family: 'Plex Mono'; font-weight: 400; src: url('@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2') format('woff2'); }
 @font-face { font-family: 'Plex Mono'; font-weight: 600; src: url('@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-600-normal.woff2') format('woff2'); }
 @font-face { font-family: 'Anton'; src: url('@fontsource/anton/files/anton-latin-400-normal.woff2') format('woff2'); }
@@ -15,12 +15,15 @@
   --shadow: 0 18px 50px rgb(0 0 0 / 0.75);
   --sans: 'Plex Mono', 'Commit Mono', Consolas, monospace;
   --prose: 'Hanken Grotesk Variable', 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
-  --radius: 0px;
-  /* The edge of a stamp, and a stroke of a brush. */
-  --stamp: polygon(0 8%, 9% 2%, 21% 7%, 38% 0, 57% 5%, 71% 1%, 88% 6%, 100% 0, 99% 34%, 100% 66%, 98.5% 97%, 83% 94%, 69% 100%, 48% 95%, 31% 100%, 14% 95%, 1% 99%, 1.2% 62%, 0.2% 35%);
-  --stroke: polygon(0 30%, 12% 8%, 27% 26%, 44% 0, 63% 22%, 81% 6%, 100% 30%, 98% 78%, 84% 100%, 66% 76%, 47% 96%, 29% 74%, 13% 100%, 1% 82%);
+  --radius: 14px;
 }
-html[data-theme='blood'] *, html[data-theme='blood'] ::before, html[data-theme='blood'] ::after { border-radius: 0 !important; }
+html[data-theme='blood'] :is(.btn, .field, .seg, .icon, [role='tab'], .go, button.files) { border-radius: 99px; }
+html[data-theme='blood'] .field { padding: 0 14px; }
+html[data-theme='blood'] .row { border-radius: 10px; }
+html[data-theme='blood'] .mine .row { border-radius: 0; }
+html[data-theme='blood'] .float { border-radius: 14px; }
+html[data-theme='blood'] .box { border-radius: 20px; } html[data-theme='blood'] .card .box { border-radius: 12px; }
+html[data-theme='blood'] .md :not(pre) > code { border-radius: 6px; }
 html[data-theme='blood'] *::-webkit-scrollbar { width: 9px; height: 9px; }
 html[data-theme='blood'] *::-webkit-scrollbar-thumb { border-width: 2px; }
 html[data-theme='blood'] { scrollbar-color: auto; }
@@ -34,16 +37,15 @@ html[data-theme='blood'] nav > .top b { font: 400 1.5em/1 'Anton', Impact, sans-
 html[data-theme='blood'] .home h1 { font: 400 clamp(28px, 4.4vw, 44px)/1.08 'Anton', Impact, sans-serif; letter-spacing: 0.012em; text-transform: uppercase; }
 html[data-theme='blood'] :is(nav, main) h2 { font-family: var(--sans); font-weight: 400; font-size: 0.86em; letter-spacing: 0.06em; text-transform: uppercase; }
 
-/* What counts most is stamped in red. */
-html[data-theme='blood'] :is(.btn.main, .pill) { position: relative; isolation: isolate; background: none; border-color: transparent; color: var(--button-text); font-weight: 600; }
-html[data-theme='blood'] :is(.btn.main, .pill)::before { content: ''; position: absolute; inset: -1px; z-index: -1; background: var(--light); clip-path: var(--stamp); }
-html[data-theme='blood'] .btn.main:hover:not(:disabled) { background: none; opacity: 1; } html[data-theme='blood'] .btn.main:hover:not(:disabled)::before { background: #ff4b63; }
-html[data-theme='blood'] .pill.bad::before { background: var(--danger); }
+/* What counts most is red. */
+html[data-theme='blood'] :is(.btn.main, .pill) { background: var(--light); border-color: transparent; color: var(--button-text); font-weight: 600; }
+html[data-theme='blood'] .btn.main:hover:not(:disabled) { background: #ff4b63; opacity: 1; }
+html[data-theme='blood'] .pill.bad { background: var(--danger); }
 html[data-theme='blood'] .btn { font-weight: 400; } html[data-theme='blood'] .btn:hover:not(:disabled) { border-color: var(--faint); }
 
-/* The tab that is open has a stroke of red under it. */
-html[data-theme='blood'] [role='tab'].on { font-weight: 400; } html[data-theme='blood'] [role='tab'].on::after { height: 4px; bottom: 0; background: var(--light); clip-path: var(--stroke); }
-html[data-theme='blood'] .seg { border-color: var(--line-strong); } html[data-theme='blood'] .seg .on { background: var(--press); box-shadow: inset 0 -2px var(--light); font-weight: 400; }
+html[data-theme='blood'] .tabs [role='tab'] { height: 28px; align-self: center; }
+html[data-theme='blood'] [role='tab'].on { font-weight: 400; background: var(--press); } html[data-theme='blood'] [role='tab'].on::after { display: none; }
+html[data-theme='blood'] .seg { border-color: var(--line-strong); } html[data-theme='blood'] .seg .on { background: var(--press); font-weight: 400; }
 html[data-theme='blood'] .row.on { font-weight: 400; color: var(--text); }
 
 html[data-theme='blood'] .sw.on { border-color: var(--light); } html[data-theme='blood'] .sw.on::after { background: var(--light); }

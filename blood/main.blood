@@ -5,9 +5,9 @@ namespace ghost_ui
 
 fn draw(_id: Win, s: State, mut v: ui.View<Msg>) {
     let k = s.k
-    let back = ground(mut v, k, .Bg)
+    let back = ground(mut v, k, if s.rim() > 0.0 { .Side } else { .Bg })
     v.stack("root", ui.Box { style: back, w: .Fill, h: .Fill }) { v =>
-        v.row("window", ui.Box { w: .Fill, h: .Fill }) { v =>
+        v.row("window", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: if s.side_w() > 0.0 { 0.0 } else { s.rim() }, top: s.rim(), right: s.rim(), bottom: s.rim() } }) { v =>
             shortcuts(s, mut v)
             if s.side_w() > 0.0 { sidebar(s, mut v) }
             if s.stage.is_empty() || s.w >= 1000.0 { chat(s, mut v) }
@@ -102,7 +102,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             } else if s.pages[page].from is .Some(a) && a == s.pages[page].to { s.pages[page].from = .None }
         }
         .Leave(page) => { s.pages[page].over = 1_000_000; s.pages[page].hot = false }
-        .Size { what, x, ends } => if what == "stage" { s.stage_w = std.num.clamp(1.0 - (x - s.side_w()) / std.num.max(s.w - s.side_w(), 1.0), 0.28, 0.7); s.again(); if ends { s.keep("stage", real(s.stage_w.to_f64())) } }
+        .Size { what, x, ends } => if what == "stage" { s.stage_w = std.num.clamp(1.0 - (x - s.from_x()) / std.num.max(s.both_w(), 1.0), 0.28, 0.7); s.again(); if ends { s.keep("stage", real(s.stage_w.to_f64())) } }
         .Hand(e) => { let v = std.json.Value.parse(e) ?? NIL; s.tell("browser_input", obj([("id", text(s.id())), ("event", v)])) }
         .Key { key, mods } => s.term_key(key, mods)
         .Typed(t) => s.term_type(t)

@@ -172,7 +172,7 @@ fn State.can_connect(s: State) -> bool {
 /// A field that shows stars. What is typed or pasted goes into the real one, letter for letter.
 fn secret(s: State, mut v: ui.View<Msg>, key: str, name: str, hint: str, enter: str) {
     let k = s.k
-    let st = v.style(ui.Style { font: font(k, .Mono, k.ui()), color: .Some(color(k, if s.val(name).is_empty() { .Faint } else { .Text })), bg: .Some(color(k, .Raise)), hover_bg: .Some(color(k, .Raise)), border: .Some(color(k, .Strong)), border_w: 1.0, caret_ink: .Some(color(k, .Light)), pad: ui.Insets.xy(9.0, 0.0), radius: if k.theme == 0 { 0.0 } else { 6.0 } })
+    let st = v.style(ui.Style { font: font(k, .Mono, k.ui()), color: .Some(color(k, if s.val(name).is_empty() { .Faint } else { .Text })), bg: .Some(color(k, .Raise)), hover_bg: .Some(color(k, .Raise)), border: .Some(color(k, .Strong)), border_w: 1.0, caret_ink: .Some(color(k, .Light)), pad: ui.Insets.xy(12.0, 0.0), radius: k.r(.Button) })
     let spec = ui.FieldSpec { w: .Fill, h: .Fixed(32.0), font: .Some(font(k, .Mono, k.ui())), style: st }
     let shown = ui.TextField {}
     if s.field_at(name) is .Some(i) { shown.value = "*".repeat(s.inputs[i].f.value.len()); shown.rev = s.inputs[i].f.rev; shown.selection = s.inputs[i].f.selection }
@@ -228,7 +228,7 @@ pub fn connect(s: State, mut v: ui.View<Msg>, first: bool) {
             for i in 0..per {
                 if r * per + i >= shown.len() { v.col_ix(i, ui.Box {}) { v => air(mut v, "a") }; continue }
                 let y = shown[r * per + i]
-                let st = v.style(ui.Style { bg: .Some(color(k, .Raise)), hover_bg: .Some(color(k, .Hover)), border: .Some(color(k, .Line)), border_w: 1.0, radius: if k.theme == 0 { 0.0 } else { 8.0 } })
+                let st = v.style(ui.Style { bg: .Some(color(k, .Raise)), hover_bg: .Some(color(k, .Hover)), border: .Some(color(k, .Line)), border_w: 1.0, radius: k.r(.Card) })
                 v.col_ix(i, ui.Box { style: st, h: .Fixed(58.0), justify: .Center, gap: 3.0, pad: ui.Insets.xy(11.0, 6.0) }) { v =>
                     v.on_click(.Do(if js(y, "id").is_empty() { "svc_own" } else { "svc:${js(y, "id")}" }))
                     word(mut v, k, "n", js(y, "name"), .Ui, k.ui(), .Text)
@@ -355,7 +355,7 @@ fn accounts(s: State, mut v: ui.View<Msg>) {
 // ---- The plans ----
 
 fn steps_mark(mut v: ui.View<Msg>, k: Look, key: str, n: i64, size: f32) {
-    let (lit, off) = (ground(mut v, k, .Light), ground(mut v, k, .Press))
+    let (lit, off) = (round_ground(mut v, k, .Light, size * 0.1), round_ground(mut v, k, .Press, size * 0.1))
     v.row(key, ui.Box { w: .Hug, h: .Fixed(size), gap: size * 0.16, align: .End }) { v => for i in 0..4 { v.rect("b$i", ui.Box { style: if i.to_i64() <= n { lit } else { off }, w: .Fixed(size * 0.3), h: .Fixed(size * (0.4 + 0.2 * i.to_f32())) }) } }
 }
 fn many_x(a: f64, b: f64) -> str { let r = std.f64.round(a / b * 10.0) / 10.0; "${trimmed(r)}×" }
@@ -374,7 +374,7 @@ fn adds(l: Vec<std.json.Value>, i: u64) -> Vec<str> {
 pub fn plans(s: State, mut v: ui.View<Msg>) {
     let k = s.k
     let (w, h) = (std.num.min(s.w - 32.0, 1060.0), std.num.min(s.h - 32.0, 740.0))
-    let st = framed(mut v, k, .Float, .Strong)
+    let st = framed_as(mut v, k, .Float, .Strong, .Panel)
     let (join, pay) = (s.got("joining"), s.got("paying"))
     let out = if join.is_object() { join.clone() } else { pay.clone() }
     v.col("plans", ui.Box { style: st, w: .Fixed(w), h: .Fixed(if out.is_object() { std.num.min(h, 430.0) } else { h }) }) { v =>

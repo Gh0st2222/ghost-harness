@@ -106,7 +106,7 @@ pub fn menu(s: State, mut v: ui.View<Msg>) {
     let veil = v.style(ui.Style { overlay: true })
     v.col("menu", ui.Box { style: veil, w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: std.num.max(y, 6.0) } }) { v =>
         v.on_click(.Do("close_menu"))
-        let st = v.style(ui.Style { bg: .Some(color(k, .Float)), border: .Some(color(k, .Strong)), border_w: 1.0, clip_children: true, radius: if k.theme == 0 { 0.0 } else { 8.0 }, shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.35 })
+        let st = v.style(ui.Style { bg: .Some(color(k, .Float)), border: .Some(color(k, .Strong)), border_w: 1.0, clip_children: true, radius: k.r(.Card), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.35 })
         v.col("box", ui.Box { style: st, w: .Fixed(w), h: .Fixed(h), pad: ui.Insets.all(5.0) }) { v =>
             v.on_click(.Fresh)
             if find { v.row("f", ui.Box { h: .Fixed(40.0) }) { v => field(s, mut v, "find_model", "find_model", "Find a model", .Fill, "") } }
@@ -169,7 +169,7 @@ pub fn State.places(s: State) -> Vec<Item> {
 pub fn palette(s: State, mut v: ui.View<Msg>) {
     let k = s.k
     let l = s.places()
-    let st = framed(mut v, k, .Float, .Strong)
+    let st = framed_as(mut v, k, .Float, .Strong, .Panel)
     v.col("palette", ui.Box { style: st, w: .Fixed(std.num.min(s.w - 40.0, 560.0)), pad: ui.Insets.all(6.0), gap: 6.0 }) { v =>
         v.on_click(.Fresh)
         field(s, mut v, "palette", "palette", "Go to a session or do something", .Fill, "go")

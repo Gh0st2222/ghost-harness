@@ -6,7 +6,7 @@ Needs Rust 1.95 or newer, Node and the Visual Studio C++ build tools.
 .\build.ps1
 ```
 
-The new window is in `blood/`, written in [Blood](https://blood-lang.org). `build.ps1` builds it when `blood` is on the path (0.0.29, with its LLVM). If not, it says so, and the installer has only the earlier window. [Its own page](../blood/README.md) says more.
+The new window is in `blood/`, written in [Blood](https://blood-lang.org). `build.ps1` builds it when it finds the compiler (0.0.29): on the path, in `%USERPROFILE%\.blood`, or in `%LOCALAPPDATA%\Programs\Blood`. Blood needs a clang. `build.ps1` takes the one in `BLOOD_CC`, else the one in `llvm\bin` beside `blood`'s own `bin`, else the one Blood finds itself. Without the compiler it says so, and the installer has only the earlier window. [Its own page](../blood/README.md) says more.
 
 The installer is Ghost's own program, in `crates/ghost-setup`. It lands in `target\release\installer`. Without a window: `/S` installs, `/D=C:\folder` chooses the folder, `--no-desktop` leaves out the shortcut. The uninstaller takes `--quiet`, and `--data` to remove sessions, settings and keys as well.
 

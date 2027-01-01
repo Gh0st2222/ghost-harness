@@ -6,7 +6,7 @@ pub const HEAD: f32 = 46.0
 /// A one-line text field.
 pub fn field(s: State, mut v: ui.View<Msg>, key: str, name: str, hint: str, w: ui.Sizing, enter: str) {
     let k = s.k
-    let st = v.style(ui.Style { font: font(k, .Ui, k.ui()), color: .Some(color(k, if s.val(name).is_empty() { .Faint } else { .Text })), bg: .Some(color(k, .Raise)), hover_bg: .Some(color(k, .Raise)), border: .Some(color(k, .Strong)), border_w: 1.0, caret_ink: .Some(color(k, .Light)), pad: ui.Insets.xy(9.0, 0.0), radius: if k.theme == 0 { 0.0 } else { 6.0 } })
+    let st = v.style(ui.Style { font: font(k, .Ui, k.ui()), color: .Some(color(k, if s.val(name).is_empty() { .Faint } else { .Text })), bg: .Some(color(k, .Raise)), hover_bg: .Some(color(k, .Raise)), border: .Some(color(k, .Strong)), border_w: 1.0, caret_ink: .Some(color(k, .Light)), pad: ui.Insets.xy(12.0, 0.0), radius: k.r(.Button) })
     let spec = ui.FieldSpec { w, h: .Fixed(32.0), font: .Some(font(k, .Ui, k.ui())), style: st }
     if s.field_at(name) is .Some(i) { v.text_field(key, hint, s.inputs[i].f, spec, |move change| .Field { name: name.clone(), change: move change }) }
     else { let none = ui.TextField {}; v.text_field(key, hint, none, spec, |move change| .Field { name: name.clone(), change: move change }) }
@@ -95,7 +95,7 @@ pub fn sidebar(s: State, mut v: ui.View<Msg>) {
             row(mut v, k, "set", "gear", "Settings", "Ctrl ,", false, "settings")
         }
     }
-    let edge = ground(mut v, k, .Line)
+    let edge = ground(mut v, k, if s.rim() > 0.0 { .Side } else { .Line })
     v.rect("edge", ui.Box { style: edge, w: .Fixed(1.0), h: .Fill })
 }
 
@@ -103,8 +103,8 @@ pub fn sidebar(s: State, mut v: ui.View<Msg>) {
 pub fn face(s: State, mut v: ui.View<Msg>, size: f32) {
     let k = s.k
     let src = s.got("avatar").as_str() ?? ""
-    if !src.is_empty() && s.photo(src) is .Some(i) && s.photos[i].state == 1 { v.image("face", ui.Size { w: size, h: size }, ui.ImageId { raw: s.photos[i].id }); return }
-    let st = ground(mut v, k, .Press)
+    if !src.is_empty() && s.photo(src) is .Some(i) && s.photos[i].state == 1 { rounded(mut v, "face", s.photos[i].id, size, size, size / 2.0); return }
+    let st = round_ground(mut v, k, .Press, size / 2.0)
     let u = jv(s.acct, "user")
     let n = "${js(u, "username")}${js(u, "name")}${js(u, "email")}?"
     let (_c, w) = scalar(n, 0)
@@ -114,7 +114,7 @@ pub fn face(s: State, mut v: ui.View<Msg>, size: f32) {
 /// Ghost Pro's line. It is always there as long as there is no plan, and can't be closed.
 fn promo(s: State, mut v: ui.View<Msg>) {
     let k = s.k
-    let st = v.style(ui.Style { bg: .Some(color(k, .Wash)), hover_bg: .Some(color(k, .Hover)), border: .Some(color(k, .Light)), border_w: 1.0, radius: if k.theme == 0 { 0.0 } else { 8.0 } })
+    let st = v.style(ui.Style { bg: .Some(color(k, .Wash)), hover_bg: .Some(color(k, .Hover)), border: .Some(color(k, .Light)), border_w: 1.0, radius: k.r(.Card) })
     v.col("promo", ui.Box { style: st, gap: 5.0, pad: ui.Insets.all(10.0) }) { v =>
         v.on_click(.Do("plans"))
         v.row("t", ui.Box { align: .Center, gap: 6.0 }) { v => icon(mut v, k, "i", "bolt", 13.0, .LightText); word(mut v, k, "n", "Ghost Pro", .UiBold, k.ui(), .Text); air(mut v, "a"); word(mut v, k, "s", "See plans", .Ui, k.small(), .LightText) }
@@ -203,7 +203,8 @@ pub fn top(s: State, mut v: ui.View<Msg>) {
 
 pub fn chat(s: State, mut v: ui.View<Msg>) {
     let k = s.k
-    v.col("main", ui.Box { w: .Fixed(s.chat_w()), h: .Fill, align: .Center }) { v =>
+    let st = if s.rim() > 0.0 { framed_as(mut v, k, .Bg, .Line, .Panel) } else { ground(mut v, k, .Bg) }
+    v.col("main", ui.Box { style: st, w: .Fixed(s.chat_w()), h: .Fill, align: .Center }) { v =>
         top(s, mut v)
         if !s.on() { home(s, mut v); return }
         v.stack("talk", ui.Box { h: .Fill }) { v =>

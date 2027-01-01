@@ -150,8 +150,16 @@ pub fn State.has_pro(s: State) -> bool { for x in s.services { if js(x, "id") ==
 
 // Where things go.
 pub fn State.side_w(s: State) -> f32 { if s.sidebar && s.w > 820.0 { 256.0 } else { 0.0 } }
-pub fn State.stage_px(s: State) -> f32 { if s.stage.is_empty() { 0.0 } else { let room = s.w - s.side_w(); if s.w < 1000.0 { room } else { std.f32.round(room * s.stage_w) } } }
-pub fn State.chat_w(s: State) -> f32 { s.w - s.side_w() - s.stage_px() }
+/// In Blood, the chat and the side pane are panels of their own with some ground around them.
+pub fn State.rim(s: State) -> f32 { if s.k.theme == 0 { 8.0 } else { 0.0 } }
+pub fn State.from_x(s: State) -> f32 { if s.side_w() > 0.0 { s.side_w() } else { s.rim() } }
+/// What the chat and the side pane share, and how high they are.
+pub fn State.both_w(s: State) -> f32 { s.w - s.from_x() - s.rim() }
+pub fn State.tall(s: State) -> f32 { s.h - 2.0 * s.rim() }
+/// The line between them, which can be moved. The width of the side pane counts 3 of it.
+pub fn State.grip(s: State) -> f32 { std.num.max(s.rim(), 3.0) }
+pub fn State.stage_px(s: State) -> f32 { if s.stage.is_empty() { 0.0 } else if s.w < 1000.0 { s.both_w() } else { std.f32.round(s.both_w() * s.stage_w) } }
+pub fn State.chat_w(s: State) -> f32 { s.both_w() - s.stage_px() - if s.stage.is_empty() { 0.0 } else { s.grip() - 3.0 } }
 pub fn State.column(s: State) -> f32 { std.num.max(std.num.min(s.chat_w() - 56.0, if s.on() { 760.0 } else { 680.0 }), 200.0) }
 
 /// Lays everything out anew.
@@ -338,7 +346,7 @@ pub fn State.term_size(s: State) -> (u16, u16) {
     let size = s.k.fs * 0.92
     let w = std.num.max(s.g.of(0x6Eu32, .Mono, size), 4.0)
     let cols = std.num.max((s.stage_px() - 24.0) / w, 20.0).to_u64()
-    let rows = std.num.max((s.h - 44.0 - 40.0 - 16.0) / std.f32.round(size * 1.45), 5.0).to_u64()
+    let rows = std.num.max((s.tall() - 44.0 - 40.0 - 16.0) / std.f32.round(size * 1.45), 5.0).to_u64()
     (rows.to_u16(), cols.to_u16())
 }
 

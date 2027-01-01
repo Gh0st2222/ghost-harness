@@ -50,7 +50,7 @@ pub fn paper(s: State, mut v: ui.View<Msg>, n: u64, key: str, w: f32, h: f32) {
             // Where one is in the text.
             let size = std.num.max(h * h / p.total, 28.0)
             let at = p.scroll / p.most() * (h - size)
-            let st = v.style(ui.Style { bg: .Some(color(s.k, .Strong)), opacity: if p.over < 1_000_000 { 0.8 } else { 0.35 } })
+            let st = v.style(ui.Style { bg: .Some(color(s.k, .Strong)), opacity: if p.over < 1_000_000 { 0.8 } else { 0.35 }, radius: 2.0 })
             v.col("bar", ui.Box { h: .Fill, align: .End, pad: ui.Insets { top: at } }) { v => v.rect("r", ui.Box { style: st, w: .Fixed(4.0), h: .Fixed(size) }) }
         }
     }
@@ -63,13 +63,49 @@ fn band(mut v: ui.View<Msg>, k: Look, key: str, i: Ink, x: f32, w: f32, h: ui.Si
     v.col(key, ui.Box { h: .Fill, justify: if low { .End } else { .Start }, pad: ui.Insets { left: x } }) { v => v.rect("r", ui.Box { style: st, w: .Fixed(std.num.max(w, 0.0)), h }) }
 }
 
+/// Whether the grounds of two lines are one box.
+fn joined(a: Line, b: Line) -> bool { a.ground != .Clear && b.ground != .Clear && a.left == b.left && a.right == b.right }
+/// How far the box of a line goes on above and below it. Farther than its corners doesn't matter.
+fn around(p: Page, i: u64, r: f32) -> (f32, f32) {
+    let (up, down, a, b): (f32, f32, u64, u64) = (0.0, 0.0, i, i)
+    while up < r && a > 0 && joined(p.lines[a - 1], p.lines[a]) { a -= 1; up += p.lines[a].h }
+    while down < r && b + 1 < p.lines.len() && joined(p.lines[b], p.lines[b + 1]) { b += 1; down += p.lines[b].h }
+    (up, down)
+}
+/// The ground of a line. Lines that belong together make one box with round corners, and each draws the part of it that it stands on.
+fn box_part(mut v: ui.View<Msg>, k: Look, key: str, i: Ink, l: Line, r: f32, near: (f32, f32)) {
+    let (up, down) = near
+    let w = l.right - l.left
+    if up >= r && down >= r { band(mut v, k, key, i, l.left, w, .Fill, false); return }
+    if up == 0.0 && down == 0.0 { round_band(mut v, k, key, i, l.left, w, r); return }
+    // Only in a low box does a line have all four corners. Then each half draws two.
+    let half = if down >= r { l.h } else if up >= r { 0.0 } else { std.f32.floor(l.h / 2.0) }
+    let low = l.h - half
+    let clip = v.style(ui.Style { clip_children: true })
+    let (over, under) = (v.style(ui.Style { bg: .Some(color(k, i)), radii: .Some(ui.CornerRadii.new(r, r, 0.0, 0.0)) }), v.style(ui.Style { bg: .Some(color(k, i)), radii: .Some(ui.CornerRadii.new(0.0, 0.0, r, r)) }))
+    // A piece is higher than what shows of it, so that its corners keep their size.
+    v.col(key, ui.Box { h: .Fill, pad: ui.Insets { left: l.left } }) { v =>
+        if half > 0.0 { v.col("a", ui.Box { style: clip, w: .Fixed(w), h: .Fixed(half), justify: if up == 0.0 { .Start } else { .End } }) { v => v.rect("r", ui.Box { style: over, h: .Fixed(if up == 0.0 { half + 2.0 * r } else { half + up }) }) } }
+        if low > 0.0 { v.col("b", ui.Box { style: clip, w: .Fixed(w), h: .Fixed(low), justify: if down == 0.0 { .End } else { .Start } }) { v => v.rect("r", ui.Box { style: under, h: .Fixed(if down == 0.0 { low + 2.0 * r } else { low + down }) }) } }
+    }
+}
+fn round_band(mut v: ui.View<Msg>, k: Look, key: str, i: Ink, x: f32, w: f32, r: f32) {
+    let st = round_ground(mut v, k, i, r)
+    v.col(key, ui.Box { h: .Fill, pad: ui.Insets { left: x } }) { v => v.rect("r", ui.Box { style: st, w: .Fixed(std.num.max(w, 0.0)), h: .Fill }) }
+}
+
 fn line(s: State, n: u64, i: u64, mut v: ui.View<Msg>) {
     let p = s.pages[n]
     let l = p.lines[i]
     let k = s.k
     v.stack_ix(i, ui.Box { h: .Fixed(l.h) }) { v =>
-        if l.ground != .Clear { band(mut v, k, "g", l.ground, l.left, l.right - l.left, .Fill, false) }
-        if p.over == i && !l.act.is_empty() && !p.dragging { band(mut v, k, "o", .Hover, l.left - if l.left > 0.0 || l.ground != .Clear { 0.0 } else { 6.0 }, if l.right > 0.0 { l.right - l.left } else { p.w + 12.0 }, .Fill, false) }
+        let r = if l.ground == .AddWash || l.ground == .DelWash { k.r(.Chip) } else { k.r(.Card) }
+        let near = if l.ground == .Clear { (0.0f32, 0.0f32) } else { around(p, i, r) }
+        if l.ground != .Clear { box_part(mut v, k, "g", l.ground, l, r, near) }
+        if p.over == i && !l.act.is_empty() && !p.dragging {
+            if l.ground != .Clear { box_part(mut v, k, "o", .Hover, l, r, near) }
+            else { round_band(mut v, k, "o", .Hover, l.left - if l.left > 0.0 { 0.0 } else { 6.0 }, if l.right > 0.0 { l.right - l.left } else { p.w + 12.0 }, k.r(.Chip)) }
+        }
         if l.rule != .Clear { band(mut v, k, "u", l.rule, l.left, l.right - l.left, .Fixed(1.0), true) }
         if l.bar != .Clear { band(mut v, k, "b", l.bar, 2.0, 2.0, .Fill, false) }
         if p.from is .Some(a) {
@@ -88,7 +124,7 @@ fn line(s: State, n: u64, i: u64, mut v: ui.View<Msg>) {
                 .Words | .Mute => {
                     let wide = s.g.text(g.text, g.face, g.size)
                     if g.bg != .Clear {
-                        let st = ground(mut v, k, g.bg)
+                        let st = round_ground(mut v, k, g.bg, k.r(.Chip) - 1.0)
                         v.row_ix(1000 + m, ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: std.num.max(g.x - 3.0, 0.0) } }) { v => v.rect("c", ui.Box { style: st, w: .Fixed(wide + 6.0), h: .Fixed(std.f32.round(g.size * 1.45)) }) }
                     }
                     let st = if g.rgb > 0 { v.style(ui.Style { font: font(k, g.face, g.size), color: .Some(ui.Color.from_rgb(g.rgb & 0xFFFFFFu32, 1.0)) }) } else { ink_style(mut v, k, g.face, g.size, if hot { .Text } else { g.ink }) }
@@ -97,7 +133,7 @@ fn line(s: State, n: u64, i: u64, mut v: ui.View<Msg>) {
                 .Block => { let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(g.rgb & 0xFFFFFFu32, 1.0)) }); v.row_ix(m, ui.Box { h: .Fill, pad: ui.Insets { left: g.x } }) { v => v.rect("r", ui.Box { style: st, w: .Fixed(g.w), h: .Fill }) } }
                 .Icon => v.row_ix(m, ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: g.x } }) { v => icon(mut v, k, "i", g.text, g.w, if hot { .Text } else { g.ink }) }
                 .Button => {
-                    let st = framed(mut v, k, if hot { .Press } else { .Raise }, .Strong)
+                    let st = framed_as(mut v, k, if hot { .Press } else { .Raise }, .Strong, .Button)
                     v.row_ix(m, ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: g.x } }) { v =>
                         v.row("b", ui.Box { style: st, w: .Fixed(g.w), h: .Fixed(g.h), align: .Center, justify: .Center }) { v => word(mut v, k, "t", g.text, g.face, g.size, .Text) }
                     }
@@ -108,13 +144,19 @@ fn line(s: State, n: u64, i: u64, mut v: ui.View<Msg>) {
     }
 }
 
+/// A picture with round corners. Only the box around it can cut them.
+pub fn rounded(mut v: ui.View<Msg>, key: str, id: u32, w: f32, h: f32, r: f32) {
+    let st = v.style(ui.Style { radius: r, clip_children: true })
+    v.col(key, ui.Box { style: st, w: .Fixed(w), h: .Fixed(h) }) { v => v.image("i", ui.Size { w: w, h: h }, ui.ImageId { raw: id }) }
+}
+
 /// A picture that fits into a space, or its place until it is there.
 pub fn photo(s: State, mut v: ui.View<Msg>, key: str, src: str, w: f32, h: f32) {
     let k = s.k
     if s.photo(src) is .Some(i) && s.photos[i].state == 1 && s.photos[i].w > 0.0 {
         let p = s.photos[i]
         let m = std.num.min(std.num.min(w / p.w, h / p.h), 1.0)
-        v.image(key, ui.Size { w: std.f32.floor(p.w * m), h: std.f32.floor(p.h * m) }, ui.ImageId { raw: p.id })
+        rounded(mut v, key, p.id, std.f32.floor(p.w * m), std.f32.floor(p.h * m), k.r(.Row))
         return
     }
     let st = framed(mut v, k, .Raise, .Line)

@@ -56,7 +56,7 @@ pub fn dock(s: State, mut v: ui.View<Msg>) {
     if s.pop.len() > 0 { pop(s, mut v) }
     let t = s.written("draft")
     let edge: Ink = if t.is_empty() { .Strong } else { .Light }
-    let st = framed(mut v, k, .Raise, edge)
+    let st = framed_as(mut v, k, .Raise, edge, .Panel)
     v.col("box", ui.Box { style: st, pad: ui.Insets { left: 14.0, right: 7.0, top: 9.0, bottom: 7.0 }, gap: 6.0 }) { v =>
         v.on_click(.Do("focus:draft"))
         if s.shots.len() > 0 {
@@ -92,7 +92,7 @@ fn tools(s: State, mut v: ui.View<Msg>, empty: bool) {
         chooser(mut v, k, "mode", "", mode_name(s.mode_id()), "mode", if s.mode_id() == "full" { .Warn } else { .Soft })
         let m = s.model_of(s.model_id())
         if !m.is_object() || jn(m, "efforts") > 1 { chooser(mut v, k, "effort", "", effort_name(s.effort_id()), "effort", .Soft) }
-        if s.models.len() > 1 { chooser(mut v, k, "model", "", s.g.cut(s.model_name(s.model_id()), .Ui, k.small() + 0.5, std.num.max(std.num.min(s.column() - if wide { 472.0 } else { 364.0 } - if l.running && !l.winding { if s.column() > 755.0 { 150.0 } else { 34.0 } } else { 0.0 }, 240.0), 50.0)), "model", .Soft) }
+        if s.models.len() > 1 { chooser(mut v, k, "model", "", s.g.cut(s.model_name(s.model_id()), .Ui, k.small() + 0.5, std.num.max(std.num.min(s.column() - if wide { 490.0 } else { 382.0 } - if l.running && !l.winding { if s.column() > 755.0 { 150.0 } else { 34.0 } } else { 0.0 }, 240.0), 50.0)), "model", .Soft) }
         let away = if s.on() { jv(s.meta, "away") } else { s.asleep.clone() }
         if !away.is_object() { chooser(mut v, k, "sleep", "moon", if wide { "I’m sleeping" } else { "" }, "sleep", .Soft) }
         air(mut v, "a")
@@ -170,7 +170,7 @@ fn ask(s: State, mut v: ui.View<Msg>) {
             for i in 0..options.len() {
                 let (n, d) = if options[i] is .Str { value } { (value.clone(), "") } else { (js(options[i], "label"), js(options[i], "detail")) }
                 let on = s.chosen.contains(n)
-                let st = v.style(ui.Style { bg: .Some(color(k, if on { .Wash } else { .Raise })), hover_bg: .Some(color(k, .Hover)), border: .Some(color(k, if on { .Light } else { .Strong })), border_w: 1.0 })
+                let st = v.style(ui.Style { bg: .Some(color(k, if on { .Wash } else { .Raise })), hover_bg: .Some(color(k, .Hover)), border: .Some(color(k, if on { .Light } else { .Strong })), border_w: 1.0, radius: k.r(.Card) })
                 v.col_ix(i, ui.Box { style: st, gap: 2.0, pad: ui.Insets.xy(12.0, 7.0) }) { v =>
                     v.on_click(.Do("choose:$n"))
                     words(mut v, k, "n", n, .UiBold, k.ui(), .Text)
@@ -265,7 +265,7 @@ fn where_time(s: State, mut v: ui.View<Msg>) {
             v.row_ix(i, ui.Box { h: .Fixed(19.0), align: .Center, gap: 10.0 }) { v =>
                 let st = ink_style(mut v, k, .Ui, k.small(), .Soft)
                 v.text_box("n", name, .Fixed(170.0), .Hug, st)
-                let bar = ground(mut v, k, if key == "idle" { .Strong } else { .Light })
+                let bar = round_ground(mut v, k, if key == "idle" { .Strong } else { .Light }, 3.5)
                 let room = std.num.max(s.column() - 350.0, 40.0)
                 v.row("b", ui.Box { w: .Fixed(room) }) { v => v.rect("r", ui.Box { style: bar, w: .Fixed(std.num.max(room * (ms.to_f64() / most.to_f64()).to_f32(), 1.0)), h: .Fixed(7.0) }) }
                 v.text_box("v", if ms < 1000 { "0s" } else { hours(ms) }, .Fixed(64.0), .Hug, st)
