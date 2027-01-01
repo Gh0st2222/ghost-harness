@@ -4,21 +4,23 @@ Ghost is free with your own key: OpenCode, Anthropic, OpenAI, Google, Ollama, LM
 
 **[See the plans and subscribe →](https://pro.gh0sting.dev/)** — the pricing page of the Ghost Pro gateway.
 
-## The four plans
+## Free, and the four plans
 
-| | **Starter** $20/mo | **Pro** $50/mo · *Most popular* | **Max** $100/mo | **Max X2** $200/mo |
-|---|---|---|---|---|
-| For | Evenings and side projects | Every day | Heavy days, across several projects | Overnight runs and the heaviest days |
-| **AI included / month · approx.** | **≈ $110+ worth** | **≈ $290+ worth** | **≈ $590+ worth** | **≈ $1,190+ worth** |
-| In any 5 hours | 10% of the month | 10% of the month | 10% of the month | 10% of the month |
-| In any week (7 days) | 50% of the month | 50% of the month | 50% of the month | 50% of the month |
-| Each month (billing period) | 100% | 100% | 100% | 100% |
-| Model | DeepSeek V4.1 Flash 1214 | Same | Same | Same |
-| Requests at once | 1 | 2 | 4 | 8 |
-| Computers | 1 | 2 | 3 | 5 |
-| Commercial-use licence | ✓ | ✓ | ✓ | ✓ |
+| | **Free** $0 | **Starter** $20/mo | **Pro** $50/mo · *Most popular* | **Max** $100/mo | **Max X2** $200/mo |
+|---|---|---|---|---|---|
+| For | Personal projects, with your own models | Evenings and side projects | Every day | Heavy days, across several projects | Overnight runs and the heaviest days |
+| Every feature of Ghost | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Your own keys and local models | ✓ | ✓ | ✓ | ✓ | ✓ |
+| **AI included / month · approx.** | You bring it | **≈ $110+ worth** | **≈ $290+ worth** | **≈ $590+ worth** | **≈ $1,190+ worth** |
+| In any 5 hours | No limits from Ghost | 10% of the month | 10% of the month | 10% of the month | 10% of the month |
+| In any week (7 days) | No limits from Ghost | 50% of the month | 50% of the month | 50% of the month | 50% of the month |
+| Each month (billing period) | No limits from Ghost | 100% | 100% | 100% | 100% |
+| Models | Any you like | DeepSeek V4.1 Flash 1214 included | Same | Same | Same |
+| Requests at once | No limits from Ghost | 1 | 2 | 4 | 8 |
+| Computers | As many as you like | 1 | 2 | 3 | 5 |
+| Commercial-use licence | Personal use only | ✓ | ✓ | ✓ | ✓ |
 
-Plans differ **only** in how much AI you get and how much can run at once. Every plan includes **DeepSeek V4.1 Flash 1214**, the same model and the same routing, on every plan. The monthly AI included is worth roughly $110+ on Starter, $290+ on Pro, $590+ on Max and $1,190+ on Max X2 — an approximation based on list prices; how far it goes depends on the size and kind of your tasks.
+The paid plans differ **only** in how much AI you get and how much can run at once. Every plan includes **DeepSeek V4.1 Flash 1214**, the same model and the same routing, on every plan. The monthly AI included is worth roughly $110+ on Starter, $290+ on Pro, $590+ on Max and $1,190+ on Max X2 — an approximation based on list prices; how far it goes depends on the size and kind of your tasks.
 
 ## How the allowance works
 

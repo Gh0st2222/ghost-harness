@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-export const headings = ['Get it', 'What it does', 'Your PC stays yours', 'Any model', 'Good to know', 'Build it', 'Licence'];
+export const headings = ['Get it', 'What it does', 'Your PC stays yours', 'Any model', 'Free or Pro', 'Good to know', 'Build it', 'Licence'];
 const dir = resolve(process.argv[2]), port = 9555, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const edge = spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${dir}/edge`, '--no-first-run', '--allow-file-access-from-files', new URL('titles.html', import.meta.url).href], { stdio: 'ignore' });
 let ws, id = 0; const wait = new Map();

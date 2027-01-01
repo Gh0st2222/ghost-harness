@@ -4,16 +4,16 @@
 
 **Ghost is an AI agent that works on your Windows PC while you keep using it.** Say what you want. It reads your files, writes code, runs commands, tries things out in its own browser, and uses the apps you allow.
 
-Free with your own key, for personal use. Written in Rust, built around DeepSeek V4.1 Flash, and it works with many other models.
+**Free for personal use, with your own models:** paste a key you already have, or run a model on your own computer. Written in Rust and built around DeepSeek V4.1 Flash.
 
-[Get it](#get-it) · [What it does](#what-it-does) · [Your PC stays yours](#your-pc-stays-yours) · [Any model](#any-model) · [Ghost Pro](#ghost-pro) · [Good to know](#good-to-know) · [Build it](#build-it) · [Licence](#licence)
+[Get it](#get-it) · [What it does](#what-it-does) · [Your PC stays yours](#your-pc-stays-yours) · [Any model](#any-model) · [Free or Pro](#ghost-pro) · [Good to know](#good-to-know) · [Build it](#build-it) · [Licence](#licence)
 
 <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/pictures/build.png"><img src="docs/pictures/build.webp" width="100%" alt="Asked for a tide clock, Ghost reads the project, writes four files, opens the page in its own browser and clicks Tomorrow to check it."></picture>
 
 <h2 id="get-it"><img src="docs/pictures/title-get-it.webp" width="100%" alt="Get it"></h2>
 
 1. **[Download Ghost for Windows](https://github.com/Gh0st2222/ghost-harness/releases/latest)** and run `Ghost_0.2.0_x64-setup.exe`. It needs no administrator.
-2. Paste a key for the models you use, or take [Ghost Pro](#ghost-pro) with the AI included.
+2. Bring your own model: paste a key, or pick one that runs on your computer. Without either, [Ghost Pro](#ghost-pro) has the AI included.
 3. Choose a folder and say what you want.
 
 **Windows may warn you** about an unknown publisher, because the installer isn't signed. From then on Ghost tells you about new versions and updates itself with one click.
@@ -71,20 +71,26 @@ You choose how much Ghost may do alone, and switch at any time with Shift+Tab.
 
 OpenCode, Anthropic, OpenAI, Google, OpenRouter and many more. Models on your own computer with Ollama or LM Studio. Any server with a compatible address. Change it in the middle of a session.
 
-### Ghost Pro
+<h2 id="ghost-pro"><img src="docs/pictures/title-free-or-pro.webp" width="100%" alt="Free or Pro"></h2>
 
-**The AI included, on one bill.** The same app, without keys: DeepSeek V4.1 Flash 1214 on every plan, and limits you can see.
+**Ghost is free, and you bring your own models.** Every feature of the app works without a plan. There is no trial that runs out.
 
-| | **Starter** $20/mo | **Pro** $50/mo · *Most popular* | **Max** $100/mo | **Max X2** $200/mo |
-|---|---|---|---|---|
-| For | Evenings and side projects | Every day | Heavy days, across several projects | Overnight runs and the heaviest days |
-| AI included / month · approx. | **≈ $110+ worth** | **≈ $290+ worth** | **≈ $590+ worth** | **≈ $1,190+ worth** |
-| In any 5 hours | 10% of the month | 10% of the month | 10% of the month | 10% of the month |
-| In any week | 50% of the month | 50% of the month | 50% of the month | 50% of the month |
-| Model | DeepSeek V4.1 Flash 1214 | Same | Same | Same |
-| Requests at once | 1 | 2 | 4 | 8 |
-| Computers | 1 | 2 | 3 | 5 |
-| Commercial-use licence | ✓ | ✓ | ✓ | ✓ |
+- **Your own key:** OpenCode, Anthropic, OpenAI, Google, DeepSeek, OpenRouter or any compatible server. You pay that service directly, and Ghost adds nothing on top.
+- **Your own computer:** models in Ollama or LM Studio need no key and cost nothing.
+
+**Ghost Pro is for people who don't want to deal with keys.** It is the same app with the AI included, on one bill. You can still use your own models beside it.
+
+| | **Free** $0 | **Starter** $20/mo | **Pro** $50/mo · *Most popular* | **Max** $100/mo | **Max X2** $200/mo |
+|---|---|---|---|---|---|
+| For | Personal projects, with your own models | Evenings and side projects | Every day | Heavy days, across several projects | Overnight runs and the heaviest days |
+| Every feature of Ghost | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Your own keys and local models | ✓ | ✓ | ✓ | ✓ | ✓ |
+| AI included / month · approx. | You bring it | **≈ $110+ worth** | **≈ $290+ worth** | **≈ $590+ worth** | **≈ $1,190+ worth** |
+| Models | Any you like | DeepSeek V4.1 Flash 1214 included | Same | Same | Same |
+| How much you can use | No limits from Ghost | 10% of the month in any 5 hours, 50% in any week | Same | Same | Same |
+| Requests at once | No limits from Ghost | 1 | 2 | 4 | 8 |
+| Computers | As many as you like | 1 | 2 | 3 | 5 |
+| Licence | Personal use | Use at work too | Use at work too | Use at work too | Use at work too |
 
 Plans open right in the app. Cancel any time, and the plan runs to the end of the period. Payments are non-refundable and unused AI doesn't roll over. [Plans, limits and privacy](docs/PRO.md) · [Prices and checkout](https://pro.gh0sting.dev/)
 
