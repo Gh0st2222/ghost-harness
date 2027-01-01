@@ -10,6 +10,7 @@ use crate::tools::{self, Ctx, Output};
 use crate::util::{clip, home, id, now_ms};
 use crate::undo::{self, Other, Touch};
 use crate::check::{self, Problem};
+use crate::disk;
 use crate::types::{self, Types};
 use crate::{git, hours, page, instructions, keep, mcp, notes, perm, road, said, score, secrets, spare, stuck, upload};
 use ghost_browser::Browser;
@@ -435,6 +436,8 @@ pub struct Engine {
     account: Mutex<Option<crate::account::Session>>,
     /// The app's window is minimised, so live pictures would be for nobody.
     pub unseen: AtomicBool,
+    /// When the space a project takes was last looked at, and what the agent was told about it.
+    disks: Mutex<HashMap<PathBuf, (Option<Instant>, u64)>>,
 }
 
 /// The second copy on another drive: what waits to be copied, and how it went.
@@ -524,6 +527,7 @@ impl Engine {
             pro_turn: Default::default(),
             account: Mutex::new(account),
             unseen: AtomicBool::new(false),
+            disks: Default::default(),
         })
     }
 
@@ -1885,6 +1889,7 @@ impl Engine {
         if !new.is_empty() {
             self.keep_up(l);
         }
+        self.watch_disk(l, project);
         l.with(|s| s.meta.pace.add(&new));
         if l.with(|s| s.meta.score.as_mut().is_some_and(|c| { c.commits += new.len() as u32; c.due(!new.is_empty()) })) && !l.measuring.swap(true, Ordering::SeqCst) {
             // Beside the work, so nobody waits for it.
@@ -1894,6 +1899,49 @@ impl Engine {
                 l.measuring.store(false, Ordering::SeqCst);
             });
         }
+    }
+
+    /// Now and then looks at how much space build output takes in the project, and tells the agent when it's a lot.
+    fn watch_disk(self: &Arc<Self>, l: &Arc<Live>, project: &Path) {
+        const OFTEN: Duration = Duration::from_secs(40 * 60);
+        {
+            let mut all = self.disks.lock().unwrap();
+            let d = all.entry(project.to_path_buf()).or_default();
+            if d.0.is_some_and(|t| t.elapsed() < OFTEN) {
+                return;
+            }
+            d.0 = Some(Instant::now());
+        }
+        let (me, l, project, tidy) = (self.clone(), l.clone(), project.to_path_buf(), self.settings().tidy);
+        tokio::spawn(async move {
+            let r = disk::report(project.clone()).await;
+            let (r, room) = tokio::task::spawn_blocking(move || {
+                let r = if tidy && disk::tidy(&r) > 0 { disk::Report { leftovers: r.leftovers.iter().map(|i| disk::Item { bytes: disk::size(&i.path), ..i.clone() }).collect(), ..r } } else { r };
+                let room = disk::room(Path::new(&r.path));
+                (r, room)
+            }).await.unwrap_or_default();
+            let word = {
+                let mut all = me.disks.lock().unwrap();
+                let d = all.entry(project).or_default();
+                let word = disk::word(&r, room, d.1);
+                // After a clean-up it may be told again.
+                d.1 = if word.is_some() { r.total() } else { d.1.min(r.total()) };
+                word
+            };
+            l.facts.lock().unwrap().extend(word);
+        });
+    }
+
+    /// Projects whose output may be cleared from the settings.
+    pub fn known_projects(&self) -> Vec<String> {
+        let mut all = self.settings().recent_projects;
+        for p in history::list().into_iter().map(|m| m.project) {
+            if !all.iter().any(|a| a.eq_ignore_ascii_case(&p)) {
+                all.push(p);
+            }
+        }
+        all.retain(|p| Path::new(p).is_dir());
+        all
     }
 
     async fn measure(self: &Arc<Self>, l: &Arc<Live>, project: &Path) {
@@ -1940,7 +1988,7 @@ impl Engine {
         }
         let (cmd, cwd) = (score.command.clone(), project.to_path_buf());
         let secret = tokio::task::spawn_blocking(move || secrets::in_command(&cmd, &cwd)).await.map_or(true, |s| s.is_some());
-        let site = wary && secrets::site_in_command(&score.command).is_some_and(|s| !l.sites.lock().unwrap().contains(&s));
+        let site = wary && secrets::sites_in_command(&score.command).iter().any(|s| !l.sites.lock().unwrap().contains(s));
         match perm::command(mode, &score.command, &self.command_rules(Path::new(&home))) {
             perm::Verdict::Deny(_) => false,
             perm::Verdict::Ask(_) => score.allowed,
@@ -2665,7 +2713,7 @@ impl Engine {
             c.live.session.lock().unwrap().meta.system,
             if looks_only { "You may look at anything but change nothing." } else { "You may change files, but only those your job needs." }
         );
-        let skip: &[&str] = if looks_only { &["agent", "ask", "plan", "edit", "write", "remember", "screen", "finish"] } else { &["agent", "ask", "plan", "remember", "screen", "finish"] };
+        let skip: &[&str] = if looks_only { &["agent", "ask", "plan", "edit", "write", "remember", "recall", "screen", "finish"] } else { &["agent", "ask", "plan", "remember", "recall", "screen", "finish"] };
         let defs = c.live.session.lock().unwrap().meta.tools.iter().filter(|t| !skip.contains(&t["function"]["name"].as_str().unwrap_or(""))).cloned().collect();
         let mut t = Track {
             entries: vec![Entry::User { id: id("msg"), ts: now_ms(), text: prompt.into(), images: vec![], files: vec![], context: format!("Project folder: {}", c.project.display()), auto: true, checkpoint: None }],

@@ -81,6 +81,8 @@ pub struct Settings {
     pub allowed_tools: BTreeMap<String, Vec<String>>,
     /// How many days after its last use a session can still be undone.
     pub undo_days: u32,
+    /// Old notes of the Rust compiler are cleared in projects the agent works in.
+    pub tidy: bool,
     pub recent_projects: Vec<String>,
 }
 
@@ -116,6 +118,7 @@ impl Default for Settings {
             mcp: BTreeMap::new(),
             allowed_tools: BTreeMap::new(),
             undo_days: 30,
+            tidy: true,
             recent_projects: vec![],
         }
     }

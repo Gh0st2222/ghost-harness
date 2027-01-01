@@ -475,6 +475,8 @@ pub enum Pictures {
 
 /// Newest pictures are kept up to this many. Dropping happens in large steps, because every drop costs a cache miss.
 const KEEP_PICTURES: usize = 60;
+/// As many go at once, so 20 stay.
+const DROP_PICTURES: usize = 40;
 
 pub enum Part {
     Text(String),
@@ -508,7 +510,7 @@ pub fn flow(entries: &[Entry], pictures: Pictures) -> Vec<Step<'_>> {
     let start = entries.iter().rposition(|e| matches!(e, Entry::Summary { .. })).unwrap_or(0);
     let live = &entries[start..];
     let total: usize = live.iter().map(|e| if let Entry::Tool { images, .. } | Entry::User { images, .. } = e { images.len() } else { 0 }).sum();
-    let mut skip = if total > KEEP_PICTURES { (total - KEEP_PICTURES).div_ceil(KEEP_PICTURES / 2) * (KEEP_PICTURES / 2) } else { 0 };
+    let mut skip = if total > KEEP_PICTURES { (total - KEEP_PICTURES).div_ceil(DROP_PICTURES) * DROP_PICTURES } else { 0 };
     let mut attach = |text: String, images: &[String]| -> Vec<Part> {
         if !images.is_empty() && pictures == Pictures::None {
             return vec![Part::Text(format!("{text}\n[This model can't view images.]"))];

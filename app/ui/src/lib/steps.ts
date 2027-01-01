@@ -51,6 +51,7 @@ export function label(name: string, a: any, r?: ToolEntry, running = false, seen
     case 'skill': return a.name ? { icon: 'book', verb: t('Read the guide', 'Reading the guide'), what: a.name, code: true } : { icon: 'book', verb: 'Looked for a guide', what: a.search ?? a.category ?? '' };
     case 'fetch': return { icon: 'globe', verb: t('Read', 'Reading'), what: host(a.url ?? '') + (a.find ? ` for “${a.find}”` : '') };
     case 'search': return { icon: 'globe', verb: t('Searched the web for', 'Searching the web for'), what: a.query ?? '' };
+    case 'recall': return { icon: 'search', verb: t('Looked back in this chat', 'Looking back in this chat'), what: a.find ? `for “${a.find}”` : '' };
     case 'remember': {
       const [did, doing] = a.action === 'remove' ? [r?.view?.theirs ? 'Removed a note of yours' : 'Removed a note', 'Removing a note'] : a.action === 'change' ? [r?.view?.theirs ? 'Changed a note of yours' : 'Changed a note', 'Changing a note'] : ['Noted', 'Noting'];
       const old = String(r?.view?.before ?? a.old ?? '').replace(/^- /, '').split(' Why: ')[0].replace(/\.$/, '');
