@@ -1,0 +1,19 @@
+namespace ghost_ui
+
+test "a click opens a step and a second one closes it" {
+    let .Some((draft, owner)) = empty(0) else { assert false; return }
+    let s = State { draft: move draft, owner, sessions: [], home: "", chat: Chat {}, widths: even() }
+    s.chat.push(.Say("Hello"), "")
+    s.chat.push(.Step { head: "Read a file", detail: "one\ntwo", ok: true, open: false }, "1")
+    s.settle()
+    let before = s.lines.len()
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new<Msg>()
+    on(mut s, .Press { x: 30.0, y: LEAD + 8.0 + 10.0 }, mut cmds)
+    assert s.from is .Some(_)
+    on(mut s, .Release { x: 30.0, y: LEAD + 8.0 + 10.0 }, mut cmds)
+    assert s.from is .None
+    assert s.lines.len() > before
+    on(mut s, .Press { x: 30.0, y: LEAD + 8.0 + 10.0 }, mut cmds)
+    on(mut s, .Release { x: 30.0, y: LEAD + 8.0 + 10.0 }, mut cmds)
+    assert s.lines.len() == before
+}

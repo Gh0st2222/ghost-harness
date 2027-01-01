@@ -1,0 +1,35 @@
+namespace ghost_ui
+
+fn even() -> Widths { Widths { prose: Vec.filled(128, 10.0), bold: Vec.filled(128, 10.0), mono: 10.0, small: 8.0 } }
+
+test "text breaks at words" {
+    let l = lay([Row.Say("one two three")], 0, even(), 75.0)
+    assert l[0].text() == "one two"
+    assert l[1].text() == "three"
+}
+
+test "bold and code lose their marks, and open marks stay" {
+    let l = lay([Row.Say("the **big** `dial` and ** this")], 0, even(), 900.0)
+    assert l[0].segs.len() == 5
+    assert l[0].segs[1].face == .Bold && l[0].segs[3].face == .Mono
+    assert l[0].text() == "the big dial and ** this"
+}
+
+test "a word longer than the line is cut" {
+    let l = lay([Row.Say("abcdefghijkl")], 0, even(), 50.0)
+    assert l[0].text() == "abcde" && l[1].text() == "fghij" && l[2].text() == "kl"
+}
+
+test "nothing is lost, whatever the width" (seed: u64, mut random: std.Tape) {
+    let t = ""
+    for _ in 0..random.pick(40) { for _ in 0..(1 + random.pick(12)) { t.push(if random.pick(9) == 0 { "é" } else { "x" }) }; t.push(" ") }
+    let l = lay([Row.Say(t.clone())], 0, even(), 20.0 + random.pick(300).to_f32())
+    let back = ""
+    for x in l { back.push(x.text().replace(" ", "")) }
+    assert back == t.replace(" ", "")
+}
+
+test "selected text is what was marked" {
+    let l = lay([Row.Say("one two three")], 0, even(), 75.0)
+    assert between(l, Spot { line: 1, at: 2 }, Spot { line: 0, at: 4 }) == "two\nth"
+}

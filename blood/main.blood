@@ -1,0 +1,426 @@
+/// Ghost's window: the sessions on the left, the chat and the message box on the right.
+namespace ghost_ui
+
+@derive(Copy, Eq) pub enum Win { Main }
+
+pub enum Msg {
+    Open(u64), New, Edit(ui.EditorChange), Send, Stop, Poll
+    Wheel(f32), Press { x: f32, y: f32 }, Drag { x: f32, y: f32 }, Release { x: f32, y: f32 }, Copy
+    /// Something outside the window changed, so it has to be drawn again.
+    Fresh
+}
+
+pub struct State {
+    pub home: str
+    pub sessions: Vec<Session>
+    pub chat: Chat
+    pub lines: Vec<Line> = []
+    pub widths: Widths
+    pub w: f32 = 1200.0
+    pub h: f32 = 760.0
+    pub draft: ui.SharedDocument
+    pub owner: ui.authority.Owner
+    pub drafts: u64 = 0
+    pub scroll: f32 = 0.0
+    /// The newest line stays in view until the person scrolls up.
+    pub follow: bool = true
+    pub busy: bool = false
+    pub from: Option<Spot> = .None
+    pub to: Spot = Spot { line: 0, at: 0 }
+    pub dragging: bool = false
+    // What the loop around the window still has to do.
+    pub ask: Option<str> = .None
+    pub pick: Option<u64> = .None
+    pub halt: bool = false
+    pub copy: bool = false
+}
+
+const SIDE: f32 = 256.0
+const HEAD: f32 = 46.0
+const PROSE: f32 = 14.5
+const MONO: f32 = 13.0
+const SMALL: f32 = 12.0
+const NAME: u8 = 16u8
+
+fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+fn ink(i: Ink) -> ui.Color { rgb(match i { .Text => 0xf2f0f0u32, .Soft => 0xaaa5a5u32, .Faint => 0x8b8686u32, .Red => 0xff5468u32, .Warn => 0xff9466u32, .Code => 0xff9aa6u32 }) }
+fn font(f: Face) -> ui.Font { match f { .Prose => ui.Font.sized(PROSE, ui.FACE_REGULAR), .Bold => ui.Font.sized(PROSE, ui.FACE_SEMIBOLD), .Mono => ui.Font.sized(MONO, ui.FACE_MONO), .Small => ui.Font.sized(SMALL, ui.FACE_MONO) } }
+
+fn State.column(s: State) -> f32 { std.num.min(s.w - SIDE - 1.0 - 56.0, 720.0) }
+fn State.box_h(s: State) -> f32 { 74.0 + 21.0 * std.num.min((s.draft.line_count() - 1), 6).to_f32() }
+fn State.view_h(s: State) -> f32 { s.h - HEAD - s.box_h() - 22.0 }
+fn State.total(s: State) -> f32 { let t: f32 = 0.0; for l in s.lines { t += l.h }; t }
+
+/// Lays out what changed, and keeps the newest line in view.
+pub fn State.settle(mut s: State) {
+    if s.chat.stale < s.chat.rows.len() || s.lines.len() > 0 && s.lines[s.lines.len() - 1].row >= s.chat.rows.len() {
+        let first = s.chat.stale
+        let keep = s.lines.len()
+        while keep > 0 && s.lines[keep - 1].row >= first { keep = keep - 1 }
+        s.lines.truncate(keep)
+        for l in move lay(s.chat.rows, first, s.widths, s.column()) { s.lines.push(move l) }
+        s.chat.stale = s.chat.rows.len()
+    }
+    let most = std.num.max(s.total() - s.view_h(), 0.0)
+    if s.follow || s.scroll > most { s.scroll = most }
+    if s.scroll < 0.0 { s.scroll = 0.0 }
+}
+
+pub fn State.again(mut s: State) { s.chat.stale = 0; s.lines.clear(); s.from = .None; s.settle() }
+
+/// The place in the text under the pointer.
+fn State.spot(s: State, x: f32, y: f32) -> Spot {
+    let top: f32 = 0.0 - s.scroll
+    for i in 0..s.lines.len() {
+        let l = s.lines[i]
+        if y < top + l.h || i + 1 == s.lines.len() {
+            let at: u64 = 0
+            for g in l.segs {
+                if x < g.x { return Spot { line: i, at } }
+                let k = s.widths.at(g.text, g.face, x - g.x)
+                at += k
+                if k < g.text.len() { return Spot { line: i, at } }
+            }
+            return Spot { line: i, at }
+        }
+        top += l.h
+    }
+    Spot { line: 0, at: 0 }
+}
+
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Open(i) => if !s.busy { s.pick = .Some(i) }
+        .New => if !s.busy { s.chat = Chat {}; s.again() }
+        .Edit(change) => { let _ = s.draft.apply_change(change); s.settle() }
+        .Send => if !s.busy && !s.draft.text().trim().is_empty() {
+            s.ask = .Some(s.draft.text().trim().clone())
+            s.drafts += 1
+            if empty(s.drafts) is .Some(d) { let (doc, owner) = d; s.draft = move doc; s.owner = owner }
+            s.follow = true
+            s.busy = true
+            s.chat.ended = false
+            s.chat.doing = "Starting"
+        }
+        .Stop => s.halt = true
+        .Wheel(dy) => {
+            s.scroll = s.scroll + dy
+            s.follow = false
+            s.settle()
+            s.follow = s.scroll >= s.total() - s.view_h() - 2.0
+        }
+        .Press { x, y } => { let p = s.spot(x, y); s.from = .Some(p); s.to = p; s.dragging = true }
+        .Drag { x, y } => if s.dragging { s.to = s.spot(x, y) }
+        .Release { x, y } => if s.dragging {
+            s.dragging = false
+            s.to = s.spot(x, y)
+            if s.from is .Some(a) && a == s.to {
+                // A plain click opens or closes a step.
+                s.from = .None
+                if s.to.line < s.lines.len() && s.lines[s.to.line].click {
+                    let row = s.lines[s.to.line].row
+                    if s.chat.rows[row] is .Step { head, detail, ok, open } {
+                        let (h, d, k, o) = (head.clone(), detail.clone(), ok, open)
+                        s.chat.rows[row] = .Step { head: move h, detail: move d, ok: k, open: !o }
+                        s.chat.stale = row
+                        s.follow = false
+                        s.settle()
+                    }
+                }
+            }
+        }
+        .Copy => s.copy = s.from is .Some(_)
+        .Poll => {}
+        .Fresh => {}
+    }
+}
+
+fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
+
+/// Ghost's mark, the same as its cursor: a flag with two eyes.
+fn mark(mut v: ui.View<Msg>) {
+    v.canvas("mark", ui.Size { w: 20.0, h: 20.0 }) { mut c, _t =>
+        let (x, y) = (c.bounds.x, c.bounds.y)
+        let red = rgb(0xed2b48u32)
+        c.tri_solid(pt(x + 1.0, y + 2.0), pt(x + 19.0, y + 9.0), pt(x + 17.0, y + 13.5), red, 0u32)
+        c.tri_solid(pt(x + 1.0, y + 2.0), pt(x + 17.0, y + 13.5), pt(x + 11.0, y + 17.5), red, 0u32)
+        c.tri_solid(pt(x + 1.0, y + 2.0), pt(x + 11.0, y + 17.5), pt(x + 6.0, y + 15.5), red, 0u32)
+    }
+}
+
+fn plain(mut v: ui.View<Msg>, size: f32, face: u8, color: u32) -> ui.StyleId { v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(color)) }) }
+
+/// At most `n` letters.
+fn short(t: str, n: u64) -> str { if t.len() <= n { t.clone() } else { let s = t[0..t.floor_char_boundary(n - 1)].clone(); s.push("…"); move s } }
+
+fn sidebar(s: State, mut v: ui.View<Msg>) {
+    let soft = plain(mut v, 11.5, ui.FACE_MONO, 0x8b8686u32)
+    let text = plain(mut v, 13.0, ui.FACE_MONO, 0xf2f0f0u32)
+    let name = plain(mut v, 20.0, NAME, 0xed2b48u32)
+    v.col("side", ui.Box { w: .Fixed(SIDE), h: .Fill, pad: ui.Insets.all(8.0), gap: 2.0 }) { v =>
+        v.row("top", ui.Box { h: .Fixed(38.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0) }) { v =>
+            mark(mut v)
+            v.text("name", "GHOST", name)
+        }
+        let quiet = v.style(ui.Style { hover_bg: .Some(rgb(0x1a1717u32)), pressed_bg: .Some(rgb(0x252020u32)) })
+        v.row("new", ui.Box { style: quiet, h: .Fixed(38.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 0.0) }) { v =>
+            v.on_click(.New)
+            v.text("plus", "+", text)
+            v.text("t", "New session", text)
+        }
+        v.row("today", ui.Box { h: .Fixed(32.0), align: .End, pad: ui.Insets { left: 10.0, bottom: 6.0 } }) { v => v.text("t", "SESSIONS", soft) }
+        v.scroll("all", ui.Box { h: .Fill, gap: 1.0 }) { v =>
+            for i in 0..s.sessions.len() {
+                let here = s.sessions[i].id == s.chat.id
+                let st = v.style(ui.Style { bg: .Some(rgb(if here { 0x1a1717u32 } else { 0x0a0a0au32 })), hover_bg: .Some(rgb(0x1a1717u32)), clip_children: true })
+                v.col_ix(i, ui.Box { style: st, h: .Fixed(45.0), justify: .Center, gap: 2.0, pad: ui.Insets.xy(10.0, 0.0) }) { v =>
+                    v.on_click(.Open(i))
+                    v.text_box("t", short(s.sessions[i].title, 27), .Fill, .Fixed(18.0), text)
+                    v.text_box("p", s.sessions[i].place, .Fill, .Fixed(15.0), soft)
+                }
+            }
+        }
+        let card = v.style(ui.Style { bg: .Some(rgb(0x141212u32)), border: .Some(rgb(0x3f3939u32)), border_w: 1.0, hover_border: .Some(rgb(0x8b8686u32)) })
+        v.row("pro", ui.Box { style: card, h: .Hug, gap: 10.0, pad: ui.Insets.all(11.0) }) { v =>
+            let red = v.style(ui.Style { bg: .Some(rgb(0xed2b48u32)) })
+            v.rect("spark", ui.Box { style: red, w: .Fixed(20.0), h: .Fixed(20.0) })
+            v.col("words", ui.Box { gap: 4.0 }) { v =>
+                let strong = plain(mut v, 13.0, ui.FACE_SEMIBOLD, 0xf2f0f0u32)
+                let link = plain(mut v, 12.0, ui.FACE_SEMIBOLD, 0xff5468u32)
+                v.text("a", "Ghost Pro", strong)
+                v.text("b", "DeepSeek V4.1 Flash 1214 included, about $$110+ of AI a month, from $$20", soft)
+                v.text("c", "See plans", link)
+            }
+        }
+        v.row("set", ui.Box { style: quiet, h: .Fixed(40.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { v => v.text("t", "Settings", text) }
+    }
+}
+
+fn line(s: State, i: u64, mut v: ui.View<Msg>) {
+    let l = s.lines[i]
+    v.stack_ix(i, ui.Box { h: .Fixed(l.h) }) { v =>
+        if l.ground != .None {
+            let g = l.ground
+            let st = v.style(ui.Style { bg: .Some(rgb(match g { .User => 0x1a1717u32, .Rule => 0x262323u32, _ => 0x141212u32 })) })
+            v.col("g", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: l.left } }) { v =>
+                v.rect("r", ui.Box { style: st, w: .Fixed(l.right - l.left), h: if g == .Rule { .Fixed(1.0) } else { .Fill } })
+            }
+        }
+        if s.from is .Some(a) {
+            let b = s.to
+            let (lo, hi) = if b.line < a.line || b.line == a.line && b.at < a.at { (b, a) } else { (a, b) }
+            if i >= lo.line && i <= hi.line && l.segs.len() > 0 {
+                let x0 = if i == lo.line { s.x_of(l, lo.at) } else { l.segs[0].x }
+                let x1 = if i == hi.line { s.x_of(l, hi.at) } else { s.x_of(l, 1_000_000) }
+                let st = v.style(ui.Style { bg: .Some(rgb(0x6d1a2bu32)) })
+                v.row("s", ui.Box { h: .Fill, pad: ui.Insets { left: x0 } }) { v => v.rect("r", ui.Box { style: st, w: .Fixed(std.num.max(x1 - x0, 0.0)), h: .Fill }) }
+            }
+        }
+        for k in 0..l.segs.len() {
+            let g = l.segs[k]
+            let st = v.style(ui.Style { font: font(g.face), color: .Some(ink(g.ink)) })
+            v.row_ix(k, ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: g.x } }) { v => v.text_box("t", g.text, .Fixed(s.widths.text(g.text, g.face) + 24.0), .Hug, st) }
+        }
+    }
+}
+
+fn State.x_of(s: State, l: Line, at: u64) -> f32 {
+    let left = at
+    let x: f32 = 0.0
+    for g in l.segs {
+        let n = std.num.min(left, g.text.len())
+        x = g.x + s.widths.text(g.text[0..n], g.face)
+        if left <= g.text.len() { return x }
+        left = left - n
+    }
+    x
+}
+
+/// The lines in sight, and how far the first one is cut off.
+fn State.sight(s: State) -> ui.ListAt {
+    let top: f32 = 0.0
+    let i: u64 = 0
+    while i < s.lines.len() && top + s.lines[i].h <= s.scroll { top += s.lines[i].h; i += 1 }
+    let end = i
+    let y = top - s.scroll
+    while end < s.lines.len() && y < s.view_h() { y += s.lines[end].h; end += 1 }
+    ui.ListAt { first: i, end, anchor: i, top: top - s.scroll, sticky: .None, count: s.lines.len() }
+}
+
+fn pointer(move e: ui.InputEvent) -> ui.Reply<Msg> {
+    let (x, y) = (e.x, e.y)
+    match move e.kind {
+        .Wheel { dy, .. } => .Send(.Wheel(dy))
+        .Down { button, .. } => if button is .Left { .Send(.Press { x, y }) } else { .Pass }
+        .Move => .Send(.Drag { x, y })
+        .Up { .. } => .Send(.Release { x, y })
+        _ => .Pass
+    }
+}
+
+fn draw(_id: Win, s: State, mut v: ui.View<Msg>) {
+    let back = v.style(ui.Style { bg: .Some(rgb(0x0a0a0au32)) })
+    let edge = v.style(ui.Style { bg: .Some(rgb(0x262323u32)) })
+    v.row("window", ui.Box { style: back, h: .Fill }) { v =>
+        v.key(.Char { ch: 0x63u32 }, ui.Mods { cmd: true }, .Copy)
+        v.key(.Char { ch: 0x6Eu32 }, ui.Mods { cmd: true }, .New)
+        v.key(.Escape, ui.Mods {}, .Stop)
+        sidebar(s, mut v)
+        v.rect("edge", ui.Box { style: edge, w: .Fixed(1.0), h: .Fill })
+        v.col("main", ui.Box { h: .Fill, align: .Center }) { v =>
+            let title = plain(mut v, 13.5, ui.FACE_SEMIBOLD, 0xf2f0f0u32)
+            let soft = plain(mut v, 12.0, ui.FACE_MONO, 0x8b8686u32)
+            let heading: str = { let t: str = "New session"; for x in s.sessions { if x.id == s.chat.id { t = x.title.clone() } }; t }
+            v.row("head", ui.Box { h: .Fixed(HEAD), align: .Center, gap: 12.0, pad: ui.Insets.xy(18.0, 0.0) }) { v =>
+                v.text("t", short(heading, 70), title)
+                if s.busy { v.text("d", "${s.chat.doing}…", soft) }
+            }
+            let clip = v.style(ui.Style { clip_children: true })
+            v.list("chat", ui.Box { style: clip, w: .Fixed(s.column()), h: .Fixed(s.view_h()) }, s.sight()) { v =>
+                let at = s.sight()
+                for i in at.first..at.end { line(s, i, mut v) }
+            }
+            v.on_input(|move e| pointer(move e))
+            v.cursor(.Text)
+            let frame = v.style(ui.Style { bg: .Some(rgb(0x141212u32)), border: .Some(rgb(if s.draft.is_empty() { 0x3f3939u32 } else { 0xed2b48u32 })), border_w: 1.0 })
+            v.spacer("air", .Fill, .Fixed(4.0))
+            v.col("box", ui.Box { style: frame, w: .Fixed(s.column()), h: .Fixed(s.box_h()), pad: ui.Insets { left: 14.0, right: 8.0, top: 9.0, bottom: 7.0 } }) { v =>
+                let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), pad: ui.Insets.zero(), font: font(.Prose), color: .Some(ink(if s.draft.is_empty() { .Faint } else { .Text })), caret_ink: .Some(ink(.Red)) })
+                v.stack("area", ui.Box { h: .Fill }) { v =>
+                    v.editor("draft", "Ask Ghost anything", s.draft, s.owner, ui.EditorSpec { h: .Fill, style: st }, |move c| .Edit(move c))
+                    v.on_key(.Enter, ui.Mods {}, .Send)
+                }
+                v.row("foot", ui.Box { h: .Fixed(28.0), align: .Center, gap: 16.0 }) { v =>
+                    v.text("m", "Auto", soft)
+                    v.text("e", "Thorough", soft)
+                    v.text("x", "DeepSeek V4.1 Flash", soft)
+                    v.spacer("s", .Fill, .Fixed(1.0))
+                    let go = v.style(ui.Style { bg: .Some(rgb(if s.draft.is_empty() && !s.busy { 0x252020u32 } else { 0xed2b48u32 })), font: ui.Font.aligned(14.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(if s.draft.is_empty() && !s.busy { 0x8b8686u32 } else { 0x0a0a0au32 })) })
+                    v.button_box("go", if s.busy { "■" } else { "↑" }, .Fixed(28.0), .Fixed(28.0), go, if s.busy { .Stop } else { .Send })
+                }
+            }
+        }
+    }
+}
+
+/// An empty message. Each one is a document of its own, so undo never brings back a message that was sent.
+fn empty(n: u64) -> Option<(ui.SharedDocument, ui.authority.Owner)> {
+    let doc = ui.SharedDocument.new(ui.key("draft-$n"), "", ui.doc.HistoryLimit {}, 1)?
+    let owner = doc.mount(ui.key("message"), 1)?
+    .Some((move doc, owner))
+}
+
+fn letters(w: ui.Window, size: f32, weight: u8, family: str) -> Vec<f32> needs { ui.WindowHost } {
+    // Measured in a long run, because one letter alone is rounded.
+    let out: Vec<f32> = Vec.filled(128, 0.0)
+    for c in 32..127 { let t: Vec<u8> = Vec.filled(64, c.to_u8()); out[c] = w.measure_bytes(t.view_of(), size, weight, std.bytes.of_str(family).view_of()) / 64.0 }
+    move out
+}
+
+pub fn main() -> u8 { provide { std.sys.Host, ui.WindowHost } { run() } }
+
+fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let engine = std.sys.Env.var("GHOST_EXE") ?? "ghost.exe"
+    let home = std.sys.Env.var("GHOST_HOME") ?? ""
+    let place = std.sys.Env.var("GHOST_PLACE") ?? "."
+    let blank = Widths { prose: Vec.filled(128, 8.0), bold: Vec.filled(128, 8.0), mono: 7.6, small: 7.0 }
+    let .Some((draft, owner)) = empty(0) else { return 1 }
+    let s = State { draft: move draft, owner, sessions: sessions(home), home: move home, chat: Chat {}, widths: move blank }
+    let r = ui.app.Runner.open<Win, Msg>()
+    defer r.close()
+    r.font(ui.FACE_REGULAR, "Segoe UI")
+    r.font(ui.FACE_SEMIBOLD, "Segoe UI", 2u8)
+    r.font(ui.FACE_MONO, "Consolas")
+    r.font(NAME, "Impact")
+    let ready = false
+    let child: Option<std.sys.IoChild> = .None
+    let rest = std.bytes.Bytes.new()
+    while r.next(mut s,
+        { s, mut sh =>
+            sh.window(.Main, "Ghost", 1200.0, 760.0)
+            if s.busy { sh.every("engine", std.time.millis(33), .Poll) }
+        },
+        draw, on,
+    ) {
+        if r.window(.Main) is .Some(info) {
+            if !ready {
+                ready = true
+                let _ = r.with_window(.Main, |mut w| {
+                    s.widths = Widths { prose: letters(w, PROSE, 0u8, "Segoe UI"), bold: letters(w, PROSE, 2u8, "Segoe UI"), mono: w.measure_text("nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn", MONO, 0u8, "Consolas") / 64.0, small: w.measure_text("nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn", SMALL, 0u8, "Consolas") / 64.0 }
+                })
+                s.again()
+                let _ = r.send(mut s, .Main, .Fresh, on)
+            }
+            if info.w != s.w || info.h != s.h { s.w = info.w; s.h = info.h; s.again(); let _ = r.send(mut s, .Main, .Fresh, on) }
+        }
+        if s.pick is .Some(i) { s.pick = .None; s.chat = open_chat(s.home, s.sessions[i].id); s.follow = true; s.again(); let _ = r.send(mut s, .Main, .Fresh, on) }
+        if s.copy {
+            s.copy = false
+            if s.from is .Some(a) {
+                let text = between(s.lines, a, s.to)
+                // A test takes the text in a file, so it leaves the real clipboard alone.
+                if std.sys.Env.var("GHOST_COPY_TO") is .Some(file) { std.sys.write_text(file, text) ?? {} }
+                else { let _ = ui.WindowHost.clipboard_write(r.window_handle(.Main), std.bytes.of_str(text).view_of()) }
+            }
+        }
+        if s.ask is .Some(text) {
+            put(mut child, start(engine, place, s.chat.id, text))
+            if child is .None { s.chat.push(.Fail("Ghost's engine could not start."), ""); s.busy = false; s.settle() }
+            s.ask = .None
+            let _ = r.send(mut s, .Main, .Fresh, on)
+        }
+        if s.halt {
+            s.halt = false
+            if move std.mem.replace(mut child, .None) is .Some(c) { c.abort(); s.busy = false; s.chat.doing = ""; s.chat.push(.Note("Stopped"), ""); s.settle(); let _ = r.send(mut s, .Main, .Fresh, on) }
+        }
+        if move std.mem.replace(mut child, .None) is .Some(c) {
+            let before = s.chat.rows.len()
+            let changed = listen(mut c, mut rest, mut s.chat)
+            if s.chat.ended {
+                c.abort()
+                s.busy = false
+                s.sessions = sessions(s.home)
+            } else { put(mut child, .Some(move c)) }
+            if changed || s.chat.rows.len() != before { s.settle(); let _ = r.send(mut s, .Main, .Fresh, on) }
+        }
+    }
+    if move child is .Some(c) { c.abort() }
+    0
+}
+
+/// Puts an engine in place and ends the one that was there.
+fn put(mut child: Option<std.sys.IoChild>, move next: Option<std.sys.IoChild>) needs { std.sys.Process } {
+    if move std.mem.replace(mut child, move next) is .Some(old) { old.abort() }
+}
+
+fn start(engine: str, place: str, id: str, text: str) -> Option<std.sys.IoChild> needs { std.sys.Process } {
+    let cmd = std.sys.command(engine)
+    cmd.args.push("--json")
+    if !id.is_empty() { cmd.args.push("--session"); cmd.args.push(id.clone()) }
+    cmd.args.push(text.clone())
+    cmd.cwd = place.clone()
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: false }
+    let c = std.sys.spawn_io(cmd, options) catch { _ => return .None }
+    .Some(move c)
+}
+
+/// Takes what the engine has printed since the last look. True when there was something.
+fn listen(mut c: std.sys.IoChild, mut rest: std.bytes.Bytes, mut chat: Chat) -> bool {
+    let any = false
+    for _ in 0..64 {
+        let n = c.read_stdout_within(mut rest, 0) ?? 0
+        if n == 0 { break }
+        any = true
+    }
+    if !any { if (c.try_wait() ?? .None) is .Some(_) { chat.ended = true } }
+    let bytes = rest.view_of()
+    let from: u64 = 0
+    for i in 0..bytes.len() {
+        if bytes[i] == 0x0A {
+            if i > from + 1 { chat.event(bytes[from..i]) ?? {} }
+            from = i + 1
+        }
+    }
+    if from > 0 { rest.consume(from) }
+    any
+}

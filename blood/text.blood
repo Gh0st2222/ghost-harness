@@ -1,0 +1,234 @@
+/// Turns a chat into lines of known height, so only the lines on screen are drawn and every letter can be found by the pointer.
+namespace ghost_ui
+
+/// What the chat shows, in order.
+@derive(Eq)
+pub enum Row { User(str), Say(str), Step { head: str, detail: str, ok: bool, open: bool }, Note(str), Fail(str) }
+
+@derive(Copy, Eq) pub enum Face { Prose, Bold, Mono, Small }
+@derive(Copy, Eq) pub enum Ink { Text, Soft, Faint, Red, Warn, Code }
+/// What lies behind a line.
+@derive(Copy, Eq) pub enum Ground { None, User, Code, Rule }
+
+pub struct Seg { pub x: f32, pub text: str, pub face: Face, pub ink: Ink }
+/// `row` is the entry it belongs to. `left` and `right` are the edges of the ground.
+pub struct Line { pub row: u64, pub h: f32, pub ground: Ground, pub left: f32, pub right: f32, pub segs: Vec<Seg>, pub click: bool = false }
+
+/// How wide each letter is, measured once per typeface.
+pub struct Widths { pub prose: Vec<f32>, pub bold: Vec<f32>, pub mono: f32, pub small: f32 }
+
+pub fn Widths.of(w: Widths, c: u8, face: Face) -> f32 {
+    match face {
+        .Mono => if c >= 0x80 && c < 0xC0 { 0.0 } else { w.mono }
+        .Small => if c >= 0x80 && c < 0xC0 { 0.0 } else { w.small }
+        // The later bytes of a letter outside ASCII have no width of their own.
+        .Prose => if c < 0x80 { w.prose[c.to_u64()] } else if c < 0xC0 { 0.0 } else { w.prose[110] }
+        .Bold => if c < 0x80 { w.bold[c.to_u64()] } else if c < 0xC0 { 0.0 } else { w.bold[110] }
+    }
+}
+
+pub fn Widths.text(w: Widths, s: str, face: Face) -> f32 {
+    let sum: f32 = 0.0
+    for i in 0..s.len() { sum += w.of(s.byte(i), face) }
+    sum
+}
+
+/// The byte of `s` that lies nearest to `x`, always at the edge of a letter.
+pub fn Widths.at(w: Widths, s: str, face: Face, x: f32) -> u64 {
+    let sum: f32 = 0.0
+    for i in 0..s.len() {
+        let step = w.of(s.byte(i), face)
+        if s.is_char_boundary(i) && x < sum + step / 2.0 { return i }
+        sum += step
+    }
+    s.len()
+}
+
+struct Span { text: str, face: Face, ink: Ink }
+
+/// **bold**, `code` and the rest. Marks that never close stay as they are.
+fn spans(s: str, ink: Ink) -> Vec<Span> {
+    let out: Vec<Span> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let mark: u64 = if s.byte(i) == 0x60 { 1 } else if s.byte(i) == 0x2A && i + 1 < s.len() && s.byte(i + 1) == 0x2A { 2 } else { 0 }
+        if mark == 0 { i += 1; continue }
+        let close = s.find_from(if mark == 1 { "`" } else { "**" }, i + mark) ?? s.len()
+        if close == s.len() || close == i + mark { i += mark; continue }
+        if i > from { out.push(Span { text: s[from..i].clone(), face: .Prose, ink }) }
+        out.push(if mark == 1 { Span { text: s[i + 1..close].clone(), face: .Mono, ink: .Code } } else { Span { text: s[i + 2..close].clone(), face: .Bold, ink } })
+        i = close + mark
+        from = i
+    }
+    if from < s.len() { out.push(Span { text: s[from..s.len()].clone(), face: .Prose, ink }) }
+    move out
+}
+
+/// Breaks marked text at words into lines of at most `w`, which begin at `x`.
+fn flow(parts: Vec<Span>, widths: Widths, x: f32, w: f32, mut each: Vec<Vec<Seg>>) {
+    let line: Vec<Seg> = []
+    let at: f32 = 0.0
+    for p in parts {
+        let from: u64 = 0
+        while from < p.text.len() {
+            // A word with the spaces before it.
+            let to = from
+            while to < p.text.len() && p.text.byte(to) == 0x20 { to += 1 }
+            let begin = to
+            while to < p.text.len() && p.text.byte(to) != 0x20 { to += 1 }
+            let word = p.text[from..to]
+            let wide = widths.text(word, p.face)
+            if at + wide > w && at > 0.0 {
+                each.push(std.mem.take(mut line))
+                at = 0.0
+                from = begin
+                if begin == to { continue }
+                wide = widths.text(p.text[from..to], p.face)
+            }
+            // A word longer than the line is cut where the line ends.
+            if wide > w {
+                to = from + widths.at(p.text[from..to], p.face, w - at)
+                if to == from { to = p.text.floor_char_boundary(from + 1); if to <= from { to = p.text.len() } }
+                wide = widths.text(p.text[from..to], p.face)
+            }
+            let n = line.len()
+            if n > 0 && line[n - 1].face == p.face && line[n - 1].ink == p.ink { line[n - 1].text.push(p.text[from..to]) }
+            else { line.push(Seg { x: x + at, text: p.text[from..to].clone(), face: p.face, ink: p.ink }) }
+            at += wide
+            from = to
+        }
+    }
+    each.push(move line)
+}
+
+pub const LEAD: f32 = 23.0
+pub const CODE: f32 = 19.0
+
+fn gap(mut out: Vec<Line>, row: u64, h: f32) { out.push(Line { row, h, ground: .None, left: 0.0, right: 0.0, segs: [] }) }
+
+fn fill(mut out: Vec<Line>, row: u64, h: f32, ground: Ground, left: f32, right: f32, move segs: Vec<Seg>) { out.push(Line { row, h, ground, left, right, segs: move segs }) }
+
+fn prose(mut out: Vec<Line>, row: u64, text: str, widths: Widths, x: f32, w: f32, ink: Ink) {
+    let each: Vec<Vec<Seg>> = []
+    flow(spans(text, ink), widths, x, w, mut each)
+    for segs in move each { fill(mut out, row, LEAD, .None, 0.0, 0.0, move segs) }
+}
+
+fn say(mut out: Vec<Line>, row: u64, text: str, widths: Widths, w: f32) {
+    let code = false
+    for l in text.lines() {
+        if l.starts_with("```") {
+            code = !code
+            fill(mut out, row, 9.0, .Code, 0.0, w, [])
+            if !code { gap(mut out, row, 8.0) }
+            continue
+        }
+        if code {
+            let each: Vec<Vec<Seg>> = []
+            flow([Span { text: l.clone(), face: .Mono, ink: .Text }], widths, 14.0, w - 28.0, mut each)
+            for segs in move each { fill(mut out, row, CODE, .Code, 0.0, w, move segs) }
+            continue
+        }
+        let t = l.trim()
+        if t.is_empty() { gap(mut out, row, 9.0); continue }
+        if t.starts_with("#") {
+            let n: u64 = 0
+            while n < t.len() && t.byte(n) == 0x23 { n += 1 }
+            let each: Vec<Vec<Seg>> = []
+            flow([Span { text: t[n..t.len()].trim().clone(), face: .Bold, ink: .Text }], widths, 0.0, w, mut each)
+            for segs in move each { fill(mut out, row, LEAD + 3.0, .None, 0.0, 0.0, move segs) }
+            continue
+        }
+        if t.starts_with("|") {
+            // A table: cells in equal columns, and a line under each row.
+            if t.contains("---") { continue }
+            let cells = [c.trim() for c in t.split("|")]
+            let n = if cells.len() > 2 { cells.len() - 2 } else { 1 }
+            let col = w / n.to_f32()
+            let segs: Vec<Seg> = []
+            for i in 0..n {
+                if i + 1 >= cells.len() { break }
+                let cut = widths.at(cells[i + 1], .Prose, col - 12.0)
+                segs.push(Seg { x: col * i.to_f32(), text: cells[i + 1][0..cut].clone(), face: .Prose, ink: .Text })
+            }
+            fill(mut out, row, LEAD + 9.0, .Rule, 0.0, w, move segs)
+            continue
+        }
+        if t.starts_with("- ") || t.starts_with("* ") {
+            let from = out.len()
+            prose(mut out, row, t[2..t.len()], widths, 18.0, w - 18.0, .Text)
+            if from < out.len() { out[from].segs.push(Seg { x: 4.0, text: "•", face: .Prose, ink: .Red }) }
+            continue
+        }
+        prose(mut out, row, t, widths, 0.0, w, .Text)
+    }
+}
+
+/// The chat from entry `first` on, as lines for a column of width `w`.
+pub fn lay(rows: Vec<Row>, first: u64, widths: Widths, w: f32) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for i in first..rows.len() {
+        match rows[i] {
+            .User(t) => {
+                let each: Vec<Vec<Seg>> = []
+                for l in t.lines() { flow([Span { text: l.clone(), face: .Prose, ink: .Text }], widths, 0.0, w * 0.78 - 28.0, mut each) }
+                let wide: f32 = 0.0
+                for segs in each { for s in segs { wide = std.num.max(wide, s.x + widths.text(s.text, s.face)) } }
+                let left = w - wide - 30.0
+                gap(mut out, i, 14.0)
+                fill(mut out, i, 9.0, .User, left, w, [])
+                for segs in move each {
+                    for s in mut segs { s.x += left + 14.0 }
+                    fill(mut out, i, LEAD, .User, left, w, move segs)
+                }
+                fill(mut out, i, 9.0, .User, left, w, [])
+                gap(mut out, i, 14.0)
+            }
+            .Say(t) => { say(mut out, i, t, widths, w); gap(mut out, i, 8.0) }
+            .Step { head, detail, ok, open } => {
+                let cut = widths.at(head, .Prose, w - 30.0)
+                let ink: Ink = if ok { .Soft } else { .Warn }
+                let end = widths.text(head[0..cut], .Prose)
+                out.push(Line { row: i, h: 25.0, ground: .None, left: 0.0, right: w, click: true, segs: [Seg { x: 0.0, text: head[0..cut].clone(), face: .Prose, ink }, Seg { x: end + 9.0, text: if open { "⌄" } else { "›" }, face: .Prose, ink: .Faint }] })
+                if open {
+                    fill(mut out, i, 7.0, .Code, 0.0, w, [])
+                    for l in detail.lines() {
+                        let each: Vec<Vec<Seg>> = []
+                        flow([Span { text: l.clone(), face: .Small, ink: .Soft }], widths, 14.0, w - 28.0, mut each)
+                        for segs in move each { fill(mut out, i, 17.0, .Code, 0.0, w, move segs) }
+                    }
+                    fill(mut out, i, 7.0, .Code, 0.0, w, [])
+                    gap(mut out, i, 6.0)
+                }
+            }
+            .Note(t) => prose(mut out, i, t, widths, 0.0, w, .Faint)
+            .Fail(t) => { prose(mut out, i, t, widths, 0.0, w, .Warn); gap(mut out, i, 8.0) }
+        }
+    }
+    move out
+}
+
+/// A place in the chat: a line, and a byte of its text.
+@derive(Copy, Eq) pub struct Spot { pub line: u64, pub at: u64 }
+
+pub fn Line.text(l: Line) -> str { let s = ""; for g in l.segs { s.push(g.text) }; move s }
+
+/// The text between two places, as it goes to the clipboard.
+pub fn between(lines: Vec<Line>, a: Spot, b: Spot) -> str {
+    let back = b.line < a.line || b.line == a.line && b.at < a.at
+    let (from, to) = if back { (b, a) } else { (a, b) }
+    let out = ""
+    let some = false
+    for i in from.line..=to.line {
+        if i >= lines.len() { break }
+        let t = lines[i].text()
+        if t.is_empty() { continue }
+        let lo = if i == from.line { std.num.min(from.at, t.len()) } else { 0 }
+        let hi = if i == to.line { std.num.min(to.at, t.len()) } else { t.len() }
+        if some { out.push("\n") }
+        out.push(t[lo..hi])
+        some = true
+    }
+    move out
+}

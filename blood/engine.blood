@@ -1,0 +1,134 @@
+/// Ghost's engine from outside: its saved sessions, and the lines `ghost.exe --json` prints.
+namespace ghost_ui
+
+pub struct Session { pub id: str, pub title: str, pub place: str, pub updated: i64 }
+
+/// The chat on screen. `calls` names the tool call behind each row, or nothing.
+pub struct Chat {
+    pub rows: Vec<Row> = []
+    pub calls: Vec<str> = []
+    /// The row that is still being written.
+    pub live: Option<u64> = .None
+    /// The first row whose lines are out of date.
+    pub stale: u64 = 0
+    pub id: str = ""
+    pub doing: str = ""
+    pub ended: bool = false
+}
+
+pub fn Chat.push(mut c: Chat, move row: Row, call: str) {
+    c.stale = std.num.min(c.stale, c.rows.len())
+    c.rows.push(move row)
+    c.calls.push(call.clone())
+}
+
+fn Chat.drop_live(mut c: Chat) {
+    if c.live is .Some(i) {
+        c.rows.truncate(i)
+        c.calls.truncate(i)
+        c.stale = std.num.min(c.stale, i)
+        c.live = .None
+    }
+}
+
+fn last_part(path: str) -> str {
+    let t = if path.ends_with("\\") { path[0..path.len() - 1] } else { path[0..path.len()] }
+    let i = t.rfind("\\") ?? t.len()
+    if i == t.len() { t.clone() } else { t[i + 1..t.len()].clone() }
+}
+
+fn get(args: std.json.Cursor, key: str) -> str { args.str_or(key, "") ?? "" }
+
+/// What a step did, in plain words.
+fn words(name: str, args: std.json.Cursor) -> str {
+    match name {
+        "read" => "Read ${last_part(get(args, "path"))}"
+        "write" => "Wrote ${last_part(get(args, "path"))}"
+        "edit" => "Edited ${last_part(get(args, "path"))}"
+        "glob" => "Looked for files: ${get(args, "pattern")}"
+        "grep" => "Searched for ${get(args, "pattern")}"
+        "shell" => "Ran ${get(args, "command")}"
+        "browser" => "Used the browser: ${get(args, "action")} ${get(args, "url")}"
+        _ => "Used ${name}"
+    }
+}
+
+/// One saved or live entry becomes rows.
+pub fn Chat.entry(mut c: Chat, e: std.json.Cursor) fails { std.json.Bad } {
+    match e.str_or("type", "")? {
+        "user" => { if !(e.bool_or("auto", false)?) { c.drop_live(); c.push(.User(e.str_or("text", "")?), "") } }
+        "assistant" => {
+            c.drop_live()
+            let text = e.str_or("text", "")?
+            if !text.trim().is_empty() { c.push(.Say(move text), "") }
+            if e.opt_field("calls")? is .Some(list) {
+                let it = list
+                while it.next_elem()? is .Some(call) {
+                    let name = call.str_or("name", "")?
+                    if name == "plan" || name == "finish" { continue }
+                    let args = call.str_or("args", "{}")?
+                    let head = words(name, std.json.Cursor.new(std.bytes.of_str(args).view_of()))
+                    c.push(.Step { head: move head, detail: "", ok: true, open: false }, call.str_or("id", "")?)
+                }
+            }
+        }
+        "tool" => {
+            let id = e.str_or("call_id", "")?
+            let found: Option<u64> = .None
+            for i in 0..c.calls.len() { if c.calls[i] == id { found = .Some(i) } }
+            if found is .Some(i) {
+                if c.rows[i] is .Step { head, .. } {
+                    let h = head.clone()
+                    c.rows[i] = .Step { head: move h, detail: e.str_or("output", "")?.replace("\t", "  "), ok: e.bool_or("ok", true)?, open: false }
+                    c.stale = std.num.min(c.stale, i)
+                }
+            }
+        }
+        "turn" => c.push(.Note("Took ${(e.i64_or("ms", 0)? + 500) / 1000}s"), "")
+        "error" => c.push(.Fail(e.str_or("text", "")?), "")
+        _ => {}
+    }
+}
+
+/// One line of the running engine.
+pub fn Chat.event(mut c: Chat, line: [u8]) fails { std.json.Bad } {
+    let d = std.json.Cursor.new(line)
+    let id = d.str_or("session", "")?
+    if !id.is_empty() { c.id = move id }
+    match d.str_or("kind", "")? {
+        "entry" => c.entry(d.field("entry")?)?
+        "text" => {
+            let more = d.str_or("text", "")?
+            if c.live is .None { c.push(.Say(""), ""); c.live = .Some(c.rows.len() - 1) }
+            if c.live is .Some(i) {
+                if c.rows[i] is .Say(old) { let all = old.clone(); all.push(more); c.rows[i] = .Say(move all) }
+                c.stale = std.num.min(c.stale, i)
+            }
+            c.doing = "Writing"
+        }
+        "reasoning" => c.doing = "Thinking"
+        "clear" => c.drop_live()
+        "running" => c.doing = words(d.str_or("name", "")?, d.field("args")?)
+        "ended" => { c.ended = true; c.doing = "" }
+        _ => {}
+    }
+}
+
+pub fn open_chat(home: str, id: str) -> Chat needs { std.sys.Fs } {
+    let c = Chat { id: id.clone() }
+    let log = std.sys.Fs.read_text("$home/sessions/$id/log.jsonl") ?? ""
+    for l in log.lines() { if !l.is_empty() { c.entry(std.json.Cursor.new(std.bytes.of_str(l).view_of())) ?? {} } }
+    move c
+}
+
+pub fn sessions(home: str) -> Vec<Session> needs { std.sys.Fs } {
+    let out: Vec<Session> = []
+    for d in std.sys.Fs.list("$home/sessions") ?? [] {
+        let text = std.sys.Fs.read_text("$home/sessions/${d.name}/meta.json") ?? ""
+        if text.is_empty() { continue }
+        let m = std.json.Cursor.new(std.bytes.of_str(text).view_of())
+        out.push(Session { id: d.name.clone(), title: m.str_or("title", "") ?? "", place: last_part(m.str_or("project", "") ?? ""), updated: m.i64_or("updated", 0) ?? 0 })
+    }
+    out.sort_by { a, b => b.updated.cmp(a.updated) }
+    move out
+}
