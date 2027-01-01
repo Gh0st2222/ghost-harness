@@ -67,7 +67,8 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Do(what) => act(mut s, what, mut cmds)
         .Menu { name, at } => { s.menu = if s.menu == name { "" } else { name.clone() }; s.menu_at = at; if name == "model" || name == "default_model" || name.starts_with("team_model") { s.fill("find_model", ""); s.focus = "find_model" }; if name == "sleep" { s.focus = "goal" } }
         .Field { name, change } => {
-            if s.field_at(name) is .None { s.fill(name, "") }
+            // A new field has to be as untouched as the one that was shown, or the first key would be lost.
+            if s.field_at(name) is .None { s.inputs.push(Input { name: name.clone(), f: ui.TextField {} }) }
             if s.field_at(name) is .Some(i) { let _ = s.inputs[i].f.apply_change(change) }
             s.typed(name)
         }

@@ -10,7 +10,7 @@ The new window is in `blood/`, written in [Blood](https://blood-lang.org). `buil
 
 The installer is Ghost's own program, in `crates/ghost-setup`. It lands in `target\release\installer`. Without a window: `/S` installs, `/D=C:\folder` chooses the folder, `--no-desktop` leaves out the shortcut. The uninstaller takes `--quiet`, and `--data` to remove sessions, settings and keys as well.
 
-A release needs a tag such as `v0.2.1` and the installer under its original name. Ghost finds it by that name and compares the checksum GitHub makes.
+A release needs a tag such as `v0.2.2` and the installer under its original name. Ghost finds it by that name and compares the checksum GitHub makes.
 
 | Check | Command |
 |---|---|
@@ -29,6 +29,6 @@ A release needs a tag such as `v0.2.1` and the installer under its original name
 
 A few window tests need a setting, which their first lines name: `NO_KEY=1`, `GHOST_GRACE=2`, `GHOST_PATIENCE`, `GHOST_NAP` or `GHOST_TARGET`.
 
-Give each check its own empty scratch folder. The checks clear it before a new run. The pictures in the README come from `docs/pictures/source`, where `film.mjs` and `titles.mjs` say how to take them again.
+Give each check its own empty scratch folder. The checks clear it before a new run. The pictures in the README come from `docs/pictures/source`, where `film-blood.py` and `titles.mjs` say how to take them again.
 
 [The plan](PLAN.md) explains why Ghost is built the way it is.

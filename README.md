@@ -12,7 +12,7 @@
 
 <h2 id="get-it"><img src="docs/pictures/title-get-it.webp" width="100%" alt="Get it"></h2>
 
-1. **[Download Ghost for Windows](https://github.com/Gh0st2222/ghost-harness/releases/latest)** and run `Ghost_0.2.1_x64-setup.exe`. It needs no administrator.
+1. **[Download Ghost for Windows](https://github.com/Gh0st2222/ghost-harness/releases/latest)** and run `Ghost_0.2.2_x64-setup.exe`. It needs no administrator.
 2. Bring your own model: paste a key, or pick one that runs on your computer. Without either, [Ghost Pro](#ghost-pro) has the AI included.
 3. Choose a folder and say what you want.
 
@@ -30,7 +30,7 @@ Needs 64-bit Windows, tested on Windows 11. [Git](https://git-scm.com) gives you
 
 | | |
 |---|---|
-| <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/pictures/window.png"><img src="docs/pictures/window.webp" width="100%" alt="On a screen of its own, Ghost types a boat, a berth and a time into a small program and presses Add arrival."></picture><br>**It has its own cursor.** In the background, in the windows you allow. Your mouse and keyboard stay yours. | <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/pictures/changes.png"><img src="docs/pictures/changes.webp" width="100%" alt="In a list of changes, a click on one line opens a comment: Name this number. What is 0.84?"></picture><br>**You see every change.** Point at a line, leave a comment, send it back. Undo a file or a whole turn. |
+| <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/pictures/window.png"><img src="docs/pictures/window.webp" width="100%" alt="On a screen of its own, Ghost's red cursor types a boat, a berth and a time into a small program and presses Add arrival."></picture><br>**It has its own cursor.** In the background, in the windows you allow. Your mouse and keyboard stay yours. | <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/pictures/changes.png"><img src="docs/pictures/changes.webp" width="100%" alt="In a list of changes, a file is opened and one line gets a comment: Name this number. What is 0.84?"></picture><br>**You see every change.** Point at a line, leave a comment, send it back. Undo a file or a whole turn. |
 | <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/pictures/night.png"><img src="docs/pictures/night.webp" width="100%" alt="The menu I am sleeping gets a goal and a limit of 3 dollars. Then the stages of a road map are finished one by one."></picture><br>**It works while you sleep.** Set a goal and a limit. In the morning a card says what is done and what it decided. | <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/pictures/question.png"><img src="docs/pictures/question.webp" width="100%" alt="For a concert poster, Ghost offers three directions, and one is chosen."></picture><br>**It asks when it matters.** And goes on by itself when it doesn't. |
 
 - **Talk to it while it works.** It reads your message before its next step and goes on from there.
@@ -101,7 +101,7 @@ Plans open right in the app. Cancel any time, and the plan runs to the end of th
 <h2 id="good-to-know"><img src="docs/pictures/title-good-to-know.webp" width="100%" alt="Good to know"></h2>
 
 - **An early version.** Day to day, Ghost has been used with DeepSeek on OpenCode Go. The tests use a scripted model that plays the part of DeepSeek and of the other services.
-- **The clips show the real app** with that scripted model, the first one, the team and the four looks in the new window, and the four small ones in the earlier one. The stage times and the score in the night clip are filled in.
+- **The clips show the real app** with that scripted model, all in the new window. The stage times and the score in the night clip are filled in.
 - **The new window is young,** and so is Blood. The earlier window stays inside the app in case the new one can't open. Teams are only in the new one.
 - Some apps, mostly games, ignore input from the background. Programs that run as administrator and password managers are off limits.
 

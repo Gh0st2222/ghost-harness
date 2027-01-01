@@ -251,11 +251,15 @@ fn State.due(mut s: State, what: str, each: i64) -> bool { let at = if s.beats.g
 /// Called many times a second: asks for what an open pane shows, and only while it is open.
 pub fn State.beat(mut s: State) {
     if !s.ready { return }
-    // The window in view is watched while the pane is open.
-    let want = if s.on() && s.stage == "screen" && s.shown_window() > 0 { "${s.id()}:${s.shown_window()}" } else { "" }
+    // The window in view is watched while the pane is open. The one Ghost uses is asked for without its number, because only then its cursor is in the picture.
+    let seen = s.shown_window()
+    let used = !s.live().app.is_empty() && s.live().window == seen
+    let want = if s.on() && s.stage == "screen" && seen > 0 { "${s.id()}:$seen${if used { "+" } else { "" }}" } else { "" }
     if want != s.watching {
-        if !s.watching.is_empty() { let (old, _w) = cut_at(s.watching); if want.is_empty() || old != s.id() { s.tell("watch_screen", obj([("id", text(old)), ("on", flag(false)), ("window", NIL)])) }; if s.photo("live:screen") is .Some(i) { s.gone.push(s.photos[i].id); let _ = s.photos.remove(i) ?? Photo { src: "", id: 0u32 } } }
-        if !want.is_empty() { s.tell("watch_screen", s.with([("on", flag(true)), ("window", num(s.shown_window()))])) }
+        if (s.watching.strip_suffix("+") ?? s.watching) != (want.strip_suffix("+") ?? want) {
+            if !s.watching.is_empty() { let (old, _w) = cut_at(s.watching); if want.is_empty() || old != s.id() { s.tell("watch_screen", obj([("id", text(old)), ("on", flag(false)), ("window", NIL)])) }; if s.photo("live:screen") is .Some(i) { s.gone.push(s.photos[i].id); let _ = s.photos.remove(i) ?? Photo { src: "", id: 0u32 } } }
+        }
+        if !want.is_empty() { s.tell("watch_screen", s.with([("on", flag(true)), ("window", if used { NIL } else { num(seen) })])) }
         s.watching = move want
     }
     if s.on() && s.stage == "browser" {

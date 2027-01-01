@@ -119,16 +119,24 @@ pub fn line(s: State, p: Page, i: u64, mut v: ui.View<Msg>) {
                 }
             }
         }
+        // Every ground comes before the words, or it would cover the end of the word before it. Neighbours of one colour share theirs.
+        let (from, to, last, size): (f32, f32, Ink, f32) = (0.0, 0.0, .Clear, 0.0)
+        for m in 0..=l.segs.len() {
+            let more = m < l.segs.len() && l.segs[m].bg != .Clear && (l.segs[m].kind == .Words || l.segs[m].kind == .Mute)
+            if more && l.segs[m].bg == last && l.segs[m].size == size && l.segs[m].x <= to + 1.0 { to = l.segs[m].x + s.g.seg(l.segs[m]); continue }
+            if last != .Clear {
+                let st = round_ground(mut v, k, last, k.r(.Chip) - 1.0)
+                v.row_ix(1000 + m, ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: std.num.max(from - 3.0, 0.0) } }) { v => v.rect("c", ui.Box { style: st, w: .Fixed(to - from + 6.0), h: .Fixed(std.f32.round(size * 1.45)) }) }
+            }
+            last = .Clear
+            if more { from = l.segs[m].x; to = from + s.g.seg(l.segs[m]); last = l.segs[m].bg; size = l.segs[m].size }
+        }
         for m in 0..l.segs.len() {
             let g = l.segs[m]
             let hot = p.over == i && !g.act.is_empty() && p.over_seg == m
             match g.kind {
                 .Words | .Mute => {
                     let wide = s.g.seg(g)
-                    if g.bg != .Clear {
-                        let st = round_ground(mut v, k, g.bg, k.r(.Chip) - 1.0)
-                        v.row_ix(1000 + m, ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: std.num.max(g.x - 3.0, 0.0) } }) { v => v.rect("c", ui.Box { style: st, w: .Fixed(wide + 6.0), h: .Fixed(std.f32.round(g.size * 1.45)) }) }
-                    }
                     let st = if g.rgb > 0 { v.style(ui.Style { font: font(k, g.face, g.size), color: .Some(ui.Color.from_rgb(g.rgb & 0xFFFFFFu32, 1.0)) }) } else { ink_style(mut v, k, g.face, g.size, if hot { .Text } else { g.ink }) }
                     if !g.turned && !special(g.text).0 { v.row_ix(m, ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: g.x } }) { v => v.text_box("t", g.text, .Fixed(wide + 24.0), .Hug, st) } }
                     else { mixed(s.g, mut v, m, if g.turned { seen(g.text, true) } else { g.text }, g.x, g.face, g.size, st) }

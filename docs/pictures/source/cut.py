@@ -1,19 +1,21 @@
-"""Cuts what film.mjs and titles.mjs took into the pictures of the README.   python cut.py <film folder> <docs/pictures>"""
+"""Cuts what film-blood.py and titles.mjs took into the pictures of the README.   python cut.py <film folder> <docs/pictures> [names]
+
+Without names it cuts everything that was filmed. Every clip shows its whole window from the first picture to the last."""
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from PIL import Image
 
 film, out = Path(sys.argv[1]), Path(sys.argv[2])
-# name: part of the window to show (in its own pixels, None for all), width, speed, and how long the last picture stands.
+# name: width, speed, and how long the last picture stands.
 CLIPS = {
-    'build': (None, 1200, 1.35, 2600),
-    'team': (None, 1104, 1.0, 3500),
-    'changes': ((740, 289, 1200, 690), 760, 1.15, 2200),
-    'question': ((332, 40, 1112, 690), 760, 1.0, 1400),
-    'window': ((765, 45, 1200, 424), 760, 1.0, 2200),
-    'night': ((332, 40, 1112, 690), 760, 1.0, 2200),
-    'themes': (None, 1000, 1.0, 1400),
+    'build': (1200, 1.35, 2600),
+    'team': (1104, 1.0, 3500),
+    'changes': (760, 1.0, 2200),
+    'question': (760, 1.0, 1400),
+    'window': (760, 1.0, 2200),
+    'night': (760, 1.0, 2200),
+    'themes': (1000, 1.0, 1400),
 }
 
 
@@ -33,8 +35,8 @@ def save(frames, name, quality, still=1.0):
 
 
 def clip(name):
-    box, width, speed, last = CLIPS[name]
-    shots = sorted((film / 'film' / name).glob('*.jpg'))
+    width, speed, last = CLIPS[name]
+    shots = sorted((film / name / 'shots').glob('*.jpg'))
     at = [int(p.stem) / speed for p in shots]
     frames, t = [], 0
     while t <= at[-1]:
@@ -44,8 +46,6 @@ def clip(name):
     done = {}
     for i in set(frames):
         im = Image.open(shots[i]).convert('RGB')
-        if box:
-            im = im.crop([round(v * 1.5) for v in box])
         done[i] = im.resize((width, round(im.height * width / im.width)), Image.LANCZOS)
     return save([(done[i], 90) for i in frames[:-1]] + [(done[frames[-1]], last)], name, 72 if name == 'team' else 82, {'question': 0.6, 'team': 0.3}.get(name, 1.0))
 
@@ -56,9 +56,10 @@ def banner(_):
 
 
 if __name__ == '__main__':
+    names = sys.argv[3:] or [*CLIPS, 'banner']
     with ProcessPoolExecutor(4) as pool:
-        jobs = [pool.submit(clip, n) for n in CLIPS if (film / 'film' / n).is_dir()] + [pool.submit(banner, 0)]
+        jobs = [pool.submit(clip, n) for n in CLIPS if n in names and (film / n / 'shots').is_dir()] + [pool.submit(banner, 0)] * ('banner' in names and (film / 'titles').is_dir())
         for j in jobs:
             print(j.result())
-    for p in (film / 'titles').glob('*.png'):
+    for p in (film / 'titles').glob('*.png') if 'banner' in names else []:
         Image.open(p).convert('RGB').save(out / f'title-{p.stem}.webp', quality=88, method=6)

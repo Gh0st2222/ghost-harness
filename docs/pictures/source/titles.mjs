@@ -1,5 +1,5 @@
 // Takes the banner and the headings of the README from titles.html, in a browser window nobody sees.
-//   node docs/pictures/source/titles.mjs target/film      then cut.py, as in film.mjs
+//   node docs/pictures/source/titles.mjs target/film      then cut.py, as in film-blood.py
 import { spawn } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';

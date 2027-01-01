@@ -22,10 +22,10 @@ const scenes = {
   ],
   arrivals: [
     { calls: [call('screen', { action: 'launch', app: process.env.GHOST_LOG })] },
-    { calls: [call('screen', { action: 'type', element: 1, text: 'Noordster' })] },
-    { calls: [call('screen', { action: 'type', element: 2, text: 'B3' })] },
-    { calls: [call('screen', { action: 'type', element: 3, text: '10:20' })] },
-    { calls: [call('screen', { action: 'click', element: 4 })] },
+    { think: 'The log is open and has three boats in it. The Noordster came in this morning at berth B3. The name goes first, then the berth and the time. '.repeat(5), calls: [call('screen', { action: 'type', element: 1, text: 'Noordster' })] },
+    { think: 'That is in the right field. Now comes the next one, as it stands in the list.', calls: [call('screen', { action: 'type', element: 2, text: 'B3' })] },
+    { think: 'That is in the right field. Now comes the next one, as it stands in the list.', calls: [call('screen', { action: 'type', element: 3, text: '10:20' })] },
+    { think: 'All three are right, so the arrival can go into the list.', calls: [call('screen', { action: 'click', element: 4 })] },
     { think: 'Noordster stands in the list with berth B3 and 10:20, and the fields are empty again. The times are in order, so nothing has to be moved. ' + 'The other three rows are unchanged. Next I check whether the message named more boats: it speaks of the morning, and the harbour log had three entries before. The berth is free, since no other row uses B3. The clock in the log runs on local time, so 10:20 stays as it is. ' + 'Nothing else is open in this window. The user can keep working meanwhile. '.repeat(30), say: 'Noordster is in the log: berth B3, 10:20.' },
   ],
   'harbour office': [
