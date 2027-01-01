@@ -47,7 +47,8 @@ fn run() -> anyhow::Result<i32> {
     // The uninstaller can't delete itself while it runs, so a copy does the work.
     if carried.is_none() && after("--remove").is_none() {
         let dir = me.parent().unwrap().to_path_buf();
-        for e in std::fs::read_dir(std::env::temp_dir())?.flatten() {
+        // Some folders for temporary files can be written to but not listed. Then the old copies stay, and that is all.
+        for e in std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {
             let n = e.file_name().to_string_lossy().into_owned();
             if n.starts_with("ghost-remove-") && n.ends_with(".exe") {
                 let _ = std::fs::remove_file(e.path());
