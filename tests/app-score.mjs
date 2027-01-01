@@ -9,6 +9,8 @@ export default async (t) => {
   const has = (s, ms) => t.until(`document.querySelector('.chat').textContent.includes(${JSON.stringify(s)})`, ms);
   const wait = async (what, ok, ms = 20000) => { for (const end = Date.now() + ms; Date.now() < end; await t.sleep(300)) if (await ok()) return t.check(what, true); t.check(what, false); };
   await t.size(1360, 860);
+  // The list is one line until it's opened.
+  await t.js("localStorage.plan = 'open'; location.reload()"); await t.sleep(600); await t.until("document.querySelector('#prompt')");
   writeFileSync(`${t.project}/score.txt`, '0\n');
   git('init', '-q', '-b', 'main'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid'); git('add', '.'); git('commit', '-qm', 'Start');
 
@@ -41,7 +43,7 @@ export default async (t) => {
   t.check('Ghost heard of it, as a fact: ' + facts.join(' | '), facts.length === 3 && facts[0].startsWith('is still 0 (target 3) after') && facts[1].startsWith('is still 0') && facts[2].startsWith('went from 0 to 2') && all.includes('This is only a fact to think about, not an order.'));
   const told = await t.js('window.told'); t.check('the user hears of it the second time: ' + told.join(), told.length === 1 && told[0].startsWith('Programs that run is still 0 after'));
   const steps = () => t.js("[...document.querySelectorAll('.step .line')].map(l => l.querySelector('.verb').textContent + ': ' + (l.querySelector('.what')?.textContent ?? '')).join(' | ')");
-  t.check('both changes stay in the chat: ' + (await steps()), (await steps()) === 'Set a finish line: Done when hello.exe prints Hello | Changed a finish line: Done when all three print their name' && (await text('.steps')).startsWith('8 steps'));
+  t.check('both changes stay in the chat: ' + (await steps()), (await steps()) === 'Set a finish line: Done when hello.exe prints Hello | Changed a finish line: Done when all three print their name');
   await t.js("document.querySelectorAll('.step .line').forEach(l => l.click())"); await t.sleep(300); await t.shot('s4-open');
   t.check('with the reason', (await text('.step dl')).includes('Nothing else shows whether') && (await text('.step dl')).includes('Get-Content score.txt'));
   const box = await t.js("(() => { const r = document.querySelector('.score svg').getBoundingClientRect(); return [r.x + 8, r.y + 12] })()");

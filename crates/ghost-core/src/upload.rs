@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 /// What the agent has to know about such a project.
-pub const NOTE: &str = "The user switched on auto-push for this project. So commit finished and checked work yourself, in small commits, without asking. The app pushes every commit of the branch that is checked out in the project folder within about a minute, so don't push. Don't rewrite commits that may be pushed already, and keep passwords, keys and large build output out of them.";
+pub const NOTE: &str = "The user switched on auto-push for this project. So commit finished and checked work yourself, in small commits, without asking. The app pushes every commit of the branch that is checked out in the project folder by itself, so don't push. Before larger changes go out, a second reader may look at them and tell you what it found. Don't rewrite commits that may be pushed already, and keep passwords, keys and large build output out of them.";
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct State {
@@ -21,6 +21,10 @@ pub struct State {
     pub error: String,
     /// Who can put it right: "later" for nobody, "agent" or "user".
     pub who: String,
+    /// How many commits a second reader looks at right now.
+    pub reading: u32,
+    /// When the commits that wait go out at the latest.
+    pub next: i64,
 }
 
 /// Why nothing was pushed.

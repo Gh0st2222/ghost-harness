@@ -15,6 +15,7 @@ export default async (t) => {
   const stage = await t.js("document.querySelector('.stage').textContent");
   t.check('only the files of this session are listed', stage.includes('notes.txt') && stage.includes('part.txt') && !stage.includes('mine.txt') && !stage.includes('own.txt'));
   t.check('a file with other work is marked', stage.includes('Also changed outside this session'));
+  await t.js("document.querySelector('.toast button')?.click()"); await t.sleep(150);
   await t.click('Undo all'); await t.shot('u2-all'); t.check('undo all keeps it', (await t.js("document.querySelector('.stage .top').textContent")).includes('Undo 2, keep 1 with other work'));
   await t.click('Keep');
   await t.js("document.querySelector('.user .icon').click()"); await t.until("document.querySelector('.back label')"); await t.shot('u3-back');

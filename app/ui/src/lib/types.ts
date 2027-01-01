@@ -74,7 +74,7 @@ export interface Skill { name: string; description: string; category: string; pa
 export interface Command { name: string; description: string; body: string }
 export interface Repo { branch: string | null; commits: boolean; upstream: string | null; remote: string | null; ahead: number; behind: number; busy: string | null; files: { path: string; new: boolean }[]; elsewhere: number }
 /** A project whose commits go to its remote by themselves. `who` can put the error right. */
-export interface Upload { project: string; busy: boolean; at: number; sent: number; error: string; who: '' | 'later' | 'agent' | 'user' }
+export interface Upload { project: string; busy: boolean; at: number; sent: number; error: string; who: '' | 'later' | 'agent' | 'user'; /** How many commits a second reader looks at right now. */ reading: number; /** When the commits that wait go out at the latest. */ next: number }
 export interface CopyState { exists: boolean; uncommitted: number; ahead: number; target: string | null }
 export interface Problem { line: number; column: number; text: string; code: string }
 /** A comment on changed code. Without a line it is about the whole file. `old` marks a removed line. */

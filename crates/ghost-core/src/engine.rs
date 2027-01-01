@@ -12,7 +12,7 @@ use crate::undo::{self, Other, Touch};
 use crate::check::{self, Problem};
 use crate::disk;
 use crate::types::{self, Types};
-use crate::{git, hours, page, instructions, keep, mcp, notes, perm, road, said, score, secrets, spare, stuck, upload};
+use crate::{git, hours, page, instructions, keep, mcp, notes, perm, reader, road, said, score, secrets, spare, stuck, upload};
 use ghost_browser::Browser;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -428,6 +428,7 @@ pub struct Engine {
     servers: tokio::sync::Mutex<HashMap<String, Result<Arc<mcp::Client>, String>>>,
     spare: Mutex<Spare>,
     uploads: Mutex<std::collections::BTreeMap<String, Upload>>,
+    readings: Mutex<HashMap<String, Reading>>,
     /// The Pro plan as last known. Cached from the gateway and kept in pro.json for offline display.
     pro: Mutex<Option<crate::pro::ProMe>>,
     /// Pro receipts collected during the current turn, for the turn's own receipt line.
@@ -465,6 +466,18 @@ struct Upload {
     /// Something happened since the last look.
     again: bool,
     last: Option<Instant>,
+}
+
+/// What the second reader knows of a project.
+#[derive(Default)]
+struct Reading {
+    /// The newest commit it has seen, and when that was.
+    head: Option<String>,
+    at: Option<Instant>,
+    /// Since when something serious keeps the commits here, and what.
+    held: Option<(Instant, String)>,
+    /// The user wants them to go out now.
+    pass: bool,
 }
 
 /// Between two pushes. The next one takes along what came meanwhile.
@@ -542,6 +555,7 @@ impl Engine {
             servers: Default::default(),
             spare: Default::default(),
             uploads: Default::default(),
+            readings: Default::default(),
             pro: Mutex::new(saved),
             pro_turn: Default::default(),
             ailing: Default::default(),
@@ -939,7 +953,10 @@ impl Engine {
             })?;
             self.tell_those_in(&home, if on { upload::NOTE } else { "the user switched off auto-push for this project. The app no longer pushes, and commits and pushes need their OK again, as before." });
         }
-        // Whatever stood in the way is looked at anew.
+        // Whatever stood in the way is looked at anew, and what the second reader found doesn't hold it back again.
+        if let Some(r) = self.readings.lock().unwrap().get_mut(&home).filter(|r| r.held.is_some()) {
+            r.pass = true;
+        }
         self.uploads.lock().unwrap().remove(&home);
         self.upload_soon(&home);
         self.emit("", Kind::Uploads { list: self.uploads() });
@@ -951,6 +968,68 @@ impl Engine {
         for l in self.live.lock().unwrap().values().filter(|l| l.running.load(Ordering::SeqCst) && l.peek(|s| s.meta.copy.is_none() && s.meta.project.eq_ignore_ascii_case(home))) {
             l.facts.lock().unwrap().push(fact.into());
         }
+    }
+
+    /// Lets somebody who knows nothing of the conversation read the commits that are about to go out. When they should stay here
+    /// a while longer, says how long and why.
+    async fn second_look(self: &Arc<Self>, project: &str, reading: impl Fn(u32)) -> Option<(Duration, String)> {
+        if !self.settings().push_review {
+            return None;
+        }
+        let dir = Path::new(project);
+        let head = reader::head(dir).await?;
+        let (known, at) = {
+            let mut all = self.readings.lock().unwrap();
+            let r = all.entry(project.into()).or_default();
+            if let Some((since, why)) = r.held.take() {
+                let left = reader::HOLD.saturating_sub(since.elapsed());
+                // A new commit, the user or time lets them go. The reader had its say.
+                if std::mem::take(&mut r.pass) || left.is_zero() || r.head.as_deref() != Some(&head) {
+                    return None;
+                }
+                r.held = Some((since, why.clone()));
+                return Some((left, why));
+            }
+            (r.head.clone(), r.at)
+        };
+        let (l, busy) = {
+            let all = self.live.lock().unwrap();
+            let mut here: Vec<&Arc<Live>> = all.values().filter(|l| l.peek(|s| s.meta.copy.is_none() && s.meta.project.eq_ignore_ascii_case(project))).collect();
+            here.sort_by_key(|l| (l.running.load(Ordering::SeqCst), l.peek(|s| s.meta.updated)));
+            let l = here.last().map(|l| (*l).clone())?;
+            let busy = l.running.load(Ordering::SeqCst);
+            (l, busy)
+        };
+        let batch = reader::batch(dir, known.as_deref()).await?;
+        // While the work goes on, several commits are read together.
+        if let Some(left) = at.filter(|_| busy).map(|t| reader::GAP.saturating_sub(t.elapsed())).filter(|d| !d.is_zero()) {
+            return Some((left, String::new()));
+        }
+        reading(batch.commits as u32);
+        let look = ["read", "grep", "glob"];
+        let mut t = Track {
+            entries: vec![Entry::User { id: id("msg"), ts: now_ms(), text: batch.text, images: vec![], files: vec![], context: format!("Project folder: {project}"), auto: true, checkpoint: None }],
+            helper: Some(id("reader")),
+            system: reader::SYSTEM.into(),
+            tools: l.peek(|s| s.meta.tools.iter().filter(|t| look.contains(&t["function"]["name"].as_str().unwrap_or(""))).cloned().collect()),
+            session: id("ses"),
+        };
+        let stop = CancellationToken::new();
+        let done = tokio::time::timeout(Duration::from_secs(480), self.clone().work_boxed(&l, &mut t, &stop, dir, "", true)).await;
+        reading(0);
+        let answer = t.entries.iter().rev().find_map(|e| if let Entry::Assistant { text, .. } = e { Some(text.clone()).filter(|t| !t.is_empty()) } else { None }).filter(|_| matches!(done, Ok(Ok(()))));
+        let found = reader::findings(&answer.unwrap_or_default());
+        let serious = found.iter().any(|f| f.serious);
+        let why = found.iter().filter(|f| f.serious).map(|f| f.text.clone()).collect::<Vec<_>>().join(" ");
+        {
+            let mut all = self.readings.lock().unwrap();
+            let r = all.entry(project.into()).or_default();
+            (r.head, r.at, r.held) = (Some(batch.head), Some(Instant::now()), serious.then(|| (Instant::now(), why.clone())));
+        }
+        if !found.is_empty() {
+            l.facts.lock().unwrap().push(reader::word(&found, batch.commits, serious));
+        }
+        serious.then_some((reader::HOLD, why))
     }
 
     /// What was committed while the app was closed, or couldn't be pushed then.
@@ -999,7 +1078,16 @@ impl Engine {
                 }
                 with(&mut |u| (u.again, u.state.busy) = (false, true));
                 me.emit("", Kind::Uploads { list: me.uploads() });
-                let done = upload::send(Path::new(&project)).await;
+                let hold = me.second_look(&project, |n| {
+                    with(&mut |u| u.state.reading = n);
+                    me.emit("", Kind::Uploads { list: me.uploads() });
+                }).await;
+                let held = hold.as_ref().map(|h| h.0);
+                let done = match &hold {
+                    None => upload::send(Path::new(&project)).await,
+                    Some((_, why)) if why.is_empty() => Ok(0),
+                    Some((_, why)) => Err(upload::Held::Agent(format!("A second reader found something serious: {why}"))),
+                };
                 let mut news = None;
                 let mut more = false;
                 let known = with(&mut |u| {
@@ -1013,11 +1101,13 @@ impl Engine {
                         }
                         Err(h) => h.clone().parts(),
                     };
-                    if who == "agent" && error != u.state.error {
+                    // What the reader found, the agent has heard in full.
+                    if who == "agent" && error != u.state.error && held.is_none() {
                         news = Some(error.clone());
                     }
                     (u.state.error, u.state.who) = (error, who.into());
-                    more = u.again || who == "later";
+                    u.state.next = held.map_or(0, |d| now_ms() + d.as_millis() as i64);
+                    more = u.again || who == "later" || held.is_some();
                     u.minded = more;
                 });
                 me.emit("", Kind::Uploads { list: me.uploads() });
@@ -1027,7 +1117,7 @@ impl Engine {
                 if !known || !more {
                     return;
                 }
-                rest = if matches!(done, Err(upload::Held::Later(_))) { PUSH_REST } else { Duration::ZERO };
+                rest = held.unwrap_or(if matches!(done, Err(upload::Held::Later(_))) { PUSH_REST } else { Duration::ZERO });
             }
         });
     }

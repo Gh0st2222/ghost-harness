@@ -3,10 +3,9 @@ export default async (t) => {
   const idle = "document.querySelector('.go[aria-label=Send]') && !document.querySelector('.step.running')";
   const dialog = '[aria-label="Ghost Pro plans"]';
   await t.size(1360, 860); await t.until("document.querySelector('.bar')"); await t.sleep(900);
-  const promo = await t.js("document.querySelector('.work > .promo')?.innerText ?? ''");
-  const promoButtons = await t.js("[...document.querySelectorAll('.work > .promo button')].map(b => b.textContent.trim())");
-  t.check('the Ghost Pro line sits at the top of the work area with only See plans — no close button', promo.includes('Ghost Pro — DeepSeek V4.1 Flash 1214 included, about $110+ of AI a month, from $20.') && JSON.stringify(promoButtons) === JSON.stringify(['See plans']), JSON.stringify({ promo, promoButtons }));
-  t.check('the Ghost Pro line sits right under the title bar, above the panes', await t.js("!!document.querySelector('.work > .promo + .panes')"));
+  const promo = await t.js("document.querySelector('.promo')?.innerText ?? ''");
+  t.check('the Ghost Pro card names the model, the worth and the price', promo.includes('Ghost Pro') && promo.includes('DeepSeek V4.1 Flash 1214') && promo.includes('$110+') && promo.includes('$20'), promo);
+  t.check('the card stands right above the account and can’t be closed', await t.js("(() => { const p = document.querySelector('.promo'), r = p.getBoundingClientRect(); return r.bottom > innerHeight - 160 && !p.querySelector('button, [aria-label*=lose]'); })()"));
   await t.shot('p0-home');
   await t.click('Settings', 'button'); await t.until("document.querySelector('.card main')"); await t.sleep(500);
 
@@ -39,7 +38,7 @@ export default async (t) => {
   await t.shot('p4-joined');
 
   await t.js(`document.querySelector('[aria-label="Close plans"]').click()`); await t.sleep(400);
-  t.check('the Ghost Pro line goes away once the plan is connected', !(await t.js("!!document.querySelector('.work > .promo')")));
+  t.check('the Ghost Pro line goes away once the plan is connected', !(await t.js("!!document.querySelector('.promo')")));
 
   // The plan card: usage as percentages, no money, current limits, and the plans one click away.
   await t.until("document.querySelectorAll('.procard .pbar').length === 3", 15000);

@@ -25,6 +25,8 @@
       s(n('search', 'fetch'), 'looked on the web', 'looked on the web # times'), s(n('browser'), 'used the browser', 'took # steps in the browser'), s(n('screen'), 'used a window', 'took # steps in a window'), s(n('agent'), 'asked a helper', 'asked # helpers'),
     ].filter(Boolean);
     const t = bits.slice(0, 4).join(', ');
+    const left = calls.filter((c) => c.result?.view?.absent).length;
+    if (t && left) return `${t[0].toUpperCase() + t.slice(1)}, ${left === 1 ? 'one step' : `${left} steps`} needed you`;
     return t ? t[0].toUpperCase() + t.slice(1) : calls.length ? `Took ${calls.length} steps` : `Thought for ${span(items.reduce((a, i) => a + ('ms' in i ? i.ms : 0), 0))}`;
   });
   const failed = $derived(calls.filter((c) => c.result && !c.result.ok && !c.result.view?.skipped && !c.result.view?.refused && c.call.name !== 'finish').length);

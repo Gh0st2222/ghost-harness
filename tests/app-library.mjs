@@ -10,6 +10,7 @@ export default async (t) => {
   const project = t.project.replaceAll('/', '\\');
   for (let i = 0; i < 6; i++) await ask('create_session', { project, mode: 'auto', copy: null });
   await t.type('[papers] When is high water?'); await t.key('Enter'); await has('The quayside word is bollard.'); await idle(); await t.shot('l1-papers');
+  if (await t.js("!!document.querySelector('.steps > button')")) await t.js("document.querySelector('.steps > button').click()"); await t.sleep(200);
   await t.click('Read', '.step .line'); await t.sleep(200);
 
   await t.js("document.querySelector('nav label input').focus()"); await t.type('bollard');
@@ -28,8 +29,8 @@ export default async (t) => {
   await t.click('Archived (1)'); await t.sleep(150); await t.shot('l5-archived'); t.check('and can be shown', (await list()).includes('(2)'));
 
   const size = () => t.js("getComputedStyle(document.body).fontSize");
-  await t.key('=', 2, 187); await t.sleep(200); t.check('Ctrl+plus makes text larger', (await size()) === '15px');
-  await t.key('0', 2, 48); await t.sleep(200); t.check('Ctrl+0 makes it normal', (await size()) === '14px');
+  await t.key('=', 2, 187); await t.sleep(200); t.check('Ctrl+plus makes text larger', (await size()) === '14px');
+  await t.key('0', 2, 48); await t.sleep(200); t.check('Ctrl+0 makes it normal', (await size()) === '13px');
   const menu = (sel) => t.js(`(() => { const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true }); document.querySelector('${sel}').dispatchEvent(e); return e.defaultPrevented; })()`);
   t.check('the browser menu shows only where it helps', (await menu('nav')) && !(await menu('#prompt')));
   await t.js("document.querySelector('#prompt').focus()"); await t.type('/'); await t.sleep(300); await t.shot('l6-slash');

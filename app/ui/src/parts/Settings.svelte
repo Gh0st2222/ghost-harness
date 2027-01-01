@@ -144,7 +144,7 @@
         <h2>Checking its work</h2>
         {@render toggle('Last check', 'Before it finishes work it hasn’t tested, Ghost shows the model your request again and asks it to check', s.final_check, (v) => (s.final_check = v))}
         {@render toggle('Look for errors after edits', 'Tells the model right away when an edit breaks the code. TypeScript is also checked for type errors, with the compiler of the project', s.code_check, (v) => (s.code_check = v))}
-        {@render toggle('Review before pushing', 'A second pair of eyes reads the changes before they go to GitHub and tells Ghost what it found. Takes a few minutes and costs a few cents each time', s.push_review, (v) => (s.push_review = v))}
+        {@render toggle('Review before pushing', 'With Auto-push on, a second reader looks at new commits before they go out and tells Ghost what it found. Something serious waits for a repair, half an hour at most. Costs a few cents each time', s.push_review, (v) => (s.push_review = v))}
         <h2>Searching the web</h2>
         {@render toggle('Web search', 'Free. Ghost asks several sources, such as DuckDuckGo, Stack Overflow and Microsoft Learn, and reads the best pages', s.web_search, (v) => (s.web_search = v))}
         {#if s.web_search && s.connected.some((c) => c === 'go' || c === 'zen')}{@render toggle('Paid search as a reserve', 'When DuckDuckGo pauses Ghost or finds nothing, it also asks OpenCode’s search, at $0.01 each. Has to be switched on in the OpenCode Console too', s.paid_search, (v) => (s.paid_search = v))}{/if}
@@ -163,7 +163,7 @@
       {:else if app.section === 'look'}
         <h2>Theme</h2>
         <div class="themes">
-          {#each [['graphite', 'Graphite'], ['paper', 'Paper'], ['glass', 'Glass']] as [id, name]}
+          {#each [['blood', 'Blood'], ['graphite', 'Graphite'], ['paper', 'Paper'], ['glass', 'Glass']] as [id, name]}
             <button class:on={s.theme === id} aria-pressed={s.theme === id} onclick={() => ((s.theme = id), save())}><span class="pv {id}"><i></i><i></i><em></em></span>{name}</button>
           {/each}
         </div>
@@ -260,12 +260,13 @@
   .num { width: 112px; flex: none; }
   .ver { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 14px; padding: 8px 44px 16px 0; border-bottom: 1px solid var(--line); } .ver b { font-size: 1.28em; font-weight: 650; } .ver small { grid-row: 2; } .ver .btn { grid-row: 1 / 3; grid-column: 2; }
   main > :global(.drive:first-child) { margin: 6px 44px 14px 0; }
-  .themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; padding: 6px 0; }
+  .themes { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 14px; padding: 6px 0; }
   .themes button { display: grid; gap: 7px; color: var(--soft); } .themes .on { color: var(--text); font-weight: 600; }
   .pv { height: 92px; border-radius: 9px; border: 1px solid var(--line-strong); padding: 13px; display: grid; gap: 7px; align-content: start; }
   .on .pv { outline: 2px solid var(--text); outline-offset: 2px; }
   .pv i { height: 7px; border-radius: 4px; width: 72%; } .pv i + i { width: 48%; opacity: 0.5; } .pv em { width: 9px; height: 14px; border-radius: 2px; }
   .graphite { background: #161616; } .graphite i { background: #ebeae7; } .pv em { background: #96eccd; }
+  .blood { background: #0a0a0a; } .blood i { background: #f2f0f0; } .blood em { background: #ed2b48; }
   .paper { background: #fcfcfb; } .paper i { background: #1d1d1b; } .paper em { background: #1b9a74; }
   .glass { background: linear-gradient(130deg, #4a5f63, #23282f 55%, #5b5262); } .glass i { background: #f4f4f2; }
   .gh { display: flex; align-items: center; gap: 14px; margin: 24px 0 12px; color: var(--faint); white-space: nowrap; }

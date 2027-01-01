@@ -26,6 +26,7 @@ pub mod page;
 pub mod perm;
 pub mod pro;
 pub mod provider;
+pub mod reader;
 pub mod recall;
 pub mod road;
 pub mod said;

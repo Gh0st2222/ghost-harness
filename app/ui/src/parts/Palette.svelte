@@ -21,6 +21,7 @@
       { icon: 'archive', name: app.meta.archived ? 'Bring this session back' : 'Archive this session', about: '', run: () => app.archive(app.meta!) },
       { icon: 'folder', name: 'Open the project folder', about: '', run: () => app.do('open_path', { path: app.meta!.project }) },
     ] : []),
+    { icon: 'window', name: 'Theme: Blood', about: 'black and red', run: theme('blood') },
     { icon: 'window', name: 'Theme: Graphite', about: 'dark', run: theme('graphite') },
     { icon: 'window', name: 'Theme: Paper', about: 'light', run: theme('paper') },
     { icon: 'window', name: 'Theme: Glass', about: 'see-through', run: theme('glass') },

@@ -100,7 +100,7 @@
     {/if}
     {#if archived && !find}<button class="row arch" aria-expanded={old} onclick={() => (old = !old)}><Icon name="archive" size={14} />{old ? 'Hide archived' : `Archived (${archived})`}</button>{/if}
   </div>
-  {#each app.uploads.filter((u) => u.error && u.who !== 'later') as u (u.project)}<button class="row foot new failed" title={u.error} onclick={() => app.showUpload(u.project)}><i></i><span class="grow cut">{base(u.project)} isn’t being pushed</span></button>{/each}
+  {#each app.uploads.filter((u) => u.error && u.who !== 'later' && !(u.next && app.sessions.some((s) => s.running && home(s) === u.project))) as u (u.project)}<button class="row foot new failed" title={u.error} onclick={() => app.showUpload(u.project)}><i></i><span class="grow cut">{u.next ? `A problem in ${base(u.project)}` : `${base(u.project)} isn’t being pushed`}</span></button>{/each}
   {#if app.spare.error && app.settings.copy_to}<button class="row foot new failed" title={app.spare.error} onclick={() => ((app.section = 'copy'), (app.dialog = 'settings'))}><i></i><span class="grow">The second copy didn’t work</span></button>{/if}
   {#if !app.hasPro}
     <button class="promo" aria-label="Ghost Pro" onclick={() => (app.plans = true)}>

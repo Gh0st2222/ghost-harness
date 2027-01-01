@@ -17,14 +17,14 @@
 
 <div class="auto">
   <button class="check" role="switch" aria-checked={!!u} disabled={busy} onclick={() => set(!u)}><i class="sw" class:on={!!u}></i><span class="grow"><b>Auto-push</b>
-    <small>Ghost commits finished work without asking, and each commit goes to {remote} within a minute.{everyone ? ' Everyone can see it there.' : ''} Nothing there is overwritten, and a commit that seems to hold a password or key stays here.</small></span></button>
+    <small>Ghost commits finished work without asking, and each commit goes to {remote} by itself.{app.settings.push_review ? ' A second reader looks at larger changes first.' : ''}{everyone ? ' Everyone can see it there.' : ''} Nothing there is overwritten, and a commit that seems to hold a password or key stays here.</small></span></button>
   {#if u?.error}
-    <p class:bad={u.who !== 'later'} role="status">{u.error}{u.who === 'later' ? ' Ghost tries again by itself.' : u.who === 'agent' && running ? ' Ghost knows and will see to it.' : ''}</p>
+    <p class:bad={u.who !== 'later'} role="status">{u.error}{u.next ? ` The commits go out with the next one, or at ${time(u.next)}.` : ''}{u.who === 'later' ? ' Ghost tries again by itself.' : u.who === 'agent' && running ? ' Ghost knows and will see to it.' : ''}</p>
     <div class="acts">
-      {#if u.who === 'agent' && !running}<button class="btn small main" disabled={!app.hasKey} onclick={() => app.send(`The app couldn't push the commits of this project by itself. ${u.error} Put that right without losing any work of others or mine. The app then pushes by itself.`, [])}>Let Ghost fix it</button>{/if}
-      <button class="btn small" disabled={busy || u.busy} onclick={() => set(true)}>{u.busy ? 'Pushing' : 'Try again'}</button>
+      {#if u.who === 'agent' && !running}<button class="btn small main" disabled={!app.hasKey} onclick={() => app.send(`${u.next ? 'The app holds back the commits of this project for now.' : "The app couldn't push the commits of this project by itself."} ${u.error} Put that right without losing any work of others or mine. The app then pushes by itself.`, [])}>Let Ghost fix it</button>{/if}
+      <button class="btn small" disabled={busy || u.busy} onclick={() => set(true)}>{u.busy ? 'Pushing' : u.next ? 'Push now' : 'Try again'}</button>
     </div>
-  {:else if u}<p role="status">{u.busy ? 'Pushing now.' : u.at ? `Pushed ${many(u.sent, 'commit')} at ${time(u.at)}.` : 'On. The next commit goes out by itself.'}</p>{/if}
+  {:else if u}<p role="status">{u.reading ? `A second reader looks at ${many(u.reading, 'commit')} first.` : u.busy ? 'Pushing now.' : u.next ? `New commits are read together and go out at ${time(u.next)}.` : u.at ? `Pushed ${many(u.sent, 'commit')} at ${time(u.at)}.` : 'On. The next commit goes out by itself.'}</p>{/if}
 </div>
 
 <style>

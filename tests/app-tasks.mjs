@@ -1,11 +1,13 @@
-// The task list is open, changes while the work goes on, and follows what the user adds.
+// The task list is one line until it's opened, changes while the work goes on, and follows what the user adds.
 export default async (t) => {
   const list = () => t.js("[...document.querySelectorAll('.bar.open li')].map(l => l.classList[0] + ':' + l.textContent.trim()).join(' | ')");
   const is = async (name, want) => { await t.until(`document.querySelector('.bar.open')?.textContent.includes(${JSON.stringify(want.split(':').pop())})`, 15000); await t.sleep(150); const got = await list(); t.check(`${name}: ${got}`, got === want); };
   await t.size(1360, 860);
   await t.type('[tasks] Draw a clock'); await t.key('Enter');
-  await is('the list is open from the start', 'doing:Draw the face | todo:Add the hands | todo:Write about it'); await t.shot('k1-list');
-  t.check('nothing is marked as new at first', !(await t.js("!!document.querySelector('li.fresh')")));
+  await t.until("document.querySelector('.bar .head')?.textContent.includes('Draw the face')"); t.check('it starts as one line with the current step', !(await t.js("!!document.querySelector('.bar.open')")));
+  await t.js("document.querySelector('.bar .head button.grow').click()");
+  await is('opened, it shows every step', 'doing:Draw the face | todo:Add the hands | todo:Write about it'); await t.shot('k1-list');
+  t.check('nothing is marked as new at first', !(await t.js("!!document.querySelector('li.fresh')")) && (await t.js('localStorage.plan')) === 'open');
   await is('steps are added, reworded and dropped', 'done:Draw the face | doing:Find a font for the numbers | todo:Add three hands');
   t.check('changed steps light up', (await t.js("[...document.querySelectorAll('li.fresh')].map(l => l.textContent.trim()).join()")) === 'Find a font for the numbers,Add three hands'); await t.shot('k2-changed');
   await t.type('Also add a date'); await t.key('Enter');

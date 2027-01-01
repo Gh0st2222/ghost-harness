@@ -85,6 +85,8 @@ class Store {
   /** Addresses already asked for, so a picture that can't be fetched is never asked for again. */
   #asked = new Set<string>();
   uploads = $state<Upload[]>([]);
+  /** Somebody asked why a project isn't pushed, so the answer should be open. */
+  pushCard = $state(false);
   spare = $state<Spare>({ busy: false, at: 0, error: '', place: '', same_disk: [] });
   update = $state<Update>({ doing: '', found: null, done: 0, error: '', looked: 0, installed: false });
   section = $state('account');
@@ -501,6 +503,7 @@ class Store {
       if (!s) return this.say(this.upload(project)?.error ?? '');
       await this.open(s.id);
     }
+    this.pushCard = true;
     this.showStage('changes');
   }
 

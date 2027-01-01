@@ -13,5 +13,6 @@
   .body { fill: var(--light); }
   ellipse { fill: #10201b; }
   :global([data-theme='paper']) ellipse { fill: #fff; }
-  .glow { filter: drop-shadow(0 0 14px rgb(150 236 205 / 0.4)); }
+  :global([data-theme='blood']) ellipse { fill: #0a0a0a; }
+  .glow { filter: drop-shadow(0 0 14px color-mix(in srgb, var(--light) 40%, transparent)); }
 </style>

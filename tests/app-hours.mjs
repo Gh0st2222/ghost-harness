@@ -1,14 +1,15 @@
 // Waiting in one call, the line that says what Ghost waits for, and where the time went. Set GHOST_PATIENCE=3.
 export default async (t) => {
   if (!process.env.GHOST_PATIENCE) return t.check('GHOST_PATIENCE makes a short stage count', false);
-  const line = () => t.js("document.querySelector('.doing')?.textContent ?? ''");
+  const line = () => t.js("document.querySelector('.head .quiet.doing')?.textContent ?? ''");
   await t.size(1360, 860);
   await t.type('[hours] Start the server'); await t.key('Enter');
-  await t.until("document.querySelector('.doing')?.textContent.includes('Waiting for “is ready”')");
+  await t.until("document.querySelector('.head .quiet.doing')?.textContent.includes('Waiting for “is ready”')");
   t.check('the line names the text and the command: ' + (await line()), (await line()).includes('from “Start the tide server”') && /\ds$/.test(await line())); await t.shot('h1-waits');
-  await t.until("document.querySelector('.doing')?.textContent.includes('Waiting for “high water”')");
+  await t.until("document.querySelector('.head .quiet.doing')?.textContent.includes('Waiting for “high water”')");
   await t.click('', '.time'); await t.until("document.querySelector('.hours dl')"); await t.sleep(300); await t.shot('h2-while');
   await t.until("document.querySelector('.chat').textContent.includes('The tide server runs.')"); await t.until("document.querySelector('.go[aria-label=Send]')");
+  await t.js("document.querySelectorAll('.steps > button').forEach(b => b.click())"); await t.sleep(150);
   t.check('the steps say that it waited', (await t.js("document.querySelector('.chat').textContent")).includes('Waited'));
   await t.click('Close', '.hours button'); await t.sleep(150);
   t.check('it closes', !(await t.js("!!document.querySelector('.hours')")));

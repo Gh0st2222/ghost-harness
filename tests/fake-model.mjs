@@ -150,6 +150,18 @@ const scenarios = {
     { expect: (r) => r.results[0].includes("[Ghost: the app couldn't push the commits of this project. Nothing was pushed, because commit") && r.results[0].includes('has something in old.txt that looks like a key'), calls: [call('shell', { command: 'git reset -q --soft HEAD~1; git reset -q old.txt; git commit -qm "Write b without the key"; "done"', about: 'Take the key out' })] },
     { expect: (r) => r.results[0].startsWith('done'), say: 'The key stays here now.' },
   ],
+  // The same, with a second reader that finds something serious in the first larger commit.
+  reader: [
+    { expect: (r) => !r.last.includes('auto-push'), say: 'I am ready.' },
+    { calls: [call('shell', { command: '$l = 1..30 | ForEach-Object { "const tide$_ = at($_);" }; Set-Content table.js ($l + "show(tides[99].high);"); git add table.js; git commit -qm "Add the table [second]"; "committed"', about: 'Commit the table' })] },
+    { expect: (r) => r.results[0].startsWith('committed'), calls: [call('shell', { command: 'while (-not (Test-Path go.txt)) { Start-Sleep 1 }; "waited"', about: 'Try it out', timeout: 170 })] },
+    { expect: (r) => r.results[0].includes('[Ghost: a second reader looked at your last commit and found:\n- Serious: table.js:31 There are 30 tides') && r.results[0].includes('- table.js:1 `at` is never told the harbour.') && r.results[0].includes('waits with the push for your next commit') && !r.results[0].includes("couldn't push"), calls: [call('shell', { command: '(Get-Content table.js) -replace "show.*", "show(tide30);" | Set-Content table.js; git commit -qam "Show a tide that exists"; "done"', about: 'Repair what it found' })] },
+    { expect: (r) => r.results[0].startsWith('done'), say: 'The table is right now.' },
+  ],
+  second: [
+    { expect: (r) => r.system.startsWith('You are the second reader') && r.last.includes('+const tide30 = at(30);') && r.last.includes('Add the table'), wait: 2500, calls: [call('read', { path: 'table.js' })] },
+    { expect: (r) => r.results[0].includes('show(tides[99].high)'), say: 'I followed the value.\n\nSERIOUS table.js:31 There are 30 tides and it asks for number 99, so the page stops with an error.\nNOTE table.js:1 `at` is never told the harbour.' },
+  ],
   // Many commits of one kind, and a last message that is only a side request.
   circles: [
     { calls: [call('plan', { stages: [{ text: 'More functions', status: 'doing', done_when: 'each function is there' }], steps: [{ text: 'Add functions', status: 'doing' }] }), call('shell', { command: '$n = 1..11; foreach ($i in $n) { $m = "GDI32 function $i"; git commit -q --allow-empty -m $m }; "made"', about: 'Add functions' })] },

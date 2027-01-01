@@ -10,7 +10,7 @@ export default async (t) => {
   await t.until("document.querySelector('.chat').textContent.includes('I need the colour of the clock from you.')");
   await t.until("document.querySelector('.night')?.textContent.includes('Ghost needs you')");
   t.check('the line says what it needs: ' + (await night()), (await night()).includes('Tell me the colour of the clock')); await t.shot('k1-needs');
-  t.check('and that it rests', (await t.js("document.querySelector('.doing').textContent")).includes('Resting until') && !(await all()).includes('Starting'));
+  t.check('and that it rests', (await t.js("document.querySelector('.head .quiet.doing').textContent")).includes('Resting until') && !(await all()).includes('Starting'));
   await t.until("document.querySelector('.chat').textContent.includes('Still no colour.')");
   await t.until("document.querySelector('.chat').textContent.includes('I found the paint: it is green.')");
   await t.until("document.querySelector('.go[aria-label=Send]')"); await t.sleep(300); await t.shot('k2-found');

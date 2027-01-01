@@ -16,7 +16,7 @@
     const paper = app.settings.theme === 'paper';
     t = new Terminal({
       fontFamily: v('--mono'), fontSize: app.settings.text_size - 1, lineHeight: 1.25, cursorBlink: true, allowTransparency: true, scrollback: 6000,
-      theme: { background: '#00000000', foreground: v('--text'), cursor: v('--text'), selectionBackground: paper ? '#1b9a7440' : '#96eccd40', ...(paper ? { white: '#52514d', brightWhite: '#1d1d1b', yellow: '#8a5a00', brightYellow: '#8a5a00', green: '#19714a', brightGreen: '#19714a', cyan: '#0f6a7a', brightCyan: '#0f6a7a', brightBlack: '#6d6b66' } : {}) },
+      theme: { background: '#00000000', foreground: v('--text'), cursor: v('--text'), selectionBackground: v('--light') + '40', ...(paper ? { white: '#52514d', brightWhite: '#1d1d1b', yellow: '#8a5a00', brightYellow: '#8a5a00', green: '#19714a', brightGreen: '#19714a', cyan: '#0f6a7a', brightCyan: '#0f6a7a', brightBlack: '#6d6b66' } : {}) },
     });
     const fit = new FitAddon();
     t.loadAddon(fit);

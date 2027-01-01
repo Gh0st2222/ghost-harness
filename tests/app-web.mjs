@@ -11,7 +11,7 @@ export default async (t) => {
   const list = await t.js(`${step(0)}.querySelector('.found')?.textContent ?? ''`);
   t.check('the results are listed: ' + list, list.includes('Gears of a tide clock') && list.includes('2026-03-01') && list.includes('not opened')); await t.shot('w2-results');
   await t.click('Settings'); await t.sleep(300);
-  await t.click('Agent', '[role=dialog] button, .settings button, nav button, button'); await t.sleep(300);
+  await t.click('How Ghost works', '[role=dialog] button, .settings button, nav button, button'); await t.sleep(300);
   await t.js("[...document.querySelectorAll('*')].find(e => e.children.length === 0 && e.textContent === 'Paid search as a reserve')?.scrollIntoView({ block: 'center' })"); await t.shot('w3-settings');
   t.check('the settings explain it', await t.js("document.body.textContent.includes('Free. Ghost asks several sources')"));
 };

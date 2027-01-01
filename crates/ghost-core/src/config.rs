@@ -47,6 +47,8 @@ pub struct Settings {
     pub effort: String,
     pub mode: Mode,
     pub theme: String,
+    /// Which looks these settings know. Blood came with the first.
+    pub looks: u32,
     pub text_size: u8,
     pub notify: bool,
     /// Tell the user when the agent's score stands still, or its commits lead nowhere, although it was told so.
@@ -100,7 +102,8 @@ impl Default for Settings {
             model: "go:deepseek-v4.1-flash".into(),
             effort: "high".into(),
             mode: Mode::Auto,
-            theme: "graphite".into(),
+            theme: "blood".into(),
+            looks: 0,
             text_size: 14,
             notify: true,
             score_notice: true,
@@ -147,6 +150,10 @@ impl Settings {
 
     /// Settings from before several services could be connected.
     fn bring_along(&mut self) {
+        // Graphite was what everybody had without choosing it. Whoever picks it from now on keeps it.
+        if std::mem::replace(&mut self.looks, 1) == 0 && self.theme == "graphite" {
+            self.theme = "blood".into();
+        }
         if !self.custom_url.is_empty() {
             let url = std::mem::take(&mut self.custom_url);
             if self.own.iter().all(|o| o.id != "custom") {
@@ -274,6 +281,19 @@ mod tests {
         assert_eq!(s.full("anthropic:claude-opus-5-6"), "anthropic:claude-opus-5-6");
         let again: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(again.own, s.own);
+    }
+
+    #[test]
+    fn the_old_default_look_gives_way_once() {
+        let read = |t: &str| {
+            let mut s: Settings = serde_json::from_str(t).unwrap();
+            s.bring_along();
+            (s.theme, s.looks)
+        };
+        assert_eq!(read("{}"), ("blood".into(), 1));
+        assert_eq!(read(r#"{"theme":"graphite"}"#), ("blood".into(), 1));
+        assert_eq!(read(r#"{"theme":"graphite","looks":1}"#), ("graphite".into(), 1));
+        assert_eq!(read(r#"{"theme":"paper"}"#), ("paper".into(), 1));
     }
 
     #[test]

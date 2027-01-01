@@ -5,6 +5,8 @@ export default async (t) => {
   const idle = () => t.until("document.querySelector('.go[aria-label=Send]')");
   const meta = () => t.js("window.__TAURI_INTERNALS__.invoke('sessions').then(s => window.__TAURI_INTERNALS__.invoke('open_session', { id: s[0].id })).then(s => s.meta)");
   await t.size(1360, 860);
+  // The list is one line until it's opened.
+  await t.js("localStorage.plan = 'open'; location.reload()"); await t.sleep(600); await t.until("document.querySelector('#prompt')");
   await t.type('[road] Build a clock in stages'); await t.key('Enter');
   await t.until("document.querySelector('.road .in li.doing')"); await t.sleep(200); await t.shot('r1-first');
   t.check('the stages are shown: ' + (await road()), (await road()) === 'doing:Keep the time | todo:Draw the face | todo:Ring at noon | todo:Ship it');

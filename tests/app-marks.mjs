@@ -2,7 +2,7 @@
 import { writeFileSync } from 'node:fs';
 export default async (t) => {
   const done = async () => { await t.until("document.querySelector('.go[aria-label=Send]')", 30000); await t.sleep(900); };
-  const sum = () => t.js("document.querySelector('.sum').textContent");
+  const sum = () => t.js("document.querySelector('.stage .sum, .git ~ .sum, div.sum').textContent");
   const box = (f) => `document.querySelector('[role=checkbox][aria-label="${f}, viewed"]')`;
   const tick = (f) => t.click(`${f}, viewed`, '[role=checkbox]');
   writeFileSync(`${t.project}/clock.js`, 'const harbour = "north";\nconst high = tideAt("14:20", harbour);\nfunction show() {\n  draw(high);\n}\n');

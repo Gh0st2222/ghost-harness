@@ -11,6 +11,7 @@
   let repo = $state.raw<Repo | null>(null);
   let copy = $state.raw<CopyState | null>(null);
   let card = $state<'commit' | 'push' | 'auto' | 'merge' | 'conflict' | null>(null);
+  $effect(() => { if (app.pushCard && auto) ((card = 'auto'), (app.pushCard = false)); });
   let busy = $state('');
   let message = $state('');
   let own = $state.raw(new Map<string, string | null>());
@@ -126,7 +127,7 @@
         <div class="acts"><button class="btn small main" disabled={!!busy} onclick={push}>{busy === 'push' ? 'Pushing' : 'Push'}</button><button class="btn small quiet" disabled={!!busy} onclick={() => (card = null)}>Cancel</button></div>
         {#if !copy && !auto && repo.remote}<div class="or"><AutoPush remote={repo.remote} changed={() => (card = 'auto')} /></div>{/if}</div>
     {:else if card === 'auto' && repo.remote}
-      <div class="card"><AutoPush remote={repo.remote} /><div class="acts">{#if repo.ahead && auto?.who === 'agent'}<button class="btn small quiet back" onclick={offer}>Push {repo.ahead} as they are…</button>{/if}<span class="grow"></span><button class="btn small quiet" onclick={() => (card = null)}>Close</button></div></div>
+      <div class="card"><AutoPush remote={repo.remote} /><div class="acts">{#if repo.ahead && auto?.who === 'agent' && !auto.next}<button class="btn small quiet back" onclick={offer}>Push {repo.ahead} as they are…</button>{/if}<span class="grow"></span><button class="btn small quiet" onclick={() => (card = null)}>Close</button></div></div>
     {:else if card === 'merge' && copy}
       <div class="card"><p>Merge {many(copy.ahead, 'commit')} into {target}? This changes the files in {base(home(app.meta!))}.</p>
         <div class="acts"><button class="btn small main" disabled={!!busy || running} onclick={merge}>{busy === 'merge_copy' ? 'Merging' : 'Merge'}</button><button class="btn small quiet" disabled={!!busy} onclick={() => (card = null)}>Cancel</button></div><Wait /></div>

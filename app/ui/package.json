@@ -10,7 +10,9 @@
   },
   "dependencies": {
     "@fontsource-variable/hanken-grotesk": "^5.3.1",
+    "@fontsource/anton": "^6.0.2",
     "@fontsource/commit-mono": "^5.3.1",
+    "@fontsource/ibm-plex-mono": "^6.0.2",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@xterm/addon-fit": "^0.11.0",
