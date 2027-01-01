@@ -170,6 +170,11 @@ pub fn target(at: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Windows may write the same folder with other capitals, for example in a shortcut.
+fn low(p: &Path) -> PathBuf {
+    p.to_string_lossy().to_lowercase().into()
+}
+
 // ---- running programs
 
 /// Programs that run from this folder.
@@ -456,7 +461,7 @@ pub fn remove(place: &Place, dir: &Path, data: bool, step: &mut dyn FnMut(f32, &
     let _ = std::fs::remove_file(dir.join(LIST));
     let _ = std::fs::remove_dir(dir);
     for l in [place.link(), place.desktop_link()] {
-        if target(&l).is_some_and(|t| t.starts_with(dir)) {
+        if target(&l).is_some_and(|t| low(&t).starts_with(low(dir))) {
             let _ = std::fs::remove_file(l);
         }
     }
@@ -555,8 +560,8 @@ mod tests {
         assert_eq!((dir.clone(), p.installed()), (p.local.join("Ghost"), None));
         install(p, &Wish { dir: dir.clone(), desktop: true, update: false }, &version(&t, ONE), &mut yes).unwrap();
         assert_eq!(p.installed(), Some((env!("CARGO_PKG_VERSION").into(), dir.clone())));
-        assert_eq!(target(&p.link()), Some(dir.join(APP)));
-        assert_eq!(target(&p.desktop_link()), Some(dir.join(APP)));
+        assert_eq!(target(&p.link()).map(|t| low(&t)), Some(low(&dir.join(APP))));
+        assert_eq!(target(&p.desktop_link()).map(|t| low(&t)), Some(low(&dir.join(APP))));
 
         // The user removed one shortcut and added a guide of their own.
         std::fs::remove_file(p.desktop_link()).unwrap();
