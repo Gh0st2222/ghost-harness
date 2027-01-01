@@ -82,8 +82,8 @@ kbd { font: 400 0.8em var(--mono); color: var(--faint); border: 1px solid var(--
 .md { user-select: text; cursor: text; overflow-wrap: anywhere; font-size: 1.04em; line-height: 1.62; }
 .md > :first-child { margin-top: 0; }
 .md > :last-child { margin-bottom: 0; }
-.md p, .md ul, .md ol, .md table, .md blockquote { margin: 0 0 0.8em; }
-.md h1, .md h2, .md h3, .md h4 { margin: 1.4em 0 0.5em; line-height: 1.25; font-weight: 650; letter-spacing: -0.008em; }
+.md p, .md ul, .md ol, .md table, .md blockquote { margin: 0 0 0.7em; }
+.md h1, .md h2, .md h3, .md h4 { margin: 1.15em 0 0.4em; line-height: 1.25; font-weight: 650; letter-spacing: -0.008em; }
 .md h1 { font-size: 1.4em; } .md h2 { font-size: 1.22em; } .md h3, .md h4 { font-size: 1.06em; }
 .md ul, .md ol { padding-left: 1.45em; }
 .md li { margin: 0.22em 0; }
@@ -91,7 +91,7 @@ kbd { font: 400 0.8em var(--mono); color: var(--faint); border: 1px solid var(--
 .md a { color: inherit; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; cursor: pointer; }
 .md a:hover { text-decoration-color: currentColor; }
 .md strong { font-weight: 650; }
-.md :not(pre) > code { font: 0.87em var(--mono); background: var(--raise); border-radius: 5px; padding: 0.13em 0.36em; }
+.md :not(pre) > code { font: 0.87em var(--mono); background: color-mix(in srgb, var(--text) 7%, transparent); border-radius: 4px; padding: 0.08em 0.3em; }
 .md blockquote { padding-left: 1em; border-left: 2px solid var(--line-strong); color: var(--soft); }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: 1.4em 0; }
 .md .table { overflow-x: auto; margin-bottom: 0.9em; }

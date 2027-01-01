@@ -26,6 +26,10 @@
     </div>
   {/if}
   <div class="grow" data-tauri-drag-region></div>
+  {#if !app.sidebar && !app.hasPro}<button class="pill quiet" title="DeepSeek V4.1 Flash 1214 included, from $20" onclick={() => (app.plans = true)}><Icon name="bolt" size={13} />Ghost Pro</button>{/if}
+  {#if app.update.found}{@const u = app.update}
+    <button class="pill" class:bad={u.error} onclick={() => (app.dialog = 'update')}><Icon name={u.error ? 'warn' : 'down'} size={13} />{u.doing === 'loading' ? `Downloading ${Math.round((100 * u.done) / (u.found!.size || 1))}%` : u.doing === 'waiting' ? 'Updates at a safe point' : u.error ? 'The update didn’t work' : `Update to ${u.found!.version}`}</button>
+  {/if}
   {#if app.meta}
     <button class="icon" class:on={app.stage} onclick={() => app.showStage(app.stage ? null : 'changes')} aria-label="Side pane" title="Side pane (Ctrl+J)"><Icon name="stage" /></button>
   {/if}
@@ -44,6 +48,9 @@
   .copy :global(svg) { vertical-align: -1px; margin-right: 5px; }
   .name button { color: var(--faint); flex: none; max-width: 180px; }
   .name button:hover { color: var(--text); }
+  .pill { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 11px 0 8px; margin-right: 6px; border-radius: 13px; flex: none; background: var(--light); color: #0d1f19; font-weight: 600; font-size: 0.93em; }
+  :global([data-theme='paper']) .pill { color: #fff; } .pill:hover { filter: brightness(1.07); }
+  .pill.quiet { background: none; border: 1px solid var(--line-strong); color: var(--soft); } .pill.quiet:hover { color: var(--text); } .pill.bad { background: none; border: 1px solid var(--warn); color: var(--warn); }
   .ctl { display: flex; align-self: stretch; margin-left: 6px; }
   .ctl button { width: 44px; display: grid; place-items: center; color: var(--soft); }
   .ctl button:hover { background: var(--hover); color: var(--text); }

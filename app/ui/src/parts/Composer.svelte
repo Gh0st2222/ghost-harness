@@ -291,7 +291,7 @@
     {#if app.meta && app.meta.context > 0}
       <span class="use" title={`${tokens(app.meta.context)} tokens in this conversation. It is condensed at ${tokens(limit)}.${app.meta.total.cost > 0 ? `\nThis session cost about ${money(app.meta.total.cost)}.` : ''}${(model?.factor ?? 1) > 1 ? `\nBusy hours: prices are ${model!.factor} times higher right now.` : ''}`}>
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" /><circle class="f" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="{Math.max(2, full * 100)} 100" /></svg>
-        {app.meta.total.cost > 0 ? money(app.meta.total.cost) : `${Math.round(full * 100)}%`}
+        {Math.round(full * 100)}%
       </span>
     {/if}
     {#if live.running && !live.winding}
@@ -306,16 +306,16 @@
 </div>
 
 <style>
-  .box { position: relative; border: 1px solid var(--line-strong); border-radius: 13px; background: var(--raise); padding: 11px 9px 8px 14px; transition: border-color 0.12s; }
+  .box { position: relative; border: 1px solid var(--line-strong); border-radius: 13px; background: var(--raise); padding: 10px 9px 7px 14px; transition: border-color 0.12s; }
   .box:focus-within { border-color: var(--faint); }
   .box.over { border-color: var(--light); }
   textarea { display: block; width: 100%; background: none; border: 0; padding: 0 5px 0 0; resize: none; min-height: 24px; line-height: 1.55; font-size: 1.04em; user-select: text; }
   .home textarea { min-height: 66px; }
-  .bar { display: flex; align-items: center; gap: 2px; margin: 8px 0 0 -7px; }
+  .bar { display: flex; align-items: center; gap: 2px; margin: 6px 0 0 -7px; }
   .bar :global(.pick) { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 8px; border-radius: 7px; color: var(--soft); }
   .bar :global(.pick:hover), .bar :global(.pick.open) { background: var(--hover); color: var(--text); }
   .bar :global(.pick.full) { color: var(--warn); }
-  .bar :global(.model) { min-width: 0; max-width: 190px; } @media (max-width: 640px) { .bar :global(.model) { display: none; } }
+  .bar :global(.model) { min-width: 0; max-width: 240px; } @media (max-width: 640px) { .bar :global(.model) { display: none; } }
   .bar .sleep { white-space: nowrap; }
   .goal { padding: 6px 7px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line); } .goal label { display: block; margin: 0 2px 5px; } .goal input { width: 100%; }
   .own { display: flex; align-items: center; gap: 9px; margin-top: 5px; padding: 8px 4px 4px 9px; border-top: 1px solid var(--line); } .own label { white-space: nowrap; }

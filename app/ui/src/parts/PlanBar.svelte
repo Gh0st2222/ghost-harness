@@ -5,8 +5,9 @@
   import Icon from './Icon.svelte';
   import Score from './Score.svelte';
   let { spent }: { spent: number } = $props();
-  // Open by default, unless there is little room. What the user chooses is kept.
-  let open = $state(localStorage.plan ? localStorage.plan === 'open' : innerHeight > 640);
+  // One line, so the chat has the room. What the user chooses is kept.
+  let open = $state(localStorage.plan === 'open');
+  let wide = $state(0);
   const live = $derived(app.now);
   const jobs = $derived(live.processes.filter(busy));
   const plan = $derived(app.meta?.plan ?? []);
@@ -52,7 +53,7 @@
 {/snippet}
 
 {#if show || live.running || jobs.length}
-  <div class="bar" class:open>
+  <div class="bar" class:open bind:clientWidth={wide}>
     <div class="head">
       {#if show}
         <button class="grow" onclick={() => ((open = !open), (localStorage.plan = open ? 'open' : 'closed'))} aria-expanded={open}>
@@ -62,10 +63,11 @@
           <span class="c" class:open><Icon name="right" size={13} /></span>
         </button>
       {:else}<span class="grow quiet cut doing" title={now2?.about || undefined}>{#if live.running}{what}{#if age >= 4000}<span class="for">{span(age)}</span>{/if}{/if}</span>{/if}
-      {#if jobs.length}<button class="quiet jobs" title={jobs.map((p) => p.about || p.command).join('\n')} onclick={() => ((app.job = jobs.at(-1)!.id), app.showStage('jobs'))}>{jobs.length} running in the background</button>{/if}
+      {#if show && live.running && wide > 560}<span class="quiet doing beside" title={now2?.about || undefined}><span class="cut">{what}</span>{#if age >= 4000}<span class="for">{span(age)}</span>{/if}</span>{/if}
+      {#if jobs.length}<button class="quiet jobs" title={jobs.map((p) => p.about || p.command).join('\n')} onclick={() => ((app.job = jobs.at(-1)!.id), app.showStage('jobs'))}>{jobs.length} {wide > 700 ? 'running ' : ''}in the background</button>{/if}
       {#if live.running}<button class="time" title="See where the time went" aria-expanded={app.hours} onclick={() => (app.hours = !app.hours)}>{span(Math.max(1000, spent))}</button>{/if}
     </div>
-    {#if show && live.running}<div class="line doing quiet" title={now2?.about || undefined}><span class="cut">{what}</span>{#if age >= 4000}<span class="for">{span(age)}</span>{/if}</div>{/if}
+    {#if show && live.running && wide <= 560}<div class="line doing quiet" title={now2?.about || undefined}><span class="cut">{what}</span>{#if age >= 4000}<span class="for">{span(age)}</span>{/if}</div>{/if}
     {#if open && show}
       {#if road.length}
         <ol class="road">
@@ -80,8 +82,8 @@
 
 <style>
   .bar { margin: 0 12px; border: 1px solid var(--line); border-bottom: 0; border-radius: 10px 10px 0 0; background: var(--side); }
-  .head { display: flex; align-items: center; gap: 14px; padding: 0 13px; min-height: 35px; }
-  .head button { display: flex; align-items: center; gap: 10px; min-height: 35px; }
+  .head { display: flex; align-items: center; gap: 14px; padding: 0 13px; min-height: 32px; }
+  .head button { display: flex; align-items: center; gap: 10px; min-height: 32px; } .beside { display: flex; align-items: baseline; flex: 0 1 auto; max-width: 42%; } .beside .cut { min-width: 0; }
   .doing { min-width: 0; } .for { margin-left: 10px; color: var(--soft); flex: none; } .time:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
   .line { display: flex; align-items: baseline; padding: 0 13px 8px; min-width: 0; } .line .cut { min-width: 0; }
   .dots { display: flex; gap: 4px; flex: none; }
@@ -91,7 +93,7 @@
   .n, .time, .quiet { color: var(--faint); font-size: 0.93em; font-variant-numeric: tabular-nums; flex: none; }
   .quiet.grow { flex: 1; } .jobs:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
   .c { display: grid; color: var(--faint); transform: rotate(-90deg); transition: transform 0.14s; } .c.open { transform: rotate(90deg); }
-  ol { list-style: none; margin: 0; padding: 2px 13px 12px; display: grid; gap: 5px; max-height: 240px; overflow-y: auto; }
+  ol { list-style: none; margin: 0; padding: 2px 13px 12px; display: grid; gap: 5px; max-height: min(240px, 30vh); overflow-y: auto; }
   li.fresh { animation: lit 2.4s ease-out; }
   @keyframes lit { 0%, 35% { background: var(--light-wash); box-shadow: 0 0 0 4px var(--light-wash); } }
   li { border-radius: 4px; display: flex; gap: 10px; align-items: baseline; color: var(--soft); }

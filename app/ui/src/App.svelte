@@ -97,13 +97,6 @@
     {/if}
     <div class="work">
       <Titlebar {toggleSide} />
-      {#if !app.services.some((s) => s.id === 'ghostpro' && s.connected)}
-        <div class="promo" aria-label="Ghost Pro">
-          <span class="spark" aria-hidden="true"><Icon name="bolt" size={14} /></span>
-          <span class="copy"><b>Ghost Pro</b> — DeepSeek V4.1 Flash 1214 included, about $110+ of AI a month, from $20.</span>
-          <button class="btn main small" onclick={() => (app.plans = true)}>See plans</button>
-        </div>
-      {/if}
       <div class="panes">
         <Chat />
         {#if app.stage && app.meta}
@@ -146,11 +139,6 @@
 <style>
   .shell { display: flex; height: 100%; }
   .work { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
-  .promo { display: flex; align-items: center; gap: 10px; flex: none; margin: 10px 12px 0; padding: 6px 6px 6px 9px; border: 1px solid var(--line-strong); border-radius: 12px; background: linear-gradient(90deg, var(--light-wash), transparent 72%), var(--raise); }
-  .promo .spark { width: 25px; height: 25px; border-radius: 7px; display: grid; place-items: center; flex: none; background: var(--light); color: var(--side); }
-  .promo .copy { flex: 1; min-width: 0; color: var(--soft); font-size: 0.93em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .promo .copy b { color: var(--text); font-weight: 600; }
-  .promo .btn { height: 28px; padding: 0 11px; }
   .panes { flex: 1; min-height: 0; display: flex; position: relative; }
   .panes > :global(.chat) { flex: 1; min-width: 0; }
   .panes > :global(.stage) { width: calc(var(--wide) * 100%); flex: none; }
@@ -161,7 +149,8 @@
   .veil { position: fixed; inset: 0; z-index: 19; background: rgb(0 0 0 / 0.4); }
   .zoom { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 28px; background: rgb(0 0 0 / 0.82); }
   .zoom img { min-height: 0; max-width: 100%; border-radius: 6px; } .zoom div { display: flex; align-items: center; gap: 8px; } .zoom span { min-width: 62px; text-align: center; color: #cfd6d3; font-variant-numeric: tabular-nums; } .zoom .btn { background: var(--float); }
-  .toast { position: fixed; left: 50%; top: 50px; transform: translateX(-50%); z-index: 80; display: flex; align-items: flex-start; gap: 8px; max-width: min(620px, calc(100vw - 32px)); padding: 7px 7px 7px 15px; background: var(--float); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow); }
+  .toast { position: fixed; right: 14px; top: 48px; z-index: 80; display: flex; align-items: flex-start; gap: 8px; max-width: min(420px, calc(100vw - 32px)); animation: rise 0.18s ease-out; padding: 7px 7px 7px 15px; background: var(--float); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow); }
+  @keyframes rise { from { opacity: 0; transform: translateY(-6px); } }
   .toast span { padding: 4px 0; overflow-wrap: anywhere; }
   .toast.bad { border-color: var(--danger); }
 </style>

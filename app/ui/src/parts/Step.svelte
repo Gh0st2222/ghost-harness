@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Call, Problem, ToolEntry } from '../lib/types';
   import { app, many, span } from '../lib/store.svelte';
-  import { args, label } from '../lib/steps';
+  import { args, label, near } from '../lib/steps';
   import { highlight, render } from '../lib/md';
   import Diff from './Diff.svelte';
   import Icon from './Icon.svelte';
@@ -11,6 +11,7 @@
   const running = $derived(!result && live.running && !!live.active[call.id]);
   const a = $derived(args(call));
   const l = $derived(label(call.name, a, result, result ? !!result.view?.skipped : live.running, seen));
+  const what = $derived(['read', 'edit', 'write'].includes(call.name) ? near(l.what, app.meta?.project) : l.what);
   const refused = $derived(result?.view?.refused);
   let open = $state(false);
   const out = $derived(result?.output ?? live.output[call.id] ?? '');
@@ -27,7 +28,7 @@
   <div class="top"><button class="line" onclick={() => (open = !open)} aria-expanded={open}>
     <span class="i"><Icon name={l.icon} size={15} /></span>
     <span class="verb">{l.verb}</span>
-    {#if l.what}<span class="what cut" class:mono={l.code}>{l.what}</span>{/if}
+    {#if what}<span class="what cut" class:mono={l.code} title={l.what}>{what}</span>{/if}
     {#if v?.patch != null && result?.ok}<span class="mono n"><i class="a">+{v.added}</i> <i class="d">−{v.removed}</i></span>{/if}
     {#if call.name === 'search' && v?.read}<span class="note plain">{many(v.read, 'page')} read</span>{/if}
     {#if errors.length}<span class="note">{many(errors.length, 'new error')}</span>{/if}
@@ -78,11 +79,11 @@
   .top { display: flex; align-items: center; gap: 6px; } .top .line { flex: 1; min-width: 0; }
   /* Only for commands that take a while. */
   .aside { animation: appear 0.2s 4s both; } @keyframes appear { from { opacity: 0; visibility: hidden; } }
-  .line { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 29px; padding: 2px 8px 2px 6px; margin-left: -6px; border-radius: 6px; color: var(--soft); }
+  .line { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 26px; padding: 1px 8px 1px 6px; margin-left: -6px; border-radius: 6px; color: var(--soft); }
   .line:hover { background: var(--hover); color: var(--text); }
   .i { color: var(--faint); display: grid; flex: none; }
   .verb { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .what { color: var(--text); min-width: 0; }
+  .what { color: var(--soft); min-width: 0; } .line:hover .what { color: var(--text); }
   .n i { font-style: normal; } .a { color: var(--add); } .d { color: var(--del); }
   .n { flex: none; }
   .note { color: var(--danger); font-size: 0.92em; flex: none; } .note.plain { color: var(--faint); }

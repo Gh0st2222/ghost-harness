@@ -3,11 +3,16 @@
   import Connect from './Connect.svelte';
   import Icon from './Icon.svelte';
   import ModelPick from './ModelPick.svelte';
+  import Storage from './Storage.svelte';
   import type { AccountView, ProMe } from '../lib/types';
   const s = $derived(app.settings);
   const u = $derived(app.update);
+  /** What belongs together stands together. */
   const parts = [
-    ['account', 'Account'], ['agent', 'Agent'], ['look', 'Appearance'], ['rights', 'Permissions'], ['guides', 'Guides'], ['memory', 'Memory'], ['copy', 'Second copy'], ['servers', 'MCP servers'], ['keys', 'Shortcuts'],
+    [['account', 'Models and accounts'], ['look', 'General'], ['updates', 'Updates']],
+    [['agent', 'How Ghost works'], ['computer', 'Browser and apps'], ['rights', 'Permissions']],
+    [['memory', 'Memory'], ['guides', 'Guides'], ['servers', 'MCP servers']],
+    [['storage', 'Storage'], ['copy', 'Second copy'], ['keys', 'Shortcuts']],
   ];
   const save = () => app.save();
   const c = $derived(app.spare);
@@ -32,6 +37,8 @@
   /** The signed-in Pro account, when there is one. */
   let acct = $state<AccountView | null>(null);
   let pair = $state('');
+  /** The browser Ghost would copy, and whether its sign-ins come along. */
+  let br = $state<{ name: string; signed: boolean } | null>(null);
   let mcpBad = $state('');
   let status = $state<any[] | null>(null);
   const pct = (used: number, limit: number) => (limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0);
@@ -60,6 +67,7 @@
       app.do<ProMe | null>('pro_status', { force: true }).then((x) => (pro = x ?? null));
       app.do<AccountView | null>('account_status').then((x) => { acct = x ?? null; app.acct = x ?? null; });
     }
+    if (app.section === 'computer' && !br) app.do<typeof br>('your_browser').then((x) => (br = x ?? null));
     if (app.section === 'servers' && !status) app.do<any[]>('mcp_status').then((x) => (status = x ?? []));
   });
   async function saveMcp() {
@@ -108,7 +116,7 @@
   <div class="float card" role="dialog" aria-label="Settings">
     <nav>
       <h1>Settings</h1>
-      {#each parts as [id, name]}<button class="row" class:on={app.section === id} onclick={() => (app.section = id)}>{name}</button>{/each}
+      {#each parts as group}<div>{#each group as [id, name]}<button class="row" class:on={app.section === id} onclick={() => (app.section = id)}><span class="grow">{name}</span>{#if id === 'updates' && u.found}<i class="new" title="A new version is out"></i>{/if}</button>{/each}</div>{/each}
       <span class="grow"></span><small>Ghost {app.version}</small>
     </nav>
     <button class="icon close" use:grab aria-label="Close settings" onclick={() => (app.dialog = null)}><Icon name="close" /></button>
@@ -137,23 +145,25 @@
         <h2>New sessions start with</h2>
         <div class="opt"><span class="grow"><b>Freedom</b><small>{modes.find((m) => m.id === s.mode)!.about}</small></span>{@render seg(modes.map((m) => [m.id, m.name === 'Full access' ? 'Full' : m.name]), s.mode, (v) => (s.mode = v as any))}</div>
         <div class="opt"><span class="grow"><b>Thinking</b><small>How long it thinks before acting</small></span>{@render seg(['low', 'high', 'max'].map((x) => [x, effortNames[x]] as [string, string]), nearest(['low', 'high', 'max'], s.effort), (v) => (s.effort = v))}</div>
-        <h2>While it works</h2>
+        <h2>Checking its work</h2>
         {@render toggle('Last check', 'Before it finishes work it hasn’t tested, Ghost shows the model your request again and asks it to check', s.final_check, (v) => (s.final_check = v))}
         {@render toggle('Look for errors after edits', 'Tells the model right away when an edit breaks the code. TypeScript is also checked for type errors, with the compiler of the project', s.code_check, (v) => (s.code_check = v))}
+        {@render toggle('Review before pushing', 'A second pair of eyes reads the changes before they go to GitHub and tells Ghost what it found. Takes a few minutes and costs a few cents each time', s.push_review, (v) => (s.push_review = v))}
+        <h2>Searching the web</h2>
         {@render toggle('Web search', 'Free. Ghost asks several sources, such as DuckDuckGo, Stack Overflow and Microsoft Learn, and reads the best pages', s.web_search, (v) => (s.web_search = v))}
         {#if s.web_search && s.connected.some((c) => c === 'go' || c === 'zen')}{@render toggle('Paid search as a reserve', 'When DuckDuckGo pauses Ghost or finds nothing, it also asks OpenCode’s search, at $0.01 each. Has to be switched on in the OpenCode Console too', s.paid_search, (v) => (s.paid_search = v))}{/if}
-        {@render toggle('A screen of its own', 'Programs Ghost starts open where you don’t see them, so they can’t cover your work or take your mouse. Watch them in the Window tab', s.hidden_screen, (v) => (s.hidden_screen = v))}
-        {@render toggle('Keep the computer awake', 'Windows doesn’t go to sleep while Ghost works. The screen may still turn off', s.keep_awake, (v) => (s.keep_awake = v))}
-        {@render toggle('Notifications', 'When it finishes or needs you and the window is in the background. Short questions can be answered right there', s.notify, (v) => (s.notify = v))}
-        {#if s.notify}<div class="opt sub"><span class="grow"><small>See one, to check that Windows lets them through</small></span><button class="btn small" onclick={() => app.do('try_notice')}>Show one</button></div>
-        {@render toggle('Tell me when it goes in circles', 'When its score stands still for hours, or many commits finish nothing. Ghost is told first and decides what to do. You hear of it when that didn’t help', s.score_notice, (v) => (s.score_notice = v))}{/if}
+        <h2>Limits</h2>
         <label class="opt"><span class="grow"><b>Condense at</b><small>Conversation length at which old messages become notes, in tokens. Smaller costs less, larger remembers more detail</small></span><input class="field num" type="number" min="40000" max="800000" step="10000" bind:value={s.compact_at} onchange={save} /></label>
         <label class="opt"><span class="grow"><b>Command time limit</b><small>Seconds, unless the agent sets its own</small></span><input class="field num" type="number" min="10" max="1800" step="10" bind:value={s.shell_timeout} onchange={save} /></label>
-        <label class="opt"><span class="grow"><b>Keep undo for</b><small>Days after a session was last used. Pinned sessions keep it for good. Older undo data is deleted to save disk space</small></span><input class="field num" type="number" min="1" max="3650" bind:value={s.undo_days} onchange={save} /></label>
-        <h2>New versions</h2>
-        {@render toggle('Look for new versions', 'Asks Ghost’s page on GitHub when it starts and twice a day. Nothing is installed until you say so', s.updates, (v) => (s.updates = v))}
-        <div class="opt sub"><span class="grow"><small aria-live="polite">{#if u.doing === 'looking'}Asking GitHub…{:else if u.error}{u.error}{:else if u.found}Ghost {u.found.version} is out. You have {app.version}{:else if u.looked}You have {app.version}, the newest version{:else}You have {app.version}{/if}</small></span>
-          {#if u.found}<button class="btn small" onclick={() => (app.dialog = 'update')}>Show it</button>{:else}<button class="btn small" disabled={u.doing === 'looking'} onclick={() => app.do('update_look')}>Look now</button>{/if}</div>
+      {:else if app.section === 'computer'}
+        <h2>Browser</h2>
+        {@render toggle('Use your browser', 'Ghost opens a second, hidden copy of the browser you use most, so pages look and behave as they do for you. Yours stays untouched. Switched off, it uses a plain one of its own', s.your_browser, (v) => (s.your_browser = v))}
+        {#if s.your_browser && br}<div class="opt sub"><span class="grow"><small>{#if br.name}{br.name}. {br.signed ? 'Ghost is signed in wherever you are. Saved passwords are not copied' : `${br.name} protects its sign-ins, so sign in once in Ghost’s copy where it needs that: the Browser tab shows it`}{:else}None was found, so Ghost uses its own{/if}</small></span></div>{/if}
+        <h2>Programs</h2>
+        {@render toggle('A screen of its own', 'Programs Ghost starts open where you don’t see them, so they can’t cover your work or take your mouse. Watch them in the Window tab', s.hidden_screen, (v) => (s.hidden_screen = v))}
+        {@render toggle('Lend the real mouse without asking', 'For the few apps that ignore background input. Ghost waits until you pause, acts for a moment and puts your pointer back', s.real_input, (v) => (s.real_input = v))}
+        <h2>Apps it may use without asking</h2>
+        {#each s.allowed_apps as a}<div class="opt"><span class="grow mono">{a}</span><button class="btn small quiet" onclick={() => ((s.allowed_apps = s.allowed_apps.filter((x) => x !== a)), save())}>Remove</button></div>{:else}<p>None. Ghost asks the first time it wants to use an app. Password managers and Windows security screens are always off limits.</p>{/each}
       {:else if app.section === 'look'}
         <h2>Theme</h2>
         <div class="themes">
@@ -163,11 +173,12 @@
         </div>
         <h2>Text</h2>
         <div class="opt"><span class="grow"><b>Size</b></span>{@render seg([['13', 'Small'], ['14', 'Normal'], ['15', 'Large'], ['17', 'Larger']], String(s.text_size), (v) => (s.text_size = +v))}</div>
+        <h2>While it works</h2>
+        {@render toggle('Keep the computer awake', 'Windows doesn’t go to sleep while Ghost works. The screen may still turn off', s.keep_awake, (v) => (s.keep_awake = v))}
+        {@render toggle('Notifications', 'When it finishes or needs you and the window is in the background. Short questions can be answered right there', s.notify, (v) => (s.notify = v))}
+        {#if s.notify}<div class="opt sub"><span class="grow"><small>See one, to check that Windows lets them through</small></span><button class="btn small" onclick={() => app.do('try_notice')}>Show one</button></div>
+        {@render toggle('Tell me when it goes in circles', 'When its score stands still for hours, or many commits finish nothing. Ghost is told first and decides what to do. You hear of it when that didn’t help', s.score_notice, (v) => (s.score_notice = v))}{/if}
       {:else if app.section === 'rights'}
-        <h2>Computer control</h2>
-        {@render toggle('Lend the real mouse without asking', 'For the few apps that ignore background input. Ghost waits until you pause, acts for a moment and puts your pointer back', s.real_input, (v) => (s.real_input = v))}
-        <h2>Apps it may use without asking</h2>
-        {#each s.allowed_apps as a}<div class="opt"><span class="grow mono">{a}</span><button class="btn small quiet" onclick={() => ((s.allowed_apps = s.allowed_apps.filter((x) => x !== a)), save())}>Remove</button></div>{:else}<p>None. Ghost asks the first time it wants to use an app. Password managers and Windows security screens are always off limits.</p>{/each}
         <h2>Commands it may run without asking</h2>
         {#each rules as r}<div class="opt"><span class="grow"><span class="mono">{r.c}</span><small>{r.p === '*' ? 'everywhere' : base(r.p)}</small></span><button class="btn small quiet" onclick={() => dropRule(r.p, r.c)}>Remove</button></div>{:else}<p>None beyond what the chosen mode allows.</p>{/each}
         <h2>MCP tools it may use without asking</h2>
@@ -185,6 +196,19 @@
         {#if user !== null}<textarea class="field" rows="7" bind:value={user} onchange={() => app.do('save_memory', { project: null, text: user })} placeholder="Nothing saved yet"></textarea>{/if}
         {#if where}<h2>About {base(where)}</h2>
         {#if proj !== null}<textarea class="field" rows="7" bind:value={proj} onchange={() => app.do('save_memory', { project: where, text: proj })} placeholder="Nothing saved yet"></textarea>{/if}{/if}
+      {:else if app.section === 'updates'}
+        <div class="ver"><b>Ghost {app.version}</b>
+          <small aria-live="polite" class:bad={!!u.error}>{#if u.doing === 'looking'}Asking GitHub…{:else if u.error}{u.error}{:else if u.found}{u.found.version} is out{:else if u.looked}This is the newest version{:else}Not checked yet{/if}</small>
+          {#if u.found}<button class="btn main" onclick={() => (app.dialog = 'update')}>Update to {u.found.version}</button>{:else}<button class="btn" disabled={u.doing === 'looking'} onclick={() => app.do('update_look')}>Look now</button>{/if}</div>
+        {@render toggle('Look for new versions', 'Asks Ghost’s page on GitHub when it starts and twice a day. Nothing is installed until you say so', s.updates, (v) => (s.updates = v))}
+        <h2>More</h2>
+        <div class="opt"><span class="grow"><b>What changed</b><small>Every version with its notes, on GitHub</small></span><button class="btn small" onclick={() => app.do('open_link', { url: 'https://github.com/Gh0st2222/ghost-harness/releases' })}>Open</button></div>
+        <div class="opt"><span class="grow"><b>Report a problem</b><small>On GitHub, where others can find the answer too</small></span><button class="btn small" onclick={() => app.do('open_link', { url: 'https://github.com/Gh0st2222/ghost-harness/issues' })}>Open</button></div>
+      {:else if app.section === 'storage'}
+        <Storage />
+        <h2>Cleaning up by itself</h2>
+        {@render toggle('Tidy up after Rust builds', 'Clears the compiler’s notes that weren’t used for three days, in projects Ghost works in. They only speed up a build', s.tidy, (v) => (s.tidy = v))}
+        <label class="opt"><span class="grow"><b>Keep undo for</b><small>Days after a session was last used. Pinned sessions keep it for good. Older undo data is deleted to save disk space</small></span><input class="field num" type="number" min="1" max="3650" bind:value={s.undo_days} onchange={save} /></label>
       {:else if app.section === 'copy'}
         <p>Ghost can keep a second copy of your projects with their Git history, your chats and its notes. If your drive breaks, you still have them. Choose a folder on another drive.</p>
         <h2>Where to</h2>
@@ -218,27 +242,28 @@
 <style>
   .veil { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgb(0 0 0 / 0.5); padding: 24px; }
   .card { position: relative; z-index: 0; width: min(860px, 100%); height: min(660px, 100%); display: flex; padding: 0; overflow: hidden; border-radius: 13px; }
-  nav { width: 188px; flex: none; padding: 17px 10px 12px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 1px; overflow-y: auto; }
+  nav { width: 200px; flex: none; padding: 17px 10px 12px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 1px; overflow-y: auto; }
   h1 { font-size: 1.14em; font-weight: 650; margin: 0 9px 12px; }
   nav .row { color: var(--soft); } nav .row.on { color: var(--text); font-weight: 600; }
-  nav small { padding: 0 9px; }
-  main { flex: 1; min-width: 0; overflow-y: auto; padding: 17px 24px 32px; user-select: text; }
+  nav small { padding: 0 9px; color: var(--faint); font-size: 0.9em; } nav div + div { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--line); } .new { width: 8px; height: 8px; border-radius: 50%; background: var(--light); flex: none; }
+  main { flex: 1; min-width: 0; overflow-y: auto; padding: 14px 26px 32px; user-select: text; }
   .close { position: absolute; right: 9px; top: 9px; z-index: 2; }
-  h2 { font: 400 0.86em var(--mono); color: var(--faint); margin: 26px -24px 8px; padding: 6px 24px; background: var(--bg); border-block: 1px solid var(--line); }
-  :global([data-theme='glass']) h2 { background: rgb(0 0 0 / 0.2); }
-  main > h2:first-child { margin-top: 28px; }
-  main > p:first-child { margin-top: 28px; }
-  .opt { display: flex; align-items: center; gap: 14px; width: 100%; padding: 9px 0; border-bottom: 1px solid var(--line); }
-  .opt:last-child { border-bottom: 0; }
-  .opt b { font-weight: 550; display: block; }
-  small { display: block; color: var(--faint); font-size: 0.93em; line-height: 1.42; overflow-wrap: anywhere; }
-  p { color: var(--soft); margin: 0 0 14px; }
+  main :global(h2) { font: 600 0.93em/1.4 var(--sans); color: var(--faint); margin: 28px 0 4px; }
+  main > :global(h2:first-child) { margin-top: 6px; }
+  main > :global(p:first-child) { margin: 4px 44px 14px 0; }
+  main :global(.opt) { display: flex; align-items: center; gap: 14px; width: 100%; padding: 9px 0; border-bottom: 1px solid var(--line); }
+  main :global(.opt:last-child) { border-bottom: 0; }
+  main :global(.opt b) { font-weight: 550; display: block; }
+  main :global(small) { display: block; color: var(--faint); font-size: 0.93em; line-height: 1.42; overflow-wrap: anywhere; }
+  main :global(p) { color: var(--soft); margin: 0 0 14px; }
   .bad { color: var(--danger); } .warn { color: var(--warn); } .gap { margin: 10px 0; overflow-wrap: anywhere; } .mono { overflow-wrap: anywhere; }
   .seg { display: flex; border: 1px solid var(--line-strong); border-radius: 7px; overflow: hidden; flex: none; }
   .seg button { height: 30px; padding: 0 11px; color: var(--soft); } .seg button + button { border-left: 1px solid var(--line); }
   .seg .on { background: var(--press); color: var(--text); font-weight: 550; }
   .spent { display: flex; gap: 40px; padding: 4px 0 8px; font-variant-numeric: tabular-nums; } .spent b { display: block; font-size: 1.35em; font-weight: 600; } .tiny { color: var(--faint); font-size: 0.93em; }
   .num { width: 112px; flex: none; }
+  .ver { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 14px; padding: 8px 44px 16px 0; border-bottom: 1px solid var(--line); } .ver b { font-size: 1.28em; font-weight: 650; } .ver small { grid-row: 2; } .ver .btn { grid-row: 1 / 3; grid-column: 2; }
+  main > :global(.drive:first-child) { margin: 6px 44px 14px 0; }
   .themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; padding: 6px 0; }
   .themes button { display: grid; gap: 7px; color: var(--soft); } .themes .on { color: var(--text); font-weight: 600; }
   .pv { height: 92px; border-radius: 9px; border: 1px solid var(--line-strong); padding: 13px; display: grid; gap: 7px; align-content: start; }
@@ -250,9 +275,9 @@
   .gh { display: flex; align-items: center; gap: 14px; margin: 24px 0 12px; color: var(--faint); white-space: nowrap; }
   textarea { user-select: text; } .btn.main { margin-top: 10px; }
   .procard { border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 12px 14px; margin: 12px 0 4px; display: flex; flex-direction: column; gap: 8px; }
-  .procard .phead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .procard .pnum b { font-size: 1.25em; } .procard .soft { color: var(--soft); } .procard .who { color: var(--soft); }
+  .procard .phead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .procard .who { color: var(--soft); }
   .pbars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; } .pbar small { display: block; color: var(--faint); font-size: 0.9em; }
   .ptrack { height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 3px 0; } .pfill { display: block; height: 100%; background: var(--add, #2fd07a); border-radius: 3px; } .phot { background: var(--danger); }
   @media (max-width: 560px) { .pbars { grid-template-columns: 1fr; } }
-  @media (max-width: 720px) { .card { flex-direction: column; } nav { width: auto; flex-direction: row; flex-wrap: wrap; border: 0; border-bottom: 1px solid var(--line); padding: 10px 44px 8px 10px; max-height: 120px; } nav h1, nav small, nav .grow { display: none; } nav .row { width: auto; } .opt { flex-wrap: wrap; } }
+  @media (max-width: 720px) { .card { flex-direction: column; } nav { width: auto; flex-direction: row; flex-wrap: wrap; border: 0; border-bottom: 1px solid var(--line); padding: 10px 44px 8px 10px; max-height: 120px; } nav h1, nav small, nav > .grow { display: none; } nav div { display: contents; } nav .row .grow { flex: none; } nav .row { width: auto; } main :global(.opt) { flex-wrap: wrap; } }
 </style>

@@ -35,7 +35,7 @@ fn e(x: impl std::fmt::Display) -> String {
 pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         boot, earlier, hours, sessions, open_session, create_session, delete_session, fork_session, export_session, search_sessions, spent, change_session, send, set_away, wind_down, stop, clear_queue, take_back, show_picture, job_output, stop_job, clear_jobs, set_aside, answer, compact, undo_note, rewind, changes, restore, repo, folder_repo, commit, push, suggest_commit, merge_copy, github, github_lists, create_pull, suggest_pull, pull, publish, copy_state, save_settings, services, connect, disconnect, models, mcp_status, extras, files,
-        read_image, load_image, watch_screen, close_hidden, release_screen, browser_input, browser_open, browser_window, browser_size, browser_console, local_pages, open_term, write_term, resize_term, close_term, open_path, open_file, recorded, uploads, set_auto_push, spare, set_spare, copy_now, open_link, try_notice, update_now, update_look, update_go, update_cancel, memory, save_memory, ready, quit,
+        read_image, load_image, watch_screen, close_hidden, release_screen, browser_input, browser_open, browser_window, browser_size, browser_console, local_pages, open_term, write_term, resize_term, close_term, open_path, open_file, recorded, uploads, set_auto_push, spare, set_spare, copy_now, disk, disk_projects, disk_project, disk_clear, your_browser, open_link, try_notice, update_now, update_look, update_go, update_cancel, memory, save_memory, ready, quit,
         pro_begin, pro_poll, pro_pair_begin, pro_pair_redeem, pro_status, pro_plans, pro_portal, pro_revoke, pro_disconnect,
         account_status, account_start, account_poll, account_checkout, account_logout, account_avatar
     ]
@@ -706,6 +706,45 @@ async fn open_file(app: AppHandle, id: String, path: String) -> Res<&'static str
 #[tauri::command]
 async fn recorded(app: State<'_, App>, id: String, blob: String) -> Res<String> {
     app.engine.recorded(&id, &blob).await.map_err(e)
+}
+
+/// Free space, and what Ghost itself takes.
+#[tauri::command]
+async fn disk(app: State<'_, App>) -> Res<Value> {
+    use ghost_core::disk;
+    let projects = app.engine.known_projects();
+    tokio::task::spawn_blocking(move || {
+        let mut names: Vec<String> = std::iter::once(ghost_core::util::home().to_string_lossy().to_string()).chain(projects).filter(|p| p.as_bytes().get(1) == Some(&b':')).map(|p| p[..2].to_uppercase()).collect();
+        names.sort();
+        names.dedup();
+        let drives: Vec<Value> = names.into_iter().filter_map(|n| disk::room(Path::new(&format!("{n}\\"))).map(|(free, total)| json!({"name": n, "free": free, "total": total}))).collect();
+        json!({"drives": drives, "own": disk::own()})
+    }).await.map_err(e)
+}
+
+#[tauri::command]
+async fn disk_projects(app: State<'_, App>) -> Res<Vec<String>> {
+    Ok(app.engine.known_projects())
+}
+
+#[tauri::command]
+async fn disk_project(path: String) -> Res<ghost_core::disk::Report> {
+    Ok(ghost_core::disk::report(path.into()).await)
+}
+
+/// Deletes what the user chose in the settings. Only what can be made again is accepted.
+#[tauri::command]
+async fn disk_clear(app: State<'_, App>, path: String) -> Res<u64> {
+    if path == "own:cache" {
+        return tokio::task::spawn_blocking(ghost_core::disk::clear_cache).await.map_err(e)?;
+    }
+    ghost_core::disk::clear(Path::new(&path), &app.engine.known_projects()).await
+}
+
+/// The browser a copy is made of.
+#[tauri::command]
+async fn your_browser() -> Res<Value> {
+    Ok(json!({"name": "", "signed": false}))
 }
 
 /// How the second copy stands.

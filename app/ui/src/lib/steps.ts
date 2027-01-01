@@ -28,6 +28,14 @@ export function named(list: string, n: unknown): string {
   return line?.match(/"([^"]+)"/)?.[1] ?? '';
 }
 
+/** A path as somebody would say it: from the project on, and only its end when it's long. */
+export function near(path: string, project = ''): string {
+  const p = path.replaceAll('/', '\\'), root = project.replaceAll('/', '\\').replace(/\\$/, '');
+  const at = root && p.toLowerCase().startsWith(root.toLowerCase() + '\\') ? p.slice(root.length + 1) : p;
+  const parts = at.split('\\').filter(Boolean);
+  return parts.length > 3 ? `…\\${parts.slice(-2).join('\\')}` : at;
+}
+
 export function label(name: string, a: any, r?: ToolEntry, running = false, seen = ''): Label {
   const t = (done: string, doing: string) => (running ? doing : done);
   const spot = a.element ? named(seen, a.element) || 'a control' : a.x != null ? `at ${a.x}, ${a.y}` : '';

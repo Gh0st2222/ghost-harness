@@ -84,6 +84,7 @@ class Store {
   spare = $state<Spare>({ busy: false, at: 0, error: '', place: '', same_disk: [] });
   update = $state<Update>({ doing: '', found: null, done: 0, error: '', looked: 0, installed: false });
   section = $state('account');
+  readonly hasPro = $derived(this.services.some((s) => s.id === 'ghostpro' && s.connected));
   /** Background commands in all sessions, asked for when the app is about to close. */
   jobs = $state(0);
   /** The background command to show first. */

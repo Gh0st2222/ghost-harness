@@ -102,8 +102,12 @@
   </div>
   {#each app.uploads.filter((u) => u.error && u.who !== 'later') as u (u.project)}<button class="row foot new failed" title={u.error} onclick={() => app.showUpload(u.project)}><i></i><span class="grow cut">{base(u.project)} isn’t being pushed</span></button>{/each}
   {#if app.spare.error && app.settings.copy_to}<button class="row foot new failed" title={app.spare.error} onclick={() => ((app.section = 'copy'), (app.dialog = 'settings'))}><i></i><span class="grow">The second copy didn’t work</span></button>{/if}
-  {#if app.update.found}{@const u = app.update}
-    <button class="row foot new" onclick={() => (app.dialog = 'update')}><i></i><span class="grow">{u.doing === 'loading' ? `Downloading ${u.found!.version}` : u.doing === 'waiting' ? 'Updates at a safe point' : u.error ? 'The update didn’t work' : `Ghost ${u.found!.version} is out`}</span>{#if u.doing === 'loading'}<small>{Math.round((u.done / u.found!.size) * 100)}%</small>{/if}</button>
+  {#if !app.hasPro}
+    <button class="promo" aria-label="Ghost Pro" onclick={() => (app.plans = true)}>
+      <span class="spark" aria-hidden="true"><Icon name="bolt" size={13} /></span>
+      <span class="grow"><b>Ghost Pro</b><small>DeepSeek V4.1 Flash 1214 included, about $110+ of AI a month, from $20</small></span>
+      <span class="go">See plans</span>
+    </button>
   {/if}
   {#if app.acct}
     {@const u = app.acct.user}
@@ -151,6 +155,10 @@
   .foot { width: auto; margin: 6px 8px 8px; flex: none; }
   .new { margin-bottom: 0; } .new i { width: 8px; height: 8px; margin: 0 4px; border-radius: 50%; background: var(--light); flex: none; } .new + .foot { margin-top: 2px; } .failed i { background: var(--warn); }
   .foot :global(svg) { color: var(--soft); }
+  .promo { display: grid; grid-template-columns: auto 1fr; gap: 2px 9px; flex: none; margin: 6px 8px 0; padding: 9px 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: linear-gradient(160deg, var(--light-wash), transparent 70%), var(--raise); }
+  .promo:hover { border-color: var(--faint); }
+  .spark { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; background: var(--light); color: #0d1f19; } .promo b { display: block; line-height: 22px; font-size: 1em; }
+  .promo small { line-height: 1.38; } .promo .go { grid-column: 2; font-weight: 550; font-size: 0.93em; } .promo:hover .go { text-decoration: underline; text-underline-offset: 3px; }
   /* Who is signed in: their picture, username and e-mail, with Sign out. Sits above Settings, like the way out. */
   .me { display: flex; align-items: center; gap: 9px; flex: none; margin: 6px 8px 2px; padding: 5px 5px 5px 7px; border: 1px solid var(--line); border-radius: 9px; background: var(--raise); }
   .me:hover { border-color: var(--line-strong); }

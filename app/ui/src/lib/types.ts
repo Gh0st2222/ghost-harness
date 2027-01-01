@@ -2,8 +2,11 @@ export type Mode = 'plan' | 'ask' | 'auto' | 'full';
 export interface Settings {
   provider: string; connected: string[]; own: Omit<Service, 'connected' | 'own'>[]; model: string; effort: string; mode: Mode; theme: string; text_size: number; notify: boolean; score_notice: boolean; updates: boolean; copy_to: string; auto_push: string[]; copy_id: string; web_search: boolean; paid_search: boolean;
   final_check: boolean; code_check: boolean; keep_awake: boolean; real_input: boolean; hidden_screen: boolean; compact_at: number; shell_timeout: number; allowed_apps: string[]; allowed_commands: Record<string, string[]>;
-  mcp: Record<string, unknown>; allowed_tools: Record<string, string[]>; undo_days: number; recent_projects: string[];
+  mcp: Record<string, unknown>; allowed_tools: Record<string, string[]>; undo_days: number; tidy: boolean; your_browser: boolean; push_review: boolean; recent_projects: string[];
 }
+/** Something that takes space. `kept` means Git keeps files of it. */
+export interface DiskItem { path: string; what: string; bytes: number; used: number; kept: boolean }
+export interface DiskReport { path: string; leftovers: DiskItem[]; small: number; large: DiskItem[] }
 /** Where models come from. */
 export interface Service { id: string; name: string; about: string; url: string; api: 'chat' | 'messages' | 'responses'; keys: string; keyless: boolean; connected: boolean; /** Added by the user. */ own: boolean }
 export interface Usage { input: number; cached: number; output: number; cost: number }

@@ -4,7 +4,7 @@
   import { label } from '../lib/steps';
   import { render } from '../lib/md';
   import { pictures } from '../lib/pictures';
-  import type { Call, Entry, FileStat, ToolEntry } from '../lib/types';
+  import type { Entry, FileStat, ToolEntry } from '../lib/types';
   import AskCard from './AskCard.svelte';
   import Composer from './Composer.svelte';
   import GoBack from './GoBack.svelte';
@@ -13,12 +13,12 @@
   import Icon from './Icon.svelte';
   import Pic from './Pic.svelte';
   import PlanBar from './PlanBar.svelte';
-  import Steps from './Steps.svelte';
+  import Steps, { type Item } from './Steps.svelte';
   import Thought from './Thought.svelte';
 
   /** The files that stayed open when the conversation was condensed. */
   const kept = (f: string[] = []) => (f.length ? `. Still open: ${f.slice(0, 3).map((p) => p.split('/').pop()).join(', ')}${f.length > 3 ? ` and ${f.length - 3} more` : ''}` : '');
-  type Part = { k: 'text'; id: string; text: string } | { k: 'steps'; id: string; calls: { call: Call; result?: ToolEntry; seen?: string }[] } | { k: 'thought'; id: string; text: string; ms: number } | { k: 'note'; id: string; text: string; icon: string } | { k: 'error'; id: string; text: string };
+  type Part = { k: 'text'; id: string; text: string } | { k: 'steps'; id: string; items: Item[] } | { k: 'note'; id: string; text: string; icon: string } | { k: 'error'; id: string; text: string };
   type Turn = { id: string; user?: Extract<Entry, { type: 'user' }>; parts: Part[]; end?: Extract<Entry, { type: 'turn' }>; stopped: boolean };
 
   /** A line for what Ghost told the model by itself. */
@@ -53,27 +53,20 @@
       else if (e.type === 'assistant') {
         const p = now(e.id).parts;
         if (e.stopped) t!.stopped = true;
-        if (e.reasoning.trim() && (e.think_ms > 1500 || (!e.text && !e.calls.length))) {
-          p.push({ k: 'thought', id: e.id + 'r', text: e.reasoning, ms: e.think_ms });
-        }
+        const put = (...items: Item[]) => {
+          const last = p.at(-1);
+          if (last?.k === 'steps') last.items.push(...items);
+          else if (items.length) p.push({ k: 'steps', id: items[0].id, items });
+        };
+        if (e.reasoning.trim() && (e.think_ms > 1500 || (!e.text && !e.calls.length))) put({ id: e.id + 'r', thought: e.reasoning, ms: e.think_ms });
         if (e.text.trim()) p.push({ k: 'text', id: e.id, text: e.text });
         // The road map shows the plan already. Only what Ghost wants to be measured by is a step of its own.
-        const calls = e.calls.filter((c) => c.name !== 'plan' || results.get(c.id)?.view).map((call) => {
+        put(...e.calls.filter((c) => c.name !== 'plan' || results.get(c.id)?.view).map((call) => {
           const result = results.get(call.id);
-          const c = { call, result, seen: seen[call.name] };
+          const c = { id: call.id, call, result, seen: seen[call.name] };
           if (result?.ok && (call.name === 'browser' || call.name === 'screen')) seen[call.name] = result.output;
           return c;
-        });
-        if (calls.length) {
-          // Short thoughts between steps don't break the list of steps apart.
-          let i = p.length - 1;
-          while (i >= 0 && p[i].k === 'thought') i--;
-          const last = p[i];
-          if (last?.k === 'steps') {
-            last.calls.push(...calls);
-            p.splice(i + 1);
-          } else p.push({ k: 'steps', id: e.id + 's', calls });
-        }
+        }));
       } else if (e.type === 'summary') now(e.id).parts.push({ k: 'note', id: e.id, icon: 'book', text: 'Condensed the conversation so far to make room' + kept(e.kept) });
       else if (e.type === 'error') now(e.id).parts.push({ k: 'error', id: e.id, text: e.text });
       else if (e.type === 'turn') {
@@ -164,18 +157,18 @@
             {#if t.user}
               <div class="user">
                 {#if t.user.images.length}<div class="pics">{#each t.user.images as p}<Pic path={p} />{/each}</div>{/if}
-                <div class="said select" title={new Date(t.user.ts).toLocaleString()}>{t.user.text}</div>
+                <div class="line">
+                  {#if app.back !== t.user.id && !live.running}<button class="icon tools" title="Go back to here and edit" aria-label="Go back to here and edit" onclick={() => (app.back = t.user!.id)}><Icon name="undo" size={14} /></button>{/if}
+                  <div class="said select" title={new Date(t.user.ts).toLocaleString()}>{t.user.text}</div>
+                </div>
                 {#if app.back === t.user.id && !live.running}
                   <GoBack entry={t.user.id} close={() => (app.back = '')} />
-                {:else if !live.running}
-                  <div class="tools"><button class="icon" title="Go back to here and edit" aria-label="Go back to here and edit" onclick={() => (app.back = t.user!.id)}><Icon name="undo" size={14} /></button></div>
                 {/if}
               </div>
             {/if}
             {#each t.parts as p (p.id)}
               {#if p.k === 'text'}<div class="md">{@html render(p.text)}</div>
-              {:else if p.k === 'steps'}<Steps calls={p.calls} done={!!t.end || !last || p !== t.parts.at(-1)} />
-              {:else if p.k === 'thought'}<Thought text={p.text} ms={p.ms} />
+              {:else if p.k === 'steps'}<Steps items={p.items} done={!!t.end || !last || p !== t.parts.at(-1)} />
               {:else if p.k === 'note'}<div class="note"><Icon name={p.icon} size={14} />{p.text}</div>
               {:else}<div class="error select" role="alert"><Icon name="warn" /><span>{p.text}</span>{#if last && !live.running}<button class="btn small" onclick={() => app.send('Continue from where you stopped.', [])}>Try again</button>{/if}</div>{/if}
             {/each}
@@ -216,17 +209,19 @@
 
 <style>
   .chat { display: flex; flex-direction: column; min-height: 0; position: relative; }
-  .scroll { flex: 1; overflow-y: auto; padding: 14px 26px 30px; scrollbar-gutter: stable; }
+  .scroll { flex: 1; overflow-y: auto; padding: 10px 26px 22px; scrollbar-gutter: stable; }
   .col { max-width: 760px; margin: 0 auto; }
-  article { padding-bottom: 30px; }
+  article { padding-bottom: 20px; }
   article.old { content-visibility: auto; contain-intrinsic-size: auto 300px; }
-  article > :global(*) { margin-bottom: 11px; }
-  .user { position: relative; margin: 0 0 18px; }
-  .said { background: var(--raise); border-radius: 12px; padding: 11px 15px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 340px; overflow-y: auto; font-size: 1.04em; }
-  .pics { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
-  .tools { position: absolute; right: 6px; top: 7px; opacity: 0; background: var(--raise); border-radius: 7px; }
-  .user:hover .tools, .tools:focus-within { opacity: 1; }
-  .note, .now { display: flex; align-items: center; gap: 8px; color: var(--faint); min-height: 26px; }
+  article > :global(*) { margin-bottom: 8px; }
+  .user { display: flex; flex-direction: column; align-items: flex-end; margin: 0 0 14px; }
+  .user > :global(*) { max-width: 100%; }
+  .line { display: flex; align-items: flex-start; justify-content: flex-end; gap: 4px; max-width: 86%; }
+  .said { background: var(--raise); border-radius: 14px; padding: 9px 14px; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; max-height: 320px; overflow-y: auto; font-size: 1.04em; }
+  .pics { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-bottom: 8px; }
+  .tools { opacity: 0; margin-top: 4px; }
+  .user:hover .tools, .tools:focus-visible { opacity: 1; }
+  .note, .now { display: flex; align-items: center; gap: 8px; color: var(--faint); min-height: 24px; }
   .now { color: var(--light-text); animation: breathe 2.4s steps(4) infinite; }
   /* In steps, because a smooth one makes the graphics card draw the window sixty times a second, all day. */
   @keyframes breathe { 50% { opacity: 0.45; } }
@@ -235,13 +230,13 @@
   .error { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); border-radius: var(--radius); }
   .error > :global(svg) { color: var(--danger); flex: none; margin-top: 3px; }
   .error span { flex: 1; overflow-wrap: anywhere; }
-  footer { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; color: var(--faint); font-size: 0.93em; min-height: 30px; font-variant-numeric: tabular-nums; }
+  footer { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; color: var(--faint); font-size: 0.9em; min-height: 26px; font-variant-numeric: tabular-nums; }
   .took:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; } .before { margin: 0 auto 14px; }
   .later { margin-left: -10px; }
   .wide { flex-basis: 100%; }
-  .files { color: var(--text); border: 1px solid var(--line-strong); border-radius: 7px; padding: 3px 10px; }
+  .files { color: var(--text); border: 1px solid var(--line-strong); border-radius: 7px; padding: 2px 9px; }
   .files:hover { background: var(--hover); }
   i { font-style: normal; } .a { color: var(--add); } .d { color: var(--del); }
-  .dock { padding: 0 26px 16px; position: relative; flex: none; padding-right: 37px; }
-  .down { position: absolute; left: 50%; top: -42px; background: var(--float); border: 1px solid var(--line-strong); }
+  .dock { padding: 0 26px 14px; position: relative; flex: none; padding-right: 37px; }
+  .down { position: absolute; right: 24px; top: -40px; border-radius: 50%; background: var(--float); border: 1px solid var(--line-strong); box-shadow: var(--shadow); } .down:hover:not(:disabled) { background: var(--press); }
 </style>

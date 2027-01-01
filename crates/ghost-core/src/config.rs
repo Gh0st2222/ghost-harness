@@ -83,6 +83,10 @@ pub struct Settings {
     pub undo_days: u32,
     /// Old notes of the Rust compiler are cleared in projects the agent works in.
     pub tidy: bool,
+    /// The agent's browser is a copy of the one the user uses most.
+    pub your_browser: bool,
+    /// Changes are reviewed before they are pushed.
+    pub push_review: bool,
     pub recent_projects: Vec<String>,
 }
 
@@ -119,6 +123,8 @@ impl Default for Settings {
             allowed_tools: BTreeMap::new(),
             undo_days: 30,
             tidy: true,
+            your_browser: true,
+            push_review: true,
             recent_projects: vec![],
         }
     }
