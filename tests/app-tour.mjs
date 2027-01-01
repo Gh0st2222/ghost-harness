@@ -1,7 +1,7 @@
 export default async (t) => {
   await t.size(1360, 860);
   await t.shot('01-home');
-  t.check('dark by default', (await t.js('document.documentElement.dataset.theme')) === 'graphite');
+  t.check('dark by default', (await t.js('document.documentElement.dataset.theme')) === 'blood');
   await t.type('[build] Tide clock please, one file'); await t.key('Enter');
   await t.until("document.querySelector('.step')"); await t.shot('02-working');
   await t.until("document.querySelector('.page img')", 25000); await t.shot('03-browser');
