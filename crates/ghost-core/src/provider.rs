@@ -339,9 +339,9 @@ fn pro_failure(err: &Value) -> Option<Failure> {
     let text = match kind {
         "limit_5h" | "limit_week" | "limit_month" => {
             if !message.is_empty() {
-                message.to_string()
+                crate::util::local_times(message)
             } else {
-                format!("You've reached this plan's AI limit.{}{}", if reset.is_some() { " It frees up at " } else { "" }, reset.unwrap_or(""))
+                crate::util::local_times(&format!("You've reached this plan's AI limit.{}{}", if reset.is_some() { " It frees up at " } else { "" }, reset.unwrap_or("")))
             }
         }
         "subscription_paused" => format!("Your {} subscription is paused. Check billing in Settings.", crate::services::pro_name()),
@@ -403,10 +403,10 @@ mod tests {
         let limit = serde_json::json!({"code":"limit_5h","message":"You've reached this plan's 5-hour AI limit. It frees up at 2026-12-28T17:00:00.000Z.","reset_at":"2026-12-28T17:00:00.000Z"});
         let f = super::pro_failure(&limit).unwrap();
         assert!(!f.retry && f.quirk.is_none());
-        assert!(f.text.contains("5-hour AI limit") && f.text.contains("17:00"));
+        assert!(f.text.contains("5-hour AI limit") && !f.text.contains("17:00:00.000Z"));
         // A limit without a sentence still says when it frees up.
         let bare = super::pro_failure(&serde_json::json!({"code":"limit_week","reset_at":"2027-01-02T00:00:00Z"})).unwrap();
-        assert!(bare.text.contains("weekly") == false && bare.text.contains("frees up at 2027-01-02"));
+        assert!(bare.text.contains("weekly") == false && bare.text.contains("frees up at ") && !bare.text.contains("2027-01-02T"));
         let paused = super::pro_failure(&serde_json::json!({"code":"subscription_paused"})).unwrap();
         assert_eq!(paused.text, format!("Your {} subscription is paused. Check billing in Settings.", crate::services::pro_name()));
         let out = super::pro_failure(&serde_json::json!({"code":"bad_device_token"})).unwrap();

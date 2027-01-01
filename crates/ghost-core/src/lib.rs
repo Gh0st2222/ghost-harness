@@ -19,6 +19,7 @@ pub mod keep;
 pub mod local;
 pub mod mcp;
 pub mod models;
+pub mod night;
 pub mod notes;
 pub mod pace;
 pub mod page;

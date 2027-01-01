@@ -177,6 +177,8 @@ pub struct Meta {
     pub copy: Option<crate::git::Copy>,
     /// The user is asleep, and the agent goes on until it calls `finish`.
     pub away: Option<Away>,
+    /// What the last night brought, until the user has read it.
+    pub slept: Option<crate::night::Slept>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]

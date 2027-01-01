@@ -27,6 +27,10 @@ export default async (t) => {
   t.check('on in the middle, and it still works', (await night()).includes('of $2.50') && (await night()).includes('until the clock is tested') && !(await t.js("!!document.querySelector('.menu')")) && (await t.js("!!document.querySelector('.step.running')")));
   await t.until("document.querySelector('.chat').textContent.includes('I chose oak.')"); await t.until(idle); await t.sleep(300); await t.shot('n5-report');
   t.check('it ends by itself with a report', !(await night()));
+  await t.until("document.querySelector('section.slept')");
+  t.check('a card says what the night brought: ' + (await t.js("document.querySelector('section.slept').textContent")), (await t.js("document.querySelector('section.slept').textContent")).includes('While you slept'));
+  await t.shot('n8-card'); await t.click('Got it', 'section.slept button'); await t.sleep(200);
+  t.check('and goes when it was read', !(await t.js("!!document.querySelector('section.slept')")));
   t.check('nothing was called refused by the user', !(await all()).includes('you refused'));
 
   // Switched on when nothing runs, it starts by itself, and stops when it gets nowhere.

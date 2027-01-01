@@ -195,7 +195,7 @@ pub fn save_saved(view: Option<&AccountView>) {
     let _ = std::fs::create_dir_all(home());
     match view {
         Some(v) => {
-            let _ = std::fs::write(&path, serde_json::to_vec(v).unwrap_or_default());
+            let _ = crate::config::write_atomic(&path, &serde_json::to_vec(v).unwrap_or_default());
         }
         None => {
             let _ = std::fs::remove_file(&path);

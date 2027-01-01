@@ -77,12 +77,10 @@
   async function load() {
     loading = true;
     failed = '';
-    const p = await app.do<PlanList>('pro_plans');
-    // The account first: with a plan on it, this computer is linked before the plan is read.
-    await app.loadAccount();
+    me = app.pro;
+    const [p] = await Promise.all([app.do<PlanList>('pro_plans').then((x) => { if (x?.tiers?.length) list = x; return x; }), app.loadAccount(true)]);
     account = app.acct;
-    const s = await app.do<ProMe | null>('pro_status', { force: true });
-    if (s !== undefined) me = s;
+    me = app.pro;
     if (account && !me && account.subscriptions.some((x) => x.product === 'ghost' && x.usable)) {
       await app.reload();
       const fresh = await ask<ProMe | null>('pro_status', { force: true });
@@ -96,6 +94,7 @@
   onMount(load);
 
   function close() {
+    void app.loadAccount(true);
     stop();
     stopSign();
     stopPay();
@@ -360,7 +359,7 @@
           <p class="banner bad" role="status">Your plan is {me!.status.replace('_', ' ')}. <button class="link" onclick={() => app.do<string>('pro_portal', { tier: null }).then((url) => url && app.do('open_link', { url }))}>Check billing</button> to keep it running.</p>
         {/if}
 
-        {#if loading}
+        {#if loading && !list}
           <p class="lead pulse">Loading the plans…</p>
         {:else if failed}
           <div class="none"><p>{failed}</p><button class="btn main" onclick={load}>Try again</button></div>

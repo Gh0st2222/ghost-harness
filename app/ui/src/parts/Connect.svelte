@@ -1,7 +1,7 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
   import { app } from '../lib/store.svelte';
-  import type { AccountView, Service } from '../lib/types';
+  import type { Service } from '../lib/types';
   import Icon from './Icon.svelte';
   let { first = false }: { first?: boolean } = $props();
   /** The most asked for. The others appear on request. */
@@ -28,23 +28,15 @@
   // ---- Ghost Pro: included AI, one bill. Plans open in the plans dialog; a second computer joins with a code.
   const pro = $derived(app.services.find((s) => s.id === 'ghostpro' && s.connected) ?? null);
   /** The signed-in Pro account, when there is one: its plan is linked to the account, not to a key. */
-  let account = $state<AccountView | null>(null);
+  const account = $derived(app.acct);
   // Asked again after the plans dialog closes or a service comes and goes, so the card below follows the account.
   $effect(() => {
     void app.plans;
     void app.services.map((s) => `${s.id}:${s.connected}`).join(',');
-    void (async () => {
-      try {
-        account = (await invoke<AccountView | null>('account_status')) ?? null;
-        app.acct = account;
-      } catch {
-        /* signed out when it can't be read */
-      }
-    })();
+    void app.loadAccount();
   });
   async function signOutPro() {
     await app.signOutAccount();
-    account = null;
     show(null);
     said = { ok: true, text: 'Signed out. Ghost Pro is no longer connected on this computer.' };
   }
@@ -172,7 +164,7 @@
   {#if connected.length}
     <div class="mine">
       {#each connected as s (s.id)}
-        <button class="row" onclick={() => show(s)}><i class="dot"></i><b>{s.name}</b><small class="grow cut">{s.keyless ? s.url : s.about}</small><Icon name="right" size={13} /></button>
+        <button class="row" onclick={() => show(s)}><i class="dot" class:off={!!s.trouble && !app.checking.includes(s.id)} class:wait={app.checking.includes(s.id)}></i><b>{s.name}</b><small class="grow cut" class:bad={!!s.trouble}>{s.trouble ? `${s.trouble}. Its models are from the last time` : s.keyless ? s.url : s.about}</small><Icon name="right" size={13} /></button>
       {/each}
     </div>
   {/if}
@@ -188,7 +180,7 @@
 <style>
   .mine { border: 1px solid var(--line-strong); border-radius: var(--radius); overflow: hidden; margin-bottom: 18px; }
   .mine .row { width: 100%; border-radius: 0; padding: 0 12px; min-height: 42px; gap: 10px; } .mine .row + .row { border-top: 1px solid var(--line); } .mine :global(svg) { color: var(--faint); }
-  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--add); flex: none; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--add); flex: none; } .dot.off { background: var(--del); } .dot.wait { animation: wait 1s infinite alternate; } @keyframes wait { to { opacity: 0.25; } }
   .procard { border: 1px solid var(--line-strong); background: var(--raise, transparent); border-radius: var(--radius); padding: 12px 13px; margin-bottom: 14px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
   .procard .grow { min-width: 180px; } .procard b { display: block; font-weight: 600; } .procard small { display: block; color: var(--faint); font-size: 0.93em; }
   .pacts { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; } .pacts .btn { width: auto; margin: 0; }

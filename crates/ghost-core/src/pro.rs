@@ -164,7 +164,7 @@ impl ProError {
             "no_plan" => format!("No active {pro} plan is linked to this account yet."),
             "checkout_unavailable" => "Checkout is not available right now. Please try again in a moment.".into(),
             "plan_concurrency_limit" => self.message.clone(),
-            "limit_5h" | "limit_week" | "limit_month" => self.message.clone(),
+            "limit_5h" | "limit_week" | "limit_month" => crate::util::local_times(&self.message),
             _ if !self.message.is_empty() => self.message.clone(),
             other => format!("{pro} answered: {other}"),
         }
@@ -249,7 +249,7 @@ pub fn save_saved(me: Option<&ProMe>) {
     let _ = std::fs::create_dir_all(home());
     match me {
         Some(m) => {
-            let _ = std::fs::write(&path, serde_json::to_vec(m).unwrap_or_default());
+            let _ = crate::config::write_atomic(&path, &serde_json::to_vec(m).unwrap_or_default());
         }
         None => {
             let _ = std::fs::remove_file(&path);

@@ -10,6 +10,7 @@ use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// Other prices from a certain length of the conversation on.
@@ -289,12 +290,27 @@ async fn catalog(http: &reqwest::Client) -> HashMap<String, Vec<Value>> {
     let path = home().join("catalog.json");
     let read = || std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<HashMap<String, Vec<Value>>>(&b).ok());
     let fresh = std::fs::metadata(&path).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default() < Duration::from_secs(86_400));
-    if let Some(c) = fresh.then(read).flatten() {
+    if let Some(c) = read() {
+        // Yesterday's details are good enough to start with. Newer ones come along behind.
+        if !fresh && !FETCHING.swap(true, Ordering::SeqCst) {
+            let http = http.clone();
+            tokio::spawn(async move {
+                fetch_catalog(&http).await;
+                FETCHING.store(false, Ordering::SeqCst);
+            });
+        }
         return c;
     }
+    fetch_catalog(http).await.unwrap_or_default()
+}
+
+static FETCHING: AtomicBool = AtomicBool::new(false);
+
+async fn fetch_catalog(http: &reqwest::Client) -> Option<HashMap<String, Vec<Value>>> {
+    let path = home().join("catalog.json");
     let url = std::env::var("GHOST_BASE_URL").map_or("https://models.dev/api.json".into(), |t| format!("{t}/catalog.json"));
     let get = async { http.get(url).timeout(Duration::from_secs(40)).send().await?.error_for_status()?.json::<Value>().await };
-    let Ok(all) = get.await else { return read().unwrap_or_default() };
+    let all = get.await.ok()?;
     let mut out = HashMap::new();
     for s in services::known().filter(|s| !s.opencode() && !s.pro()) {
         let mut list: Vec<Value> = all[&s.id]["models"].as_object().into_iter().flatten().filter(|(_, m)| m["tool_call"] == true && m["status"] != "deprecated").map(|(_, m)| {
@@ -306,7 +322,7 @@ async fn catalog(http: &reqwest::Client) -> HashMap<String, Vec<Value>> {
     }
     let _ = std::fs::create_dir_all(home());
     let _ = write_atomic(&path, &serde_json::to_vec(&out).unwrap_or_default());
-    out
+    Some(out)
 }
 
 /// The part of a name that is the same everywhere: "Qwen/Qwen3-Coder-30B" and "qwen3-coder:30b" are one model.
@@ -322,7 +338,10 @@ fn other_kind(id: &str) -> bool {
 
 async fn get(http: &reqwest::Client, service: &Service, key: Option<&str>, url: String) -> anyhow::Result<Value> {
     let res = sign(http.get(url), service, service.api, key).timeout(Duration::from_secs(12)).send().await?;
-    anyhow::ensure!(res.status().is_success(), "{} answered with {}", service.name, res.status());
+    if matches!(res.status().as_u16(), 401 | 403) {
+        anyhow::bail!("{} doesn't accept the key any more", service.name);
+    }
+    anyhow::ensure!(res.status().is_success(), "{} answered with error {}", service.name, res.status().as_u16());
     Ok(res.json().await?)
 }
 
@@ -347,8 +366,37 @@ async fn local(http: &reqwest::Client, service: &Service, m: Model) -> Model {
     m
 }
 
-async fn of_service(http: &reqwest::Client, s: &Settings, service: &Service, catalog: &HashMap<String, Vec<Value>>) -> Vec<Model> {
-    let cache = home().join("models").join(format!("{}.json", service.id));
+fn cache(id: &str) -> std::path::PathBuf {
+    home().join("models").join(format!("{id}.json"))
+}
+
+/// The models as they were the last time, without asking anybody.
+pub fn saved(s: &Settings) -> Vec<Model> {
+    let read = |id: &String| std::fs::read(cache(id)).ok().and_then(|b| serde_json::from_slice::<Vec<Model>>(&b).ok()).unwrap_or_default();
+    with_chosen(s, s.connected.iter().flat_map(read).collect())
+}
+
+/// Whether a server on this computer runs. Windows takes two seconds to say no, so this doesn't wait for it.
+async fn answers(url: &str) -> bool {
+    let Some(at) = url.split("://").nth(1).and_then(|r| r.split('/').next()) else { return true };
+    let host = at.rsplit_once(':').map_or(at, |x| x.0);
+    if !["localhost", "127.0.0.1", "[::1]"].contains(&host) {
+        return true;
+    }
+    let port = at.rsplit_once(':').and_then(|x| x.1.parse::<u16>().ok()).unwrap_or(80);
+    let knock = |ip: &'static str| async move { tokio::time::timeout(Duration::from_millis(400), tokio::net::TcpStream::connect((ip, port))).await.is_ok_and(|r| r.is_ok()) };
+    let (a, b) = tokio::join!(knock("127.0.0.1"), knock("::1"));
+    a || b
+}
+
+/// The models of one service, and what is wrong with it if it didn't answer. Then they are the ones from last time.
+pub async fn of(http: &reqwest::Client, s: &Settings, service: &Service) -> (Vec<Model>, Option<String>) {
+    let catalog = if service.opencode() || service.pro() { Default::default() } else { catalog(http).await };
+    of_service(http, s, service, &catalog).await
+}
+
+async fn of_service(http: &reqwest::Client, s: &Settings, service: &Service, catalog: &HashMap<String, Vec<Value>>) -> (Vec<Model>, Option<String>) {
+    let cache = cache(&service.id);
     let key = s.key(service);
     let url = match service.id.as_str() {
         // The list of the plan is public and says more than the one behind the key.
@@ -357,7 +405,7 @@ async fn of_service(http: &reqwest::Client, s: &Settings, service: &Service, cat
         _ => format!("{}/models", service.base()),
     };
     // Asked without the key, so a list is there before one was entered.
-    let live = get(http, service, key.as_deref().filter(|_| service.id != "go"), url).await;
+    let live = if service.keyless && !answers(&url).await { Err(anyhow::anyhow!("{} isn't running on this computer", service.name)) } else { get(http, service, key.as_deref().filter(|_| service.id != "go"), url).await };
     let mut out: Vec<Model> = vec![];
     if service.opencode() {
         out = live.as_ref().map(|l| opencode(l, service)).unwrap_or_default();
@@ -404,18 +452,32 @@ async fn of_service(http: &reqwest::Client, s: &Settings, service: &Service, cat
         }
     }
     if out.is_empty() {
-        return std::fs::read(&cache).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let why = live.err().map_or_else(|| "It has no model that can use tools".into(), |e| reason(&e));
+        return (std::fs::read(&cache).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(), Some(why));
     }
     let _ = std::fs::create_dir_all(home().join("models"));
     let _ = write_atomic(&cache, &serde_json::to_vec(&out).unwrap_or_default());
-    out
+    (out, None)
 }
 
 pub async fn load(http: &reqwest::Client, s: &Settings) -> Vec<Model> {
     let services: Vec<Service> = s.connected.iter().filter_map(|id| s.service(id)).collect();
     let catalog = if services.iter().any(|s| !s.opencode() && !s.pro()) { catalog(http).await } else { Default::default() };
-    let mut out: Vec<Model> = join_all(services.iter().map(|x| of_service(http, s, x, &catalog))).await.into_iter().flatten().collect();
-    // The chosen model is always there, also when its service can't be asked.
+    with_chosen(s, join_all(services.iter().map(|x| of_service(http, s, x, &catalog))).await.into_iter().flat_map(|x| x.0).collect())
+}
+
+/// What went wrong, in words for people.
+fn reason(e: &anyhow::Error) -> String {
+    match e.downcast_ref::<reqwest::Error>() {
+        Some(e) if e.is_timeout() => "It didn't answer within 12 seconds".into(),
+        Some(e) if e.is_connect() => "It can't be reached. Is the computer online?".into(),
+        Some(_) => "Its answer couldn't be read".into(),
+        None => e.to_string(),
+    }
+}
+
+/// The chosen model is always there, also when its service can't be asked.
+pub fn with_chosen(s: &Settings, mut out: Vec<Model>) -> Vec<Model> {
     if !out.iter().any(|m| m.id == s.model) {
         out.insert(0, s.unknown(&s.model));
     }

@@ -35,7 +35,7 @@ fn e(x: impl std::fmt::Display) -> String {
 pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         boot, earlier, hours, sessions, open_session, create_session, delete_session, fork_session, export_session, search_sessions, spent, change_session, send, set_away, wind_down, stop, clear_queue, take_back, show_picture, job_output, stop_job, clear_jobs, set_aside, answer, compact, undo_note, rewind, changes, restore, repo, folder_repo, commit, push, suggest_commit, merge_copy, github, github_lists, create_pull, suggest_pull, pull, publish, copy_state, save_settings, services, connect, disconnect, models, mcp_status, extras, files,
-        read_image, load_image, watch_screen, close_hidden, release_screen, browser_input, browser_open, browser_window, browser_size, browser_console, local_pages, open_term, write_term, resize_term, close_term, open_path, open_file, recorded, uploads, set_auto_push, spare, set_spare, copy_now, disk, disk_projects, disk_project, disk_clear, your_browser, open_link, try_notice, update_now, update_look, update_go, update_cancel, memory, save_memory, ready, quit,
+        read_image, load_image, watch_screen, close_hidden, release_screen, browser_input, browser_open, browser_window, browser_size, browser_console, local_pages, pro_saved, read_night, open_term, write_term, resize_term, close_term, open_path, open_file, recorded, uploads, set_auto_push, spare, set_spare, copy_now, disk, disk_projects, disk_project, disk_clear, your_browser, open_link, try_notice, update_now, update_look, update_go, update_cancel, memory, save_memory, ready, quit,
         pro_begin, pro_poll, pro_pair_begin, pro_pair_redeem, pro_status, pro_plans, pro_portal, pro_revoke, pro_disconnect,
         account_status, account_start, account_poll, account_checkout, account_logout, account_avatar
     ]
@@ -160,6 +160,12 @@ async fn send(app: State<'_, App>, id: String, text: String, images: Vec<Sent>) 
 #[tauri::command]
 async fn set_away(app: State<'_, App>, id: String, limit: Option<f64>, goal: Option<String>) -> Res<()> {
     app.engine.set_away(&id, limit, &goal.unwrap_or_default()).map_err(e)
+}
+
+/// The report about the time without the user has been read.
+#[tauri::command]
+async fn read_night(app: State<'_, App>, id: String) -> Res<()> {
+    app.engine.read_night(&id).map_err(e)
 }
 
 /// Stop at the next safe point, or not after all.
@@ -353,8 +359,17 @@ async fn disconnect(app: State<'_, App>, id: String) -> Res<()> {
 }
 
 #[tauri::command]
-async fn models(app: State<'_, App>) -> Res<Vec<Value>> {
-    Ok(app.engine.refresh_models().await.iter().map(|m| { let mut v = json!(m); v["factor"] = json!(m.factor()); v }).collect())
+async fn models(app: State<'_, App>, of: Option<String>, saved: Option<bool>) -> Res<Vec<Value>> {
+    // At once what is known, or after asking one service, or all of them.
+    let list = match of {
+        _ if saved == Some(true) => app.engine.known_models(),
+        Some(id) => {
+            app.engine.refresh_service(&id).await;
+            app.engine.known_models()
+        }
+        None => app.engine.refresh_models().await,
+    };
+    Ok(list.iter().map(|m| { let mut v = json!(m); v["factor"] = json!(m.factor()); v }).collect())
 }
 
 #[tauri::command]
@@ -394,6 +409,12 @@ async fn pro_pair_redeem(app: State<'_, App>, code: String) -> Res<()> {
 #[tauri::command]
 async fn pro_status(app: State<'_, App>, force: Option<bool>) -> Res<Option<ghost_core::pro::ProMe>> {
     Ok(app.engine.pro_status(30_000, force.unwrap_or(false)).await)
+}
+
+/// The plan and the account as they were last time, without asking anybody.
+#[tauri::command]
+async fn pro_saved(app: State<'_, App>) -> Res<Value> {
+    Ok(json!({"pro": app.engine.pro_cached(), "account": app.engine.account_saved()}))
 }
 
 /// The plans (prices, limits, taglines) for the in-app plans dialog.

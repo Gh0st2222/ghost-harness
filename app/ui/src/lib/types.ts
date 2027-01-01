@@ -8,7 +8,7 @@ export interface Settings {
 export interface DiskItem { path: string; what: string; bytes: number; used: number; kept: boolean }
 export interface DiskReport { path: string; leftovers: DiskItem[]; small: number; large: DiskItem[] }
 /** Where models come from. */
-export interface Service { id: string; name: string; about: string; url: string; api: 'chat' | 'messages' | 'responses'; keys: string; keyless: boolean; connected: boolean; /** Added by the user. */ own: boolean }
+export interface Service { id: string; name: string; about: string; url: string; api: 'chat' | 'messages' | 'responses'; keys: string; keyless: boolean; connected: boolean; /** Added by the user. */ own: boolean; /** Why it didn’t answer the last time. */ trouble?: string | null }
 export interface Usage { input: number; cached: number; output: number; cost: number }
 export interface PlanItem { text: string; status: 'todo' | 'doing' | 'done' }
 /** One part of a large goal. `ms` is the time worked on it before `since`, which is 0 while nobody does. */
@@ -26,6 +26,8 @@ export interface Meta {
   copy: { of: string; root: string; branch: string } | null;
   /** The user is asleep and Ghost goes on by itself. `goal` is what has to be reached, empty for everything asked for. `limit` and `start` are dollars, `rest` is when it goes on after a pause. */
   away: { since: number; goal: string; limit: number; start: number; rounds: number; rest: number; /** What it needs from the user while it rests. */ need: string } | null;
+  /** What the time without the user brought, until they have read it. */
+  slept: { from: number; to: number; cost: number; done: string[]; open: string[]; files: number; added: number; removed: number; commits: number; need: string; why: string } | null;
 }
 /** Where the time went, in milliseconds. `top` is what took longest: name, time and how often. */
 export interface Hours { think: number; wait: number; run: number; idle: number; condense: number; other: number; top: [string, number, number][]; until: number }

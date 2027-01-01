@@ -47,6 +47,11 @@ async fn git(dir: &Path, args: &[&str]) -> anyhow::Result<String> {
     said(run(dir, args, None, QUICK).await?)
 }
 
+/// The commits since a moment, in seconds. 0 where there is no Git.
+pub async fn count_since(dir: &Path, since: i64) -> u32 {
+    git(dir, &["rev-list", "--count", &format!("--since={since}"), "HEAD"]).await.ok().and_then(|n| n.trim().parse().ok()).unwrap_or(0)
+}
+
 pub(crate) fn said(r: Ran) -> anyhow::Result<String> {
     if r.ok {
         return Ok(r.out);

@@ -4,7 +4,7 @@
   import Icon from './Icon.svelte';
   import ModelPick from './ModelPick.svelte';
   import Storage from './Storage.svelte';
-  import type { AccountView, ProMe } from '../lib/types';
+  import type { ProMe } from '../lib/types';
   const s = $derived(app.settings);
   const u = $derived(app.update);
   /** What belongs together stands together. */
@@ -33,9 +33,9 @@
   const where = $derived(app.meta ? home(app.meta) : app.project);
   let mcp = $state(JSON.stringify(app.settings.mcp, null, 2));
   let spent = $state<number[] | null>(null);
-  let pro = $state<ProMe | null>(null);
+  const pro = $derived(app.pro);
   /** The signed-in Pro account, when there is one. */
-  let acct = $state<AccountView | null>(null);
+  const acct = $derived(app.acct);
   let pair = $state('');
   /** The browser Ghost would copy, and whether its sign-ins come along. */
   let br = $state<{ name: string; signed: boolean; trouble: string | null } | null>(null);
@@ -50,10 +50,7 @@
   async function addPair() { const r = await app.do<{ pair_code: string; expires_in: number }>('pro_pair_begin'); if (r) pair = `${r.pair_code.slice(0, 4)}-${r.pair_code.slice(4)}`; }
   async function signOut() {
     await app.signOutAccount();
-    acct = null;
     pair = '';
-    const fresh = await app.do<ProMe | null>('pro_status', { force: true });
-    if (fresh !== undefined) pro = fresh;
   }
   $effect(() => {
     if (app.section === 'memory' && user === null) {
@@ -64,8 +61,7 @@
       if (!spent) app.do<number[]>('spent').then((x) => (spent = x ?? null));
       // Reading the connected services makes this run again when Pro is connected or disconnected.
       app.services.filter((s) => s.connected).map((s) => s.id).join(',');
-      app.do<ProMe | null>('pro_status', { force: true }).then((x) => (pro = x ?? null));
-      app.do<AccountView | null>('account_status').then((x) => { acct = x ?? null; app.acct = x ?? null; });
+      void app.loadAccount();
     }
     if (app.section === 'computer' && !br) app.do<typeof br>('your_browser').then((x) => (br = x ?? null));
     if (app.section === 'servers' && !status) app.do<any[]>('mcp_status').then((x) => (status = x ?? []));

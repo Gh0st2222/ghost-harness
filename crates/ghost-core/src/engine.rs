@@ -431,7 +431,10 @@ pub struct Engine {
     /// The Pro plan as last known. Cached from the gateway and kept in pro.json for offline display.
     pro: Mutex<Option<crate::pro::ProMe>>,
     /// Pro receipts collected during the current turn, for the turn's own receipt line.
-    pro_turn: Mutex<Option<crate::pro::ProUse>>,
+    /// By session, because several can work at once.
+    pro_turn: Mutex<HashMap<String, crate::pro::ProUse>>,
+    /// Services that didn't answer, and why.
+    ailing: Mutex<HashMap<String, String>>,
     /// The signed-in Pro account, when there is one. Its token also lives in Windows Credential Manager.
     account: Mutex<Option<crate::account::Session>>,
     /// The app's window is minimised, so live pictures would be for nobody.
@@ -526,8 +529,8 @@ impl Engine {
         let provider = Provider::new();
         provider.set_pro_parallel(pro_parallel(saved.as_ref()));
         Arc::new(Self {
+            models: RwLock::new(crate::models::saved(&settings)),
             settings: RwLock::new(settings),
-            models: Default::default(),
             provider,
             live: Default::default(),
             sink,
@@ -541,6 +544,7 @@ impl Engine {
             uploads: Default::default(),
             pro: Mutex::new(saved),
             pro_turn: Default::default(),
+            ailing: Default::default(),
             account: Mutex::new(account),
             unseen: AtomicBool::new(false),
             disks: Default::default(),
@@ -592,9 +596,40 @@ impl Engine {
     }
 
     pub async fn refresh_models(&self) -> Vec<Model> {
-        let list = crate::models::load(&self.provider.http, &self.settings()).await;
-        *self.models.write().unwrap() = list.clone();
-        list
+        let all = self.settings().connected;
+        futures_util::future::join_all(all.iter().map(|id| self.refresh_service(id))).await;
+        let s = self.settings();
+        let mut list = self.models.write().unwrap();
+        list.retain(|m| s.connected.iter().any(|c| c == m.service()));
+        *list = crate::models::with_chosen(&s, std::mem::take(&mut *list));
+        list.clone()
+    }
+
+    /// The models as far as they are known right now.
+    pub fn known_models(&self) -> Vec<Model> {
+        self.models.read().unwrap().clone()
+    }
+
+    /// Asks one service, so that a slow one doesn't hold up the others.
+    pub async fn refresh_service(&self, id: &str) {
+        let Some(service) = self.settings().service(id) else { return };
+        let (new, trouble) = crate::models::of(&self.provider.http, &self.settings(), &service).await;
+        {
+            let mut ailing = self.ailing.lock().unwrap();
+            match trouble {
+                Some(why) => ailing.insert(id.into(), why),
+                None => ailing.remove(id),
+            };
+        }
+        let s = self.settings();
+        let mut list = self.models.write().unwrap();
+        list.retain(|m| m.service() != id && s.connected.iter().any(|c| c == m.service()));
+        if s.connected.iter().any(|c| c == id) {
+            list.extend(new);
+        }
+        let place = |m: &Model| s.connected.iter().position(|c| c == m.service()).unwrap_or(usize::MAX);
+        list.sort_by_key(place);
+        *list = crate::models::with_chosen(&s, std::mem::take(&mut *list));
     }
 
     pub fn model(&self, id: &str) -> Model {
@@ -1007,7 +1042,7 @@ impl Engine {
         meta.id = id("ses");
         meta.title = clip(&format!("{} (2)", meta.title), 90);
         (meta.created, meta.updated) = (now_ms(), now_ms());
-        (meta.pinned, meta.archived, meta.unfinished, meta.away, meta.total) = (false, false, None, None, Usage::default());
+        (meta.pinned, meta.archived, meta.unfinished, meta.away, meta.slept, meta.total) = (false, false, None, None, None, Usage::default());
         meta.plan.clear();
         meta.stages = road::at(&entries, &meta.stages);
         meta.score = score::at(meta.score.take(), entries.last().map_or(0, Entry::ts));
@@ -1114,6 +1149,12 @@ impl Engine {
         }
         let running = l.running.load(Ordering::SeqCst);
         let was = l.peek(|s| s.meta.away.is_some());
+        if limit.is_none() && was {
+            let need = l.night.lock().unwrap().need.clone();
+            self.report_night(&l, &need, "");
+        } else if limit.is_some() {
+            l.with(|s| s.meta.slept = None);
+        }
         {
             let mut n = l.night.lock().unwrap();
             // Switched on and off again before the model heard of it, there is nothing to tell.
@@ -1267,7 +1308,9 @@ impl Engine {
         out
     }
 
-    fn end_away(&self, l: &Live, why: Option<&str>) {
+    fn end_away(self: &Arc<Self>, l: &Arc<Live>, why: Option<&str>) {
+        let need = l.night.lock().unwrap().need.clone();
+        self.report_night(l, &need, why.unwrap_or(""));
         l.with(|s| s.meta.away = None);
         *l.night.lock().unwrap() = Night::default();
         self.send_meta(l);
@@ -1278,8 +1321,29 @@ impl Engine {
         }
     }
 
+    /// Writes down what the time without the user brought, for the card they see when they're back.
+    fn report_night(self: &Arc<Self>, l: &Arc<Live>, need: &str, why: &str) {
+        let Some(slept) = l.peek(|s| s.meta.away.as_ref().and_then(|a| crate::night::report(&s.entries, &s.meta, a, need, why, now_ms()))) else { return };
+        let project = l.peek(|s| s.meta.project.clone());
+        let (from, me, l) = (slept.from, self.clone(), l.clone());
+        l.with(|s| s.meta.slept = Some(slept));
+        tokio::spawn(async move {
+            let n = crate::night::commits(&project, from).await;
+            l.with(|s| if let Some(x) = s.meta.slept.as_mut().filter(|x| x.from == from) { x.commits = n });
+            me.send_meta(&l);
+        });
+    }
+
+    /// The user has read what the night brought.
+    pub fn read_night(&self, session: &str) -> anyhow::Result<()> {
+        let l = self.open(session)?;
+        l.with(|s| s.meta.slept = None);
+        self.send_meta(&l);
+        Ok(())
+    }
+
     /// After a round, while the user is asleep: true when another one should follow. Waits first if there is a reason to.
-    async fn goes_on(&self, l: &Live, cancel: &CancellationToken) -> bool {
+    async fn goes_on(self: &Arc<Self>, l: &Arc<Live>, cancel: &CancellationToken) -> bool {
         let Some(away) = l.peek(|s| s.meta.away.clone()) else { return false };
         if cancel.is_cancelled() {
             self.end_away(l, None);
@@ -2123,7 +2187,7 @@ impl Engine {
         let before = before.and_then(Result::ok);
         // With helpers, condensing and the name, which aren't in the entries.
         let cost = (l.peek(|s| s.meta.total.cost) - spent).max(0.0);
-        let pro = self.pro_turn.lock().unwrap().take();
+        let pro = self.pro_turn.lock().unwrap().remove(&l.id);
         self.push(l, &mut t, Entry::Turn { id: id("turn"), ts: now_ms(), ms: start.elapsed().as_millis() as u64, before, after, files, cost, no_undo, pro });
         l.with(|s| s.meta.unfinished = None);
         self.send_meta(l);
@@ -2320,7 +2384,7 @@ impl Engine {
             });
             self.send_meta(l);
             if let Some(u) = &reply.pro {
-                self.note_pro_use(&model.id, u);
+                self.note_pro_use(&l.id, &model.id, u);
             }
 
             if calls.is_empty() {
@@ -3212,6 +3276,7 @@ impl Engine {
             let mut v = json!(x);
             v["connected"] = json!(s.usable(&x.id));
             v["own"] = json!(crate::services::find(&x.id).is_none());
+            v["trouble"] = json!(self.ailing.lock().unwrap().get(&x.id));
             v
         }).collect()
     }
@@ -3331,14 +3396,14 @@ impl Engine {
     }
 
     /// Keeps the cached plan current after a reply that carried the gateway's receipt, and adds the receipt to this turn's.
-    fn note_pro_use(&self, model_id: &str, u: &crate::pro::ProUse) {
+    fn note_pro_use(&self, session: &str, model_id: &str, u: &crate::pro::ProUse) {
         if !model_id.starts_with(&format!("{}:", crate::services::pro_id())) {
             return;
         }
         {
             let mut turn = self.pro_turn.lock().unwrap();
-            let cost = turn.as_ref().map_or(0.0, |t| t.cost_usd) + u.cost_usd;
-            *turn = Some(crate::pro::ProUse { cost_usd: cost, ..u.clone() });
+            let cost = turn.get(session).map_or(0.0, |t| t.cost_usd) + u.cost_usd;
+            turn.insert(session.into(), crate::pro::ProUse { cost_usd: cost, ..u.clone() });
         }
         let mut guard = self.pro.lock().unwrap();
         if let Some(me) = guard.as_mut() {
@@ -3516,6 +3581,12 @@ impl Engine {
     /// The account's picture as a `data:` address the interface can show; `None` when it can't be fetched.
     pub async fn account_avatar(&self, url: &str) -> Option<String> {
         crate::account::avatar(&self.provider.http, url).await
+    }
+
+    /// The account as it was last time, while somebody is signed in.
+    pub fn account_saved(&self) -> Option<crate::account::AccountView> {
+        self.account.lock().unwrap().as_ref()?;
+        crate::account::load_saved()
     }
 
     /// The account and its plans as the gateway has them now; the last known copy when offline. `None` while signed out.

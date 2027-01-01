@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { forget } from './pictures';
-import type { AccountView, Ask, Changes, Command, CopyState, Early, Entry, Job, Leg, Meta, Mode, Model, Note, Service, Settings, Shot, Skill, Spare, Stage, Waiting, Update, Upload, Win } from './types';
+import type { AccountView, Ask, Changes, Command, CopyState, Early, Entry, Job, Leg, Meta, Mode, Model, Note, ProMe, Service, Settings, Shot, Skill, Spare, Stage, Waiting, Update, Upload, Win } from './types';
 
 /** What a session is doing right now. Kept for every session, so switching back shows it. */
 export const ESC_HINT = 'Press Esc again to stop the agent.';
@@ -76,6 +76,10 @@ class Store {
   plans = $state(false);
   /** The signed-in Ghost Pro account (Google or GitHub), when there is one. */
   acct = $state<AccountView | null>(null);
+  /** The plan this computer uses, when there is one. */
+  pro = $state<ProMe | null>(null);
+  /** Services that are being asked for their models right now. */
+  checking = $state<string[]>([]);
   /** Profile pictures already fetched, by address, as data: addresses the page can show without the web. */
   pics = $state<Record<string, string>>({});
   /** Addresses already asked for, so a picture that can't be fetched is never asked for again. */
@@ -182,25 +186,48 @@ class Store {
     document.documentElement.style.setProperty('--fs', this.settings.text_size + 'px');
   }
 
+  /** Shows what is known at once. Then every service is asked by itself, so a slow one holds up nobody. */
   async loadModels() {
-    this.models = (await this.do<Model[]>('models')) ?? [];
+    this.models = (await this.do<Model[]>('models', { saved: true })) ?? this.models;
+    this.checking = [...this.settings.connected];
+    await Promise.all(this.checking.map(async (of) => {
+      const list = await invoke<Model[]>('models', { of }).catch(() => null);
+      if (list) this.models = list;
+      this.checking = this.checking.filter((x) => x !== of);
+      void this.loadServices();
+    }));
   }
   async loadServices() {
     this.services = (await this.do<Service[]>('services')) ?? this.services;
   }
-  /** Reads the signed-in Ghost Pro account; null while signed out. */
-  async loadAccount() {
-    try {
-      this.acct = (await invoke<AccountView | null>('account_status')) ?? null;
-    } catch {
-      /* signed out when it can't be read */
-    }
+  #asking: Promise<void> | null = null;
+  #asked_at = 0;
+  /**
+   * Reads the signed-in Ghost Pro account and the plan; null while there is none. What was known shows at once, and everybody
+   * who asks at the same time shares one request. `force` asks again even if the last answer is fresh.
+   */
+  loadAccount(force = false): Promise<void> {
+    if (this.#asking) return this.#asking;
+    if (!force && Date.now() - this.#asked_at < 20_000) return Promise.resolve();
+    const first = !this.#asked_at;
+    return (this.#asking = (async () => {
+      if (first) await invoke<{ pro: ProMe | null; account: AccountView | null }>('pro_saved').then((x) => ((this.pro = x.pro), (this.acct = x.account))).catch(() => {});
+      await Promise.all([
+        invoke<AccountView | null>('account_status').then((x) => (this.acct = x ?? null)).catch(() => {}),
+        invoke<ProMe | null>('pro_status', { force: true }).then((x) => (this.pro = x ?? null)).catch(() => {}),
+      ]);
+      // Reading the account can link this computer to its plan, and then there is a plan to read.
+      if (!this.pro && this.acct?.subscriptions.some((x) => x.product === 'ghost' && x.usable)) this.pro = (await invoke<ProMe | null>('pro_status', { force: true }).catch(() => null)) ?? null;
+      this.#asked_at = Date.now();
+      this.#asking = null;
+    })());
   }
   /** Signs out of the Pro account here and on the gateway, and frees this computer's place in the plan. */
   async signOutAccount() {
     await this.do('account_logout');
     this.acct = null;
-    await this.reload();
+    this.pro = null;
+    await Promise.all([this.reload(), this.loadAccount(true)]);
   }
   /**
    * The profile picture as a `data:` address, fetched once by the engine. '' until it arrives or when it can't be

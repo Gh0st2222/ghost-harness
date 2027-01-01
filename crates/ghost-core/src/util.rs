@@ -187,6 +187,16 @@ pub fn parse_args(raw: &str) -> Result<serde_json::Value, String> {
     serde_json::from_str(&out).map_err(|_| first.to_string())
 }
 
+/// Machine times in a sentence, such as 2026-12-28T17:00:00.000Z, as the clock on the wall says them.
+pub fn local_times(text: &str) -> String {
+    static TIME: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)").unwrap());
+    TIME.replace_all(text, |c: &regex::Captures| {
+        let Ok(t) = chrono::DateTime::parse_from_rfc3339(&c[0]) else { return c[0].to_string() };
+        let t = t.with_timezone(&chrono::Local);
+        t.format(if t.date_naive() == chrono::Local::now().date_naive() { "%H:%M" } else { "%H:%M on %-d %B" }).to_string()
+    }).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

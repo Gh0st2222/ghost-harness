@@ -10,6 +10,7 @@
   import GoBack from './GoBack.svelte';
   import Home from './Home.svelte';
   import Hours from './Hours.svelte';
+  import Night from './Night.svelte';
   import Icon from './Icon.svelte';
   import Pic from './Pic.svelte';
   import PlanBar from './PlanBar.svelte';
@@ -199,6 +200,7 @@
       {#if away}<button class="down icon" aria-label="Jump to the newest message" onclick={() => box?.scrollTo({ top: box.scrollHeight, behavior: 'smooth' })}><Icon name="down" /></button>{/if}
       <div class="col">
         {#each live.asks.slice(0, 1) as a (a.id)}<AskCard ask={a} more={live.asks.length - 1} />{/each}
+        {#if app.meta.slept && !app.meta.away}<Night />{/if}
         {#if app.hours}<Hours />{/if}
         <PlanBar {spent} />
         <Composer />
