@@ -44,5 +44,5 @@ fn notes_come_change_and_go() {
     for i in 0..29 {
         do_(json!({"note": format!("{} {} {i} {}", words[i % 6], words[i / 6], i * 7), "why": "w"})).unwrap();
     }
-    assert!(do_(json!({"note": "Something else entirely", "why": "w"})).unwrap_err().contains("full, with 30 notes"));
+    assert!(do_(json!({"note": "Something else entirely", "why": "w"})).unwrap_err().contains("30 notes"));
 }

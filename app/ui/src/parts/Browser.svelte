@@ -113,7 +113,7 @@
 {/if}
 
 <style>
-  .load { height: 2px; margin-top: -2px; flex: none; overflow: hidden; position: relative; } .load.on::after { content: ''; position: absolute; inset: 0 60% 0 0; background: var(--light); animation: go 1s ease-in-out infinite; }
+  .load { height: 2px; margin-top: -2px; flex: none; overflow: hidden; position: relative; } .load.on::after { content: ''; position: absolute; inset: 0 60% 0 0; background: var(--light); animation: go 1.2s steps(10) infinite; }
   @keyframes go { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
   @media (prefers-reduced-motion: reduce) { .load.on::after { animation: none; inset: 0; } }
   .talk { flex: none; height: 34%; min-height: 110px; display: flex; flex-direction: column; border-top: 1px solid var(--line-strong); }

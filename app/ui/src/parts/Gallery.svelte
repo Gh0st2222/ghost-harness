@@ -14,9 +14,8 @@
       if (e.type === 'assistant') return e.calls.find((c) => c.id === id);
     }
   }
-  function about(e: Entry, i: number): { icon: string; text: string } {
+  function about(e: Entry, c?: Call): { icon: string; text: string } {
     if (e.type !== 'tool') return { icon: 'image', text: 'You sent this' };
-    const c = call(i, e.call_id);
     const l = label(e.name, c ? args(c) : {}, e);
     // Where it was says more than which button was pressed there.
     const place = e.name === 'browser' || e.name === 'screen' ? e.view?.title : '';
@@ -25,12 +24,17 @@
   /** Newest first. */
   const all = $derived.by(() => {
     const out: Seen[] = [];
+    const add = (e: Entry, c?: Call) => {
+      if ((e.type !== 'tool' && e.type !== 'user') || !e.images?.length) return;
+      const a = about(e, c);
+      for (const path of e.images.toReversed()) if (out.length < MOST) out.push({ path, ...a, ts: e.ts });
+    };
     for (let i = app.entries.length - 1; i >= 0 && out.length < MOST; i--) {
       const e = app.entries[i];
-      if ((e.type !== 'tool' && e.type !== 'user') || !e.images?.length) continue;
-      const a = about(e, i);
-      for (const path of e.images.toReversed()) if (out.length < MOST) out.push({ path, ...a, ts: e.ts });
+      add(e, e.type === 'tool' && e.images?.length ? call(i, e.call_id) : undefined);
     }
+    // The older part of a long chat isn't loaded, but its pictures are known.
+    for (const p of app.early.pictures.toReversed()) add(p.entry, p.call);
     return out;
   });
   const paths = $derived(all.map((p) => p.path));

@@ -13,7 +13,7 @@ export default async (t) => {
   await t.type('[night] Build a clock'); await t.key('Enter');
   await t.until("document.querySelector('.chat').textContent.includes('Which wood')"); await t.shot('n3-question');
   await t.until("document.querySelector('.chat').textContent.includes('went on by itself')");
-  t.check('it goes on after stopping early', (await all()).includes('And again.'));
+  t.check('it goes on after stopping early', (await all()).includes('I stop early.'));
   await t.until("[...document.querySelectorAll('.step.running')].some(s => s.textContent.includes('first half'))"); await t.shot('n4-round');
   t.check('the note counts: ' + (await night()), (await night()).includes('sent on once') && (await night()).includes('of $3'));
   await t.click('I’m back', '.night button'); await t.sleep(400);

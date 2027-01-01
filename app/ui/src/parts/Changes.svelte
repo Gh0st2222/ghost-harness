@@ -40,7 +40,7 @@
   }
   const live = $derived(app.now);
   const turns = $derived(app.entries.filter((e) => e.type === 'turn' && e.files.length));
-  const last = $derived(turns.at(-1)?.id ?? null);
+  const last = $derived(turns.at(-1)?.id ?? app.early.turn);
 
   async function load() {
     data = await app.changes({ turn: app.stageTurn });

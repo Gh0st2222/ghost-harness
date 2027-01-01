@@ -38,7 +38,7 @@
   /** Chosen on the start page, before there is a session. */
   let newAway = $state<{ limit: number; goal: string } | null>(null);
   let width = $state(0);
-  const away = $derived(app.meta ? app.meta.away : newAway && { since: 0, ...newAway, start: 0, rounds: 0, rest: 0 });
+  const away = $derived(app.meta ? app.meta.away : newAway && { since: 0, ...newAway, start: 0, rounds: 0, rest: 0, need: '' });
   /** What has to be reached before it may stop. */
   let goal = $state('');
   function sleep(limit: number | null) {
@@ -131,7 +131,8 @@
       const q = slash[1].toLowerCase();
       const own = [
         { name: 'compact', about: 'Condense the conversation to free up room', run: () => app.meta && app.do('compact', { id: app.meta.id }) },
-        { name: 'undo', about: 'Go back to before your last message', run: () => { const u = app.entries.findLast((e) => e.type === 'user' && !e.auto); if (u && !app.now.running) app.back = u.id; } },
+        { name: 'undo', about: 'Go back to before your last message', run: async () => { const u = await app.lastSaid(); if (u && !app.now.running) app.back = u; } },
+        { name: 'time', about: 'Show where the time went', run: () => (app.hours = true) },
       ].filter(() => !!app.meta);
       const known = new Set(app.commands.map((c) => c.name));
       const items: { name: string; about: string; put?: string; run?: () => void }[] = [
@@ -200,8 +201,8 @@
       if (Date.now() - lastEsc < 900) app.do('stop', { id: app.meta!.id });
       else app.say(ESC_HINT);
       lastEsc = Date.now();
-    } else if (e.key === 'ArrowUp' && (!text || recall >= 0) && app.entries.length) {
-      const mine = app.entries.filter((x) => x.type === 'user' && !x.auto).map((x) => (x as any).text as string).reverse();
+    } else if (e.key === 'ArrowUp' && (!text || recall >= 0) && (app.entries.length || app.early.count)) {
+      const mine = [...app.early.said.map((s) => s[1]), ...app.entries.filter((x) => x.type === 'user' && !x.auto).map((x) => (x as any).text as string)].reverse();
       if (recall + 1 < mine.length) ((text = mine[++recall]), e.preventDefault());
     } else if (e.key.length === 1) recall = -1;
   }
@@ -236,7 +237,7 @@
 {#if away}
   <div class="night" role="status">
     <Icon name="moon" size={14} />
-    <span class="grow cut" title={away.goal || undefined}>Ghost keeps working until {away.goal || 'everything is finished'}</span>{#if night}<small>{night}</small>{/if}
+    <span class="grow cut" title={away.need || away.goal || undefined}>{#if away.need}Ghost needs you: {away.need}{:else}Ghost keeps working until {away.goal || 'everything is finished'}{/if}</span>{#if night}<small>{night}</small>{/if}
     <button class="btn small" title="Ghost finishes what it is doing and then stops as usual" onclick={() => sleep(null)}>{app.meta ? 'I’m back' : 'Turn off'}</button>
   </div>
 {/if}

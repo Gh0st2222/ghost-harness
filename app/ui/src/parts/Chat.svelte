@@ -9,6 +9,7 @@
   import Composer from './Composer.svelte';
   import GoBack from './GoBack.svelte';
   import Home from './Home.svelte';
+  import Hours from './Hours.svelte';
   import Icon from './Icon.svelte';
   import Pic from './Pic.svelte';
   import PlanBar from './PlanBar.svelte';
@@ -92,13 +93,32 @@
     void [app.entries, live.text, live.reasoning, live.active, live.asks, live.notice, live.writing];
     const jump = shown !== (app.meta?.id ?? '');
     if (jump) ((shown = app.meta?.id ?? ''), (stick = true));
-    if (stick) tick().then(() => box && (box.scrollTop = box.scrollHeight));
+    if (stick) tick().then(() => (box && (box.scrollTop = box.scrollHeight), fill()));
+    app.atEnd = stick;
   });
+  /** The part before joins above, and what the user looks at stays where it is. */
+  async function older() {
+    if (!box || !app.early.count) return;
+    const seen = [...box.querySelectorAll('article')].find((a, i, l) => (i > 0 || l.length === 1) && a.getBoundingClientRect().bottom > 0);
+    const [top, left] = [seen?.getBoundingClientRect().top ?? 0, box.scrollHeight - box.scrollTop];
+    if (!(await app.older())) return;
+    await tick();
+    if (stick) box.scrollTop = box.scrollHeight;
+    else if (seen?.isConnected) box.scrollTop += seen.getBoundingClientRect().top - top;
+    else box.scrollTop = box.scrollHeight - left;
+    fill();
+  }
+  /** Many steps fold into one line, so a part can be too short to scroll. */
+  function fill() {
+    if (box && app.early.count && (box.scrollTop < 800 || box.scrollHeight < box.clientHeight + 200)) older();
+  }
   function scrolled() {
     if (!box) return;
     const gap = box.scrollHeight - box.scrollTop - box.clientHeight;
     stick = gap < 60;
     away = gap > 400;
+    app.atEnd = stick;
+    fill();
   }
 
   let tick1 = $state(0);
@@ -137,6 +157,7 @@
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="scroll" bind:this={box} use:pictures onloadcapture={() => stick && box && (box.scrollTop = box.scrollHeight)} onscroll={scrolled} onclick={clicked}>
       <div class="col">
+        {#if app.early.count}<button class="note before" onclick={older}>Earlier messages are loading</button>{/if}
         {#each turns as t, i (t.id)}
           {@const last = i === turns.length - 1}
           <article class:old={!last}>
@@ -163,14 +184,14 @@
               {#if live.text}<div class="md writing">{@html render(live.text, false)}</div>{/if}
               {#if live.notice}<div class="note"><Icon name="reload" size={14} />{live.notice}</div>{/if}
               {#if live.writing && !busyStep}<div class="now">{label(live.writing.name, {}, undefined, true).verb}{live.writing.size > 400 ? `, ${Math.round(live.writing.size / 100) / 10}k characters so far` : ''}</div>
-              {:else if !live.text && !live.reasoning && !busyStep && !live.asks.length && !live.notice}<div class="now">{spent < 4000 ? 'Starting' : 'Waiting for the model'}</div>{/if}
+              {:else if !live.text && !live.reasoning && !busyStep && !live.asks.length && !live.notice && !app.meta?.away?.rest}<div class="now">{spent < 4000 ? 'Starting' : 'Waiting for the model'}</div>{/if}
             {/if}
             {#if t.end}
               <footer>
                 {#if t.end.files.length}
                   <button class="files" onclick={() => app.showStage('changes', t.end!.id)}>{t.end.files.length} file{t.end.files.length === 1 ? '' : 's'} changed {#if sum(t.end.files, 'added') || sum(t.end.files, 'removed')}<span class="mono"><i class="a">+{sum(t.end.files, 'added')}</i> <i class="d">−{sum(t.end.files, 'removed')}</i></span>{/if}</button>
                 {/if}
-                <span>{t.stopped ? 'Stopped after' : 'Took'} {span(t.end.ms)}</span>
+                {#if last}<button class="took" title="See where the time went" onclick={() => (app.hours = !app.hours)}>{t.stopped ? 'Stopped after' : 'Took'} {span(t.end.ms)}</button>{:else}<span>{t.stopped ? 'Stopped after' : 'Took'} {span(t.end.ms)}</span>{/if}
                 {#if t.end.cost > 0}<span>{money(t.end.cost)}</span>{/if}
                 {#if say(t)}<button class="icon" aria-label="Copy the answer" title="Copy the answer" onclick={() => (navigator.clipboard.writeText(say(t)), app.say('Copied.'))}><Icon name="copy" size={14} /></button>{/if}
                 {#if !app.meta.copy && !live.running}<button class="icon later" aria-label="Go on from here in a new session" title="Go on from here in a new session" onclick={() => app.fork(t.end!.id)}><Icon name="split" size={14} /></button>{/if}
@@ -185,6 +206,7 @@
       {#if away}<button class="down icon" aria-label="Jump to the newest message" onclick={() => box?.scrollTo({ top: box.scrollHeight, behavior: 'smooth' })}><Icon name="down" /></button>{/if}
       <div class="col">
         {#each live.asks.slice(0, 1) as a (a.id)}<AskCard ask={a} more={live.asks.length - 1} />{/each}
+        {#if app.hours}<Hours />{/if}
         <PlanBar {spent} />
         <Composer />
       </div>
@@ -205,14 +227,16 @@
   .tools { position: absolute; right: 6px; top: 7px; opacity: 0; background: var(--raise); border-radius: 7px; }
   .user:hover .tools, .tools:focus-within { opacity: 1; }
   .note, .now { display: flex; align-items: center; gap: 8px; color: var(--faint); min-height: 26px; }
-  .now { color: var(--light-text); animation: breathe 1.8s ease-in-out infinite; }
+  .now { color: var(--light-text); animation: breathe 2.4s steps(4) infinite; }
+  /* In steps, because a smooth one makes the graphics card draw the window sixty times a second, all day. */
   @keyframes breathe { 50% { opacity: 0.45; } }
-  .writing > :global(:last-child)::after { content: ''; display: inline-block; width: 0.5em; height: 1em; margin-left: 3px; vertical-align: -0.14em; border-radius: 2px; background: var(--light); box-shadow: 0 0 12px var(--light); animation: breathe 1s ease-in-out infinite; }
+  .writing > :global(:last-child)::after { content: ''; display: inline-block; width: 0.5em; height: 1em; margin-left: 3px; vertical-align: -0.14em; border-radius: 2px; background: var(--light); box-shadow: 0 0 12px var(--light); animation: breathe 1.2s steps(3) infinite; }
   .writing > :global(:is(.code, .table, ul, ol):last-child)::after { display: none; }
   .error { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); border-radius: var(--radius); }
   .error > :global(svg) { color: var(--danger); flex: none; margin-top: 3px; }
   .error span { flex: 1; overflow-wrap: anywhere; }
   footer { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; color: var(--faint); font-size: 0.93em; min-height: 30px; font-variant-numeric: tabular-nums; }
+  .took:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; } .before { margin: 0 auto 14px; }
   .later { margin-left: -10px; }
   .wide { flex-basis: 100%; }
   .files { color: var(--text); border: 1px solid var(--line-strong); border-radius: 7px; padding: 3px 10px; }

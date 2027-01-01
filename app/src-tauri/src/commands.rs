@@ -34,7 +34,7 @@ fn e(x: impl std::fmt::Display) -> String {
 
 pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
-        boot, sessions, open_session, create_session, delete_session, fork_session, export_session, search_sessions, spent, change_session, send, set_away, wind_down, stop, clear_queue, take_back, show_picture, job_output, stop_job, clear_jobs, set_aside, answer, compact, undo_note, rewind, changes, restore, repo, folder_repo, commit, push, suggest_commit, merge_copy, github, github_lists, create_pull, suggest_pull, pull, publish, copy_state, save_settings, services, connect, disconnect, models, mcp_status, extras, files,
+        boot, sessions, open_session, earlier, hours, create_session, delete_session, fork_session, export_session, search_sessions, spent, change_session, send, set_away, wind_down, stop, clear_queue, take_back, show_picture, job_output, stop_job, clear_jobs, set_aside, answer, compact, undo_note, rewind, changes, restore, repo, folder_repo, commit, push, suggest_commit, merge_copy, github, github_lists, create_pull, suggest_pull, pull, publish, copy_state, save_settings, services, connect, disconnect, models, mcp_status, extras, files,
         read_image, load_image, watch_screen, close_hidden, release_screen, browser_input, browser_open, browser_window, browser_size, browser_console, local_pages, open_term, write_term, resize_term, close_term, open_path, open_file, recorded, uploads, set_auto_push, spare, set_spare, copy_now, open_link, try_notice, update_now, update_look, update_go, update_cancel, memory, save_memory, ready, quit
     ]
 }
@@ -70,6 +70,17 @@ async fn sessions(app: State<'_, App>) -> Res<Vec<Value>> {
 #[tauri::command]
 async fn open_session(app: State<'_, App>, id: String) -> Res<Value> {
     app.engine.snapshot(&id).map_err(e)
+}
+
+/// A part further back in a long chat.
+#[tauri::command]
+async fn earlier(app: State<'_, App>, id: String, before: String, to: Option<String>) -> Res<Value> {
+    app.engine.earlier(&id, &before, to.as_deref()).map_err(e)
+}
+
+#[tauri::command]
+async fn hours(app: State<'_, App>, id: String) -> Res<Value> {
+    app.engine.hours(&id).map(|h| serde_json::json!(h)).map_err(e)
 }
 
 #[tauri::command]

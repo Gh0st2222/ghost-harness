@@ -538,6 +538,22 @@ impl Drop for Shells {
     }
 }
 
+/// Stands before each new output of a command that is repeated.
+const AGAIN: char = '\u{1e}';
+
+/// A script that repeats the command until its output matches. It only prints what changed.
+pub fn until(command: &str, until: &str, every: u64) -> String {
+    format!(
+        "try {{ $ghostUntil = [regex]::new('{}', 'IgnoreCase, Multiline') }} catch {{ 'until isn''t a regular expression: ' + $_.Exception.InnerException.Message; exit 1 }}\r\n$ghostLast = $null\r\nwhile ($true) {{\r\n$ghostNow = (& {{\r\n{command}\r\n}} 2>&1 | Out-String).TrimEnd()\r\nif ($ghostNow -cne $ghostLast) {{ \"$([char]0x1e)$ghostNow\"; $ghostLast = $ghostNow }}\r\nif ($ghostUntil.IsMatch($ghostNow)) {{ exit 0 }}\r\nStart-Sleep -Seconds {every}\r\n}}",
+        until.replace('\'', "''")
+    )
+}
+
+/// The last output of such a command. All of it for any other.
+pub fn newest(text: &str) -> &str {
+    text.rsplit(AGAIN).next().unwrap_or(text)
+}
+
 pub fn strip_ansi(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut it = s.chars().peekable();
@@ -547,7 +563,7 @@ pub fn strip_ansi(s: &str) -> String {
             if c == '\r' && it.peek() != Some(&'\n') {
                 let line = out.rfind('\n').map_or(0, |i| i + 1);
                 out.truncate(line);
-            } else if c != '\r' {
+            } else if c != '\r' && c != AGAIN {
                 out.push(c);
             }
             continue;
@@ -606,6 +622,19 @@ mod tests {
         assert_eq!((b.exit, b.text.trim()), (Some(3), "bad"));
         assert_eq!(d.unwrap().exit, Some(1));
         assert!(slow.unwrap().timed_out);
+    }
+
+    #[tokio::test]
+    async fn repeats_until_it_is_there() {
+        let (s, c, never, d) = (Shells::default(), CancellationToken::new(), CancellationToken::new(), tempfile::tempdir().unwrap());
+        let count = "$n = 1 + [int](Get-Content n.txt -ErrorAction SilentlyContinue); $n | Set-Content n.txt; \"try $n it's\"";
+        let run = |cmd: String, secs| { let (s, c, never, d) = (&s, &c, &never, d.path()); async move { s.run(&cmd, "", d, true, Duration::from_secs(secs), c, never, quiet()).await.unwrap() } };
+        let r = run(until(count, "^TRY [3-9] it's$", 1), 40).await;
+        assert_eq!((r.exit, newest(&r.text).trim()), (Some(0), "try 3 it's"));
+        assert!(strip_ansi(&r.text).starts_with("try 1 it's\ntry 2"));
+        let (never_there, wrong) = tokio::join!(run(until("'still building'", "done", 1), 4), run(until("1", "(", 1), 40));
+        assert!(never_there.timed_out && newest(&never_there.text).trim() == "still building");
+        assert!(wrong.exit == Some(1) && wrong.text.contains("isn't a regular expression"), "{}", wrong.text);
     }
 
     #[tokio::test]

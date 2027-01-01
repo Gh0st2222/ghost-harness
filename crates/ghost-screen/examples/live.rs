@@ -51,7 +51,7 @@ async fn main() -> anyhow::Result<()> {
     if hidden {
         let there: Vec<isize> = hidden_windows().iter().map(|w| w.id).collect();
         check("on the hidden desktop only", there.contains(&t.id) && there.contains(&cover.id) && all_windows().iter().all(|w| w.id != t.id && w.id != cover.id));
-        check("a picture without holding it", hidden_frame(t.id, 900_000.0).is_ok_and(|j| j.len() > 3000));
+        check("a picture without holding it", hidden_frame(t.id, 900_000.0, 0).is_ok_and(|(n, j)| j.is_some_and(|j| j.len() > 3000) && n > 0));
     }
     let find = |v: &View, what: &str| -> Target { Target::Element(v.elements.lines().find(|l| l.contains(what)).and_then(|l| l.split(['[', ']']).nth(1)?.parse().ok()).unwrap_or(999)) };
     let only_web = std::env::var_os("ONLY_WEB").is_some();

@@ -32,7 +32,7 @@ const scenarios = {
     { say: 'Round it is.' },
     { calls: [call('read', { path: 'big.rs', offset: 1, limit: 1500 })] },
     { calls: [call('read', { path: 'big.rs', offset: 1700, limit: 200 })] },
-    { expect: (r) => r.results[0].includes('will soon be condensed') && r.results[0].includes('use remember'), calls: [call('grep', { pattern: 'dial 1234' })] },
+    { expect: (r) => r.results[0].includes('The app condenses it by itself') && r.results[0].includes('use remember'), calls: [call('grep', { pattern: 'dial 1234' })] },
   ],
   'notes condensed': [
     { expect: (r) => r.last.includes('## Keep open') && r.last.includes('lines fit in all'), say: '## Goal\nA round dial for the clock, and never the mouse.\n\n## Next step\nChange line 110.\n\n## Keep open\n- `big.rs` 100-139 the round dial\n- nothing.rs 1-20' },
@@ -237,11 +237,10 @@ const scenarios = {
   ],
   night: [
     { calls: [call('plan', { steps: [{ text: 'Build the clock', status: 'doing' }, { text: 'Test the clock', status: 'todo' }] }), call('ask', { question: 'Which wood should it have?', options: [{ label: 'Oak' }, { label: 'Pine' }] })] },
-    { expect: (r) => r.results[1].includes("asleep and can't answer"), calls: [call('write', { path: 'clock.txt', content: 'oak' }), call('finish', { state: 'done', missing: [] })] },
+    { expect: (r) => r.results[1].includes("asleep and can't answer"), calls: [call('write', { path: 'clock.ps1', content: '"oak"\n' }), call('finish', { state: 'done', missing: [] })] },
     { expect: (r) => r.results[1].includes('still has open steps: Build the clock; Test the clock'), calls: [call('finish', { state: 'done', missing: ['a test in the rain'] })] },
     { expect: (r) => r.results[0].includes('You say yourself that this is missing: a test in the rain'), say: 'I stop early.' },
-    { expect: (r) => r.last.includes('Automatic check'), say: 'And again.' },
-    { expect: (r) => r.last.includes('The user is asleep') && r.last.includes('Their goal: the clock runs') && r.last.includes('[todo] Test the clock'), calls: [call('shell', { command: "Start-Sleep 5; 'slept well'", about: 'Test the first half' })] },
+    { expect: (r) => r.last.includes('The user is asleep') && !r.last.includes('Automatic check') && r.last.includes("clock.ps1 and haven't run") && r.last.includes('Their goal: the clock runs') && r.last.includes('[todo] Test the clock'), calls: [call('shell', { command: "Start-Sleep 5; 'slept well'", about: 'Test the first half' })] },
     { expect: (r) => r.results[0].includes('slept well') && r.results[0].includes('the user is back') && !r.results[0].includes('background'), calls: [call('shell', { command: "Start-Sleep 5; 'slept again'", about: 'Test the second half' })] },
     { expect: (r) => r.results[0].includes('slept again') && r.results[0].includes('just went to sleep') && !r.results[0].includes('background'), calls: [call('plan', { steps: [{ text: 'Build the clock', status: 'done' }, { text: 'Test the clock', status: 'done' }] }), call('finish', { state: 'done', missing: [] })] },
     { expect: (r) => r.results[1].startsWith('Not finished yet') && r.results[1].includes('Their goal: the clock is tested') && r.results[1].includes('Build a clock'), calls: [call('plan', { steps: [{ text: 'Build the clock', status: 'done' }, { text: 'Test the clock', status: 'done' }] }), call('finish', { state: 'done', missing: [] })] },
@@ -262,9 +261,30 @@ const scenarios = {
   outage: [
     { expect: (r) => r.last.includes('The user is asleep') && r.last.includes('connection to the model failed'), calls: [call('shell', { command: 'git push', about: 'Publish the commits' })] },
     { expect: (r) => r.results[0].includes("needs the user's OK, and they're asleep"), calls: [call('finish', { state: 'blocked', missing: ['the push'] })] },
-    { expect: (r) => r.results[0].startsWith('Not finished yet') && r.results[0].includes('nothing you can do without them'), calls: [call('finish', { state: 'blocked', missing: ['the push'] })] },
+    { expect: (r) => r.results[0].includes('Say in `need` what exactly'), calls: [call('finish', { state: 'blocked', need: 'Allow the push', missing: ['the push'] })] },
+    { expect: (r) => r.results[0].startsWith('Not finished yet') && r.results[0].includes('nothing you can do without them'), calls: [call('finish', { state: 'blocked', need: 'Allow the push', missing: ['the push'] })] },
     { expect: (r) => r.results[0].includes('git push'), say: 'Everything but the push is done.' },
   ],
+  // Only the user can help, but work is left: it rests and looks again. The second time something has changed.
+  stuck: [
+    { expect: (r) => !r.last.includes('A long conversation is no reason'), calls: [call('plan', { steps: [{ text: 'Paint the clock', status: 'doing' }] }), call('finish', { state: 'blocked', need: 'Tell me the colour of the clock', missing: [] })] },
+    { calls: [call('finish', { state: 'blocked', need: 'Tell me the colour of the clock', missing: [] })] },
+    { expect: (r) => r.results[0].startsWith('Good. Now write the report') && r.results[0].includes('Begin with what you need from them'), say: 'I need the colour of the clock from you.' },
+    { expect: (r) => r.last.includes('You rested for a while') && r.last.includes('Tell me the colour of the clock') && r.last.includes('of its room'), calls: [call('finish', { state: 'blocked', need: 'Tell me the colour of the clock', missing: [] })] },
+    { expect: (r) => r.results[0].startsWith('Good. Now write the report'), say: 'Still no colour.' },
+    { expect: (r) => r.last.includes('You rested for a while'), calls: [call('plan', { steps: [{ text: 'Paint the clock', status: 'done' }] }), call('finish', { state: 'done', missing: [] })] },
+    { expect: (r) => r.results[1].startsWith('Good. Now write the report') && !r.results[1].includes('Begin with what you need'), say: 'I found the paint: it is green.' },
+  ],
+  // Waiting in one call instead of looking again and again, and what the app then knows about the time.
+  hours: [
+    { calls: [call('plan', { stages: [{ text: 'The tide server runs', status: 'doing', done_when: 'it answers' }, { text: 'It has a dial', status: 'todo', done_when: 'it can be seen' }], steps: [{ text: 'Start it', status: 'doing' }] }), call('shell', { command: "1..6 | ForEach-Object { \"tick $_\"; Start-Sleep 1 }\n'tide server is ready'\nStart-Sleep 4\n'closed'", about: 'Start the tide server', background: true })] },
+    { calls: (r) => [call('process', { action: 'wait', id: r.results[1].match(/sh_\w+/)[0], until: 'is ready' })] },
+    { expect: (r) => r.results[0].includes('tide server is ready') && !r.results[0].includes('closed'), calls: [call('shell', { command: "if (Test-Path tide.txt) { 'high water' } else { Set-Content tide.txt x; 'low water' }", until: 'high water', every: 5, about: 'Look at the water' })] },
+    { expect: (r) => r.results[0].includes('high water') && !r.results[0].includes('\x1e'), calls: [call('plan', { stages: [{ text: 'The tide server runs', status: 'done' }, { text: 'It has a dial', status: 'doing', done_when: 'it can be seen' }], steps: [{ text: 'Draw the dial', status: 'doing' }] })] },
+    { expect: (r) => /a stage is finished\. It took \d+m of work\..*Did you learn/s.test(r.results[0]), calls: [call('plan', { stages: [{ text: 'The tide server runs', status: 'done' }, { text: 'It has a dial', status: 'done' }], steps: [{ text: 'Draw the dial', status: 'done' }] })] },
+    { say: 'The tide server runs.' },
+  ],
+  'long ago': [{ say: 'I still know all of it.' }],
   poor: [
     { calls: [call('shell', { command: 'Start-Sleep 3', about: 'Spend money' })] },
     { expect: (r) => r.results[0].includes('just went to sleep'), calls: [call('glob', { pattern: '*.txt' })] },

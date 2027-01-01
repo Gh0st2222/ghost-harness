@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app, span, busy } from '../lib/store.svelte';
+  import { doing } from '../lib/doing';
   import type { Leg } from '../lib/types';
   import Icon from './Icon.svelte';
   import Score from './Score.svelte';
@@ -14,6 +15,10 @@
   const past = $derived(road.filter((s) => s.status === 'done'));
   const at = $derived(road.find((s) => s.status === 'doing') ?? road.find((s) => s.status === 'todo'));
   let all = $state(false);
+  const now2 = $derived(spent >= 0 && live.running ? doing(live, app.meta?.away ?? null) : null);
+  /** Steps follow each other quickly. Only what lasts is worth reading. */
+  const age = $derived(now2 && spent >= 0 ? Date.now() - now2.since : 0);
+  const what = $derived(now2 && (age >= 4000 || app.meta?.away?.rest) ? now2.text : 'Working');
   // Reads `spent`, which counts on every second while Ghost works.
   const took = (s: Leg) => s.ms + (spent > 0 && live.running && s.since ? Math.max(0, Date.now() - s.since) : 0);
   const score = $derived(app.meta?.score ?? null);
@@ -56,10 +61,11 @@
           <span class="n">{#if !open && score?.points.length}{score.name} {score.points.at(-1)!.value.toLocaleString('en', { maximumFractionDigits: 2 })}{score.target != null ? ` of ${score.target.toLocaleString('en')}` : ''}, {/if}{#if road.length}{past.length} of {road.length} stages{:else}{done} of {plan.length}{/if}</span>
           <span class="c" class:open><Icon name="right" size={13} /></span>
         </button>
-      {:else}<span class="grow quiet">{live.running ? 'Working' : ''}</span>{/if}
+      {:else}<span class="grow quiet cut doing" title={now2?.about || undefined}>{#if live.running}{what}{#if age >= 4000}<span class="for">{span(age)}</span>{/if}{/if}</span>{/if}
       {#if jobs.length}<button class="quiet jobs" title={jobs.map((p) => p.about || p.command).join('\n')} onclick={() => ((app.job = jobs.at(-1)!.id), app.showStage('jobs'))}>{jobs.length} running in the background</button>{/if}
-      {#if live.running}<span class="time">{span(Math.max(1000, spent))}</span>{/if}
+      {#if live.running}<button class="time" title="See where the time went" aria-expanded={app.hours} onclick={() => (app.hours = !app.hours)}>{span(Math.max(1000, spent))}</button>{/if}
     </div>
+    {#if show && live.running}<div class="line doing quiet" title={now2?.about || undefined}><span class="cut">{what}</span>{#if age >= 4000}<span class="for">{span(age)}</span>{/if}</div>{/if}
     {#if open && show}
       {#if road.length}
         <ol class="road">
@@ -76,6 +82,8 @@
   .bar { margin: 0 12px; border: 1px solid var(--line); border-bottom: 0; border-radius: 10px 10px 0 0; background: var(--side); }
   .head { display: flex; align-items: center; gap: 14px; padding: 0 13px; min-height: 35px; }
   .head button { display: flex; align-items: center; gap: 10px; min-height: 35px; }
+  .doing { min-width: 0; } .for { margin-left: 10px; color: var(--soft); flex: none; } .time:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+  .line { display: flex; align-items: baseline; padding: 0 13px 8px; min-width: 0; } .line .cut { min-width: 0; }
   .dots { display: flex; gap: 4px; flex: none; }
   i { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--faint); display: block; }
   i.done { background: var(--faint); }

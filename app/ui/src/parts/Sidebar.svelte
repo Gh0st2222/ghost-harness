@@ -128,7 +128,7 @@
   .more { width: 0; overflow: hidden; }
   .s:hover .more, .s:focus-within .more { width: 30px; overflow: visible; }
   .run, .wait { width: 8px; height: 8px; border-radius: 50%; background: var(--light); flex: none; margin-right: 6px; }
-  .run { animation: breathe 1.6s ease-in-out infinite; }
+  .run { animation: breathe 2.4s steps(4) infinite; }
   .wait { background: none; border: 2px solid var(--warn); width: 9px; height: 9px; }
   @keyframes breathe { 50% { opacity: 0.3; } }
   .name { margin: 4px 0; }

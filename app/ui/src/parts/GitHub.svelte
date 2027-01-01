@@ -207,6 +207,6 @@
   .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 7px; overflow: hidden; flex: none; } .seg button { height: 27px; padding: 0 11px; color: var(--soft); font-size: 0.93em; } .seg .on { background: var(--press); color: var(--text); }
   .list { padding: 0 5px 14px; } .list > .sub { padding: 4px 9px; }
   .item { display: flex; align-items: center; gap: 6px; padding: 7px 4px 7px 9px; border-radius: 7px; } .item:hover { background: var(--hover); } .item .t { overflow-wrap: anywhere; line-height: 1.4; }
-  .turn :global(svg) { animation: turn 0.9s linear infinite; } @keyframes turn { to { transform: rotate(360deg); } }
+  .turn :global(svg) { animation: turn 1s steps(8) infinite; } @keyframes turn { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .turn :global(svg) { animation: none; opacity: 0.5; } }
 </style>
