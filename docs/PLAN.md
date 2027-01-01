@@ -45,7 +45,9 @@ crates/ghost-screen    window capture, UI Automation, background input, agent cu
 crates/ghost-browser   private browser over the DevTools protocol
 crates/ghost-cli       the same agent in a terminal; also used for tests
 app/src-tauri          desktop shell
-app/ui                 interface (Svelte 5, TypeScript)
+app/ui                 the earlier window (Svelte 5, TypeScript)
+crates/ghost-bridge    the engine as a program of its own, for the window in Blood
+blood                  the new window (Blood)
 ```
 
 ## Computer control
@@ -164,3 +166,7 @@ A run against the real model needs your API key, which only you should enter.
 - The page keeps only the newest part of a chat (`page.rs`). 40,000 entries made it use over 800 MB, and every new line took a quarter of a second. What the side pane needs from the rest comes as a short summary.
 - Endless animations run in a few steps. A smooth one makes the graphics card draw the window sixty times a second as long as Ghost works.
 - When the app itself takes over three seconds between a step and its result, it writes the parts of that time to `slow.jsonl` in its folder. No text from the chat goes in there.
+- The window in Blood talks to a program of its own, `ghost-bridge.exe`, which takes the functions of the earlier window at build time (`build.rs`) instead of copying them. Both windows therefore always do the same.
+- Blood builds console programs without an icon, and by default only for the processor at hand. `ghost-setup.exe --dress` and `BLOOD_CPU=generic` take care of both.
+- Answers from the engine don't come back in the order of the questions. What needs the settings of a moment ago, such as the state of MCP servers, is asked once they are saved.
+- A new window on a young language needs a way back: the earlier one opens by itself if the new one shows nothing within 15 seconds, with Shift, or from the settings.

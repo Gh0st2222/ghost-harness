@@ -312,7 +312,7 @@ pub fn State.more_items(s: State, name: str, a: str, mut out: Vec<Item>) {
         for x in [("Phone", "390 × 844", "390x844"), ("Tablet", "820 × 1180", "820x1180"), ("Laptop", "1280 × 800", "1280x800"), ("Large screen", "1920 × 1080", "1920x1080")] { let l = x.2.split("x").map { n => (std.num.parse_i64(n) ?? 0).to_f32() }; out.push(it(x.0, x.1, "window", s.live().pw == l[0], "web_size:${x.2}")) }
         out.push(it("Light colours", "", "", false, "web_dark:no")); out.push(it("Dark colours", "", "", false, "web_dark:yes"))
         out.push(it(if s.open.contains_str("console") { "Hide the console" } else { "Show the console" }, "", "terminal", false, "console"))
-        out.push(it("Put a picture into the message", "", "image", false, "live_shot:page"))
+        out.push(it("Put a picture in the message", "", "image", false, "live_shot:page"))
         out.push(it("Open in your own browser", "", "open", false, "link:${s.live().url}"))
     } else { s.settings_items(name, a, mut out) }
 }

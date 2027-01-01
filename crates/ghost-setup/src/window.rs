@@ -398,7 +398,7 @@ impl App {
             let _ = EnumWindows(Some(each), LPARAM(&pids as *const _ as isize));
         }
         // A program without a window, such as the command line, has to be closed by hand.
-        if !self.others().iter().any(|o| o.1.ends_with(APP)) {
+        if !self.others().iter().any(|o| o.1.ends_with(APP) || o.1.ends_with("ghost-ui.exe")) {
             unsafe {
                 let _ = SetWindowTextW(self.control(BODY), w!("Ghost is running in a terminal. End it there, and this goes on by itself."));
                 let _ = InvalidateRect(Some(self.control(BODY)), None, true);

@@ -1,0 +1,578 @@
+/// The settings, and the dialogs for deleting, closing and updating.
+namespace ghost_ui
+
+const GB: f64 = 1073741824.0
+
+/// What belongs together stands together. The names are the same as in today's window.
+fn parts() -> Vec<(str, str)> {
+    [("account", "Models and accounts"), ("look", "General"), ("updates", "Updates"), ("", ""), ("agent", "How Ghost works"), ("computer", "Browser and apps"), ("rights", "Permissions"), ("", ""), ("memory", "Memory"), ("guides", "Guides"), ("servers", "MCP servers"), ("", ""), ("storage", "Storage"), ("copy", "Second copy"), ("keys", "Shortcuts")]
+}
+
+fn line_box() -> ui.Box { ui.Box { align: .Center, gap: 14.0, pad: ui.Insets.xy(0.0, 7.0) } }
+fn title(mut v: ui.View<Msg>, k: Look, key: str, t: str) { v.row(key, ui.Box { h: .Hug, pad: ui.Insets { top: 14.0, bottom: 2.0 } }) { v => word(mut v, k, "t", t, .UiBold, k.ui() + 1.0, .Text) } }
+fn about(mut v: ui.View<Msg>, k: Look, name: str, t: str) { v.col("about", ui.Box { gap: 2.0 }) { v => words(mut v, k, "n", name, .Ui, k.ui(), .Text); if !t.is_empty() { note(mut v, k, "a", t) } } }
+fn toggle(s: State, mut v: ui.View<Msg>, key: str, name: str, t: str) { v.row(key, line_box()) { v => about(mut v, s.k, name, t); switch(mut v, s.k, "sw", s.yes(key), "flip:$key") } }
+fn number_row(s: State, mut v: ui.View<Msg>, key: str, name: str, t: str) { v.row(key, line_box()) { v => about(mut v, s.k, name, t); field(s, mut v, "f", "n_$key", "", .Fixed(96.0), "") } }
+fn plain(mut v: ui.View<Msg>, k: Look, key: str, t: str) { words(mut v, k, key, t, .Ui, k.small() + 0.5, .Soft) }
+fn bad(mut v: ui.View<Msg>, k: Look, key: str, t: str) { words(mut v, k, key, t, .Ui, k.small() + 0.5, .Danger) }
+
+/// Numbers a person can set, with what is allowed.
+fn limits(key: str) -> (i64, i64) { match key { "compact_at" => (40000, 800000), "shell_timeout" => (10, 1800), _ => (1, 3650) } }
+/// Commands or tools that may run without a question, as pairs of place and name.
+fn State.allowed(s: State, key: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let all = s.settings.clone()
+    for p in keys(jv(all, key)) { for c in jt(jv(all, key), p) { out.push((p.clone(), c.clone())) } }
+    move out
+}
+fn State.drop_allowed(mut s: State, key: str, n: u64) {
+    let l = s.allowed(key)
+    if n >= l.len() { return }
+    let all = jv(s.settings, key)
+    let (p, c) = (l[n].0.clone(), l[n].1.clone())
+    let left = jt(all, p)
+    left.retain({ x => x != c })
+    put_in(mut all, p, texts(left))
+    put_in(mut s.settings, key, all)
+    s.save()
+}
+
+/// JSON over several lines, for people.
+fn pretty(v: std.json.Value, deep: u64) -> str {
+    let pad = "  ".repeat(deep + 1)
+    let end = "  ".repeat(deep)
+    if v.is_object() && v.len() > 0 {
+        let out = "{\n"
+        let l = keys(v)
+        for i in 0..l.len() { out.push(pad); out.push(text(l[i]).encode()); out.push(": "); out.push(pretty(jv(v, l[i]), deep + 1)); out.push(if i + 1 < l.len() { ",\n" } else { "\n" }) }
+        out.push(end); out.push("}")
+        return move out
+    }
+    v.encode()
+}
+
+/// Called when the settings open or another part of them is chosen.
+pub fn State.opened_dialog(mut s: State) {
+    s.pane_stale = true
+    s.sure = ""
+    if s.dialog == "update" { s.lay_sheet(); return }
+    if s.dialog != "settings" { return }
+    let _ = s.data.remove("said")
+    match s.section {
+        "account" => { s.call("services", NIL, "services", ""); s.want("spent", "spent", NIL); s.load_account(true) }
+        "agent" | "storage" => for key in ["compact_at", "shell_timeout", "undo_days"] { s.fill("n_$key", "${ji(s.settings, key)}") }
+        "computer" => if s.got("your_browser") is .Null { s.want("your_browser", "your_browser", NIL) }
+        "memory" => {
+            s.want("mem_user", "memory", obj([("project", NIL)]))
+            let p = s.memory_of()
+            if !p.is_empty() { s.want("mem_proj", "memory", obj([("project", text(p))])) }
+        }
+        "servers" => { s.write("mcp", pretty(jv(s.settings, "mcp"), 0)); s.want("mcp_status", "mcp_status", NIL) }
+        "guides" => { s.fill("find_guide", ""); s.extras() }
+        "copy" => s.call("spare", NIL, "spare", "")
+        _ => {}
+    }
+    if s.section == "storage" && !s.asking("disk_projects") && s.got("disk_todo").len() == 0 {
+        s.data.insert("disk_reports", list([]))
+        s.want("disk", "disk", NIL)
+        s.want("disk_projects", "disk_projects", NIL)
+    }
+}
+fn State.memory_of(s: State) -> str { if s.on() { home_of(s.meta) } else { s.project.clone() } }
+
+/// Measures one project after the other, so the disk stays free for other things.
+pub fn State.disk_next(mut s: State) {
+    let l = items(s.got("disk_todo"))
+    if l.is_empty() || s.dialog != "settings" || s.section != "storage" { s.data.insert("disk_todo", list([])); return }
+    let p = l.remove(0) ?? NIL
+    s.data.insert("disk_todo", list(l))
+    s.data.insert("disk_now", flag(true))
+    s.call("disk_project", obj([("path", p)]), "disk_step", "")
+}
+pub fn State.disk_came(mut s: State, v: std.json.Value) {
+    let _ = s.data.remove("disk_now")
+    if v.is_object() && (can_go(v) > 0.0 || jn(v, "large") > 0) {
+        let out: Vec<std.json.Value> = []
+        let put = false
+        for r in items(s.got("disk_reports")) {
+            if js(r, "path") == js(v, "path") { continue }
+            if !put && can_go(v) > can_go(r) { out.push(v.clone()); put = true }
+            out.push(r.clone())
+        }
+        if !put { out.push(v.clone()) }
+        s.data.insert("disk_reports", list(out))
+    }
+    s.disk_next()
+}
+fn can_go(p: std.json.Value) -> f64 { let n = 0.0; for i in jl(p, "leftovers") { if !jb(i, "kept") { n += jf(i, "bytes") } }; n }
+fn room_of(n: f64) -> str { if n >= GB { "${fixed(n / GB, 1)} GB" } else if n >= 1048576.0 { "${fixed(n / 1048576.0, 0)} MB" } else if n > 0.0 { "under 1 MB" } else { "nothing" } }
+fn ago(now: i64, ms: i64) -> str { let d = (now - ms) / 86400000; if d < 1 { "today" } else if d < 2 { "yesterday" } else { "$d days ago" } }
+
+pub fn State.act_settings(mut s: State, verb: str, a: str, mut cmds: ui.Cmds<Msg>) {
+    match verb {
+        "save_num" => {
+            let (low, high) = limits(a)
+            let n = std.num.parse_i64(s.val("n_$a").trim()) ?? 0
+            if n >= low && n <= high && n != ji(s.settings, a) { put_in(mut s.settings, a, num(n)); s.save() }
+        }
+        "save_mem" => s.call("save_memory", obj([("project", if a == "proj" { text(s.memory_of()) } else { NIL }), ("text", text(s.written("mem_$a")))]), "quiet", "")
+        "save_mcp" => {
+            let t = s.written("mcp").trim().clone()
+            let v = std.json.Value.parse(if t.is_empty() { "{}" } else { t }) ?? NIL
+            if !v.is_object() { s.data.insert("mcp_bad", text("This isn’t valid JSON. Look for a missing comma or bracket.")); return }
+            let _ = s.data.remove("mcp_bad")
+            put_in(mut s.settings, "mcp", if jv(v, "mcpServers").is_object() { jv(v, "mcpServers") } else { move v })
+            let _ = s.data.remove("mcp_status")
+            // They are asked about once the engine has the new ones.
+            s.busy.insert("mcp_status", true)
+            s.call("save_settings", obj([("settings", s.settings.clone())]), "saved", "mcp")
+        }
+        "drop_app" => { let l = jt(s.settings, "allowed_apps"); let n = std.num.parse_u64(a) ?? 0; if n < l.len() { let _ = l.remove(n) ?? ""; put_in(mut s.settings, "allowed_apps", texts(l)); s.save() } }
+        "drop_rule" => s.drop_allowed("allowed_commands", std.num.parse_u64(a) ?? 0)
+        "drop_tool" => s.drop_allowed("allowed_tools", std.num.parse_u64(a) ?? 0)
+        "own_browser" => { put_in(mut s.settings, "your_browser", flag(!s.yes("your_browser"))); s.save(); let _ = s.data.remove("your_browser"); s.polls.push((s.now + 400, "see_browser")) }
+        "see_browser" => s.want("your_browser", "your_browser", NIL)
+        "try_notice" => s.tell("try_notice", NIL)
+        // The second copy.
+        "copy_to" => s.call("choose", obj([("what", text("folder")), ("title", text("Choose a folder for the second copy")), ("name", text(""))]), "folder_for", "spare")
+        "copy_off" => s.want("settings_now", "set_spare", obj([("folder", text(""))]))
+        "copy_now" => s.tell("copy_now", NIL)
+        // What takes space.
+        "disk_sure" => s.sure = if a.is_empty() { "" } else { "disk:$a" }
+        "disk_clear" => {
+            s.sure = ""
+            s.data.insert("clearing", text(a))
+            // So a failure is said aloud.
+            s.data.insert("cleared", flag(false))
+            s.want("cleared", "disk_clear", obj([("path", text(a))]))
+        }
+        // New versions.
+        "look_update" => s.tell("update_look", NIL)
+        "update_go" => s.tell("update_go", obj([("wait", flag(a == "wait"))]))
+        "update_cancel" => s.tell("update_cancel", NIL)
+        "find_inside" => s.want("inside", "search_sessions", obj([("words", text(s.val("find").trim().clone()))]))
+        "minimize" => { s.dialog = ""; s.tell("minimize", NIL) }
+        "old_window" => s.tell("switch_window", obj([("to", text("web"))]))
+        _ => s.act_account(verb, a, mut cmds)
+    }
+}
+
+pub fn State.landed_settings(mut s: State, slot: str, v: std.json.Value) {
+    match slot {
+        "mem_user" | "mem_proj" => s.write(slot, v.as_str() ?? "")
+        "disk_projects" => { s.data.insert("disk_todo", v.clone()); s.disk_next() }
+        "cleared" => {
+            s.say("${room_of(v.as_f64() ?? 0.0)} are free again.", false)
+            s.want("disk", "disk", NIL)
+            let was = (s.got("clearing").as_str() ?? "").lower()
+            for r in items(s.got("disk_reports")) { if was.starts_with(js(r, "path").lower()) { s.call("disk_project", obj([("path", jv(r, "path"))]), "disk_step", "") } }
+        }
+        _ => s.landed_account(slot, v)
+    }
+}
+
+pub fn State.settings_items(s: State, name: str, a: str, mut out: Vec<Item>) { if name == a && s.ready { out.clear() } }
+
+/// After each change of a one-line field.
+pub fn State.typed(mut s: State, name: str) {
+    if name == "palette" { s.pick = 0 }
+    if name == "find_file" || name == "filter" { s.pane_stale = true }
+    if name.starts_with("n_") { s.soon("save_num:${name[2..name.len()]}") }
+    if name == "find" {
+        // The words may stand inside a conversation too.
+        let q = s.val("find").trim().clone()
+        if q.len() > 2 { s.soon("find_inside") } else { let _ = s.data.remove("inside") }
+    }
+}
+/// Does it once, a moment after the last change.
+pub fn State.soon(mut s: State, what: str) { s.polls.retain({ p => p.1 != what }); s.polls.push((s.now + 600, what.clone())) }
+/// After each change of a larger text.
+pub fn State.edited(mut s: State, name: str) { if name.starts_with("mem_") { s.soon("save_mem:${name[4..name.len()]}") } }
+
+pub fn settings(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let (w, h) = (std.num.min(s.w - 32.0, 920.0), std.num.min(s.h - 32.0, 690.0))
+    let st = framed(mut v, k, .Float, .Strong)
+    let side = ground(mut v, k, .Side)
+    let slim = w < 640.0
+    v.row("settings", ui.Box { style: st, w: .Fixed(w), h: .Fixed(h) }) { v =>
+        v.on_click(.Fresh)
+        v.col("nav", ui.Box { style: side, w: .Fixed((if slim { 150.0 } else { 196.0 }) * std.num.max(1.0f32, k.fs / 14.0)), h: .Fill, gap: 1.0, pad: ui.Insets.all(8.0) }) { v =>
+            v.row("h", ui.Box { h: .Fixed(36.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { v => word(mut v, k, "t", if k.theme == 0 { "SETTINGS" } else { "Settings" }, .Title, 16.0, .Text) }
+            v.scroll("parts", ui.Box { h: .Fill }) { v =>
+                let l = parts()
+                for i in 0..l.len() {
+                    if l[i].0.is_empty() { v.row_ix(i, ui.Box { h: .Fixed(11.0), align: .Center }) { v => rule(mut v, k, "l") }; continue }
+                    let on = s.section == l[i].0
+                    let st = live(mut v, k, on)
+                    v.row_ix(i, ui.Box { style: st, h: .Fixed(30.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0) }) { v =>
+                        v.on_click(.Do("section:${l[i].0}"))
+                        word(mut v, k, "t", l[i].1, .Ui, k.small() + 0.5, if on { .Text } else { .Soft })
+                        if l[i].0 == "updates" && jv(s.update, "found").is_object() { dot(mut v, k, "new", .Light) }
+                    }
+                    v.cursor(.Pointer)
+                }
+            }
+            v.row("ver", ui.Box { h: .Hug, pad: ui.Insets.xy(8.0, 4.0) }) { v => word(mut v, k, "t", "Ghost ${js(s.boot, "version")}", .Ui, k.small() - 0.5, .Faint) }
+        }
+        v.col("right", ui.Box { h: .Fill }) { v =>
+            v.row("top", ui.Box { h: .Fixed(44.0), align: .Center, pad: ui.Insets { left: 22.0, right: 8.0 } }) { v =>
+                let name = ""
+                for p in parts() { if p.0 == s.section { name = p.1.clone() } }
+                word(mut v, k, "t", name, .UiBold, k.ui() + 2.0, .Text)
+                air(mut v, "a")
+                sign(mut v, k, "x", "close", false, "close")
+            }
+            v.scroll("main-${s.section}", ui.Box { h: .Fill, gap: 3.0, pad: ui.Insets { left: 22.0, right: 24.0, bottom: 24.0 } }) { v =>
+                match s.section {
+                    "account" => accounts(s, mut v)
+                    "look" => general(s, mut v)
+                    "updates" => updates(s, mut v)
+                    "agent" => working(s, mut v)
+                    "computer" => computer(s, mut v)
+                    "rights" => rights(s, mut v)
+                    "memory" => memory(s, mut v)
+                    "guides" => guides(s, mut v)
+                    "servers" => servers(s, mut v)
+                    "storage" => storage(s, mut v)
+                    "copy" => second(s, mut v)
+                    _ => shortcut_list(s, mut v)
+                }
+            }
+        }
+    }
+}
+
+fn general(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    title(mut v, k, "h1", "Theme")
+    v.row("themes", ui.Box { gap: 10.0, pad: ui.Insets.xy(0.0, 6.0) }) { v =>
+        for t in [("blood", "Blood", 0u8), ("graphite", "Graphite", 1u8), ("paper", "Paper", 2u8)] {
+            let on = theme_of(s.set("theme")) == t.2
+            let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(color(k, .Hover)), border: .Some(color(k, if on { .Light } else { .Line })), border_w: 1.0, radius: if k.theme == 0 { 0.0 } else { 8.0 } })
+            v.col(t.0, ui.Box { style: st, w: .Fixed(128.0), gap: 7.0, pad: ui.Insets.all(8.0) }) { v =>
+                v.on_click(.Do("set:theme=${t.0}"))
+                let look = Look { theme: t.2 }
+                let page = v.style(ui.Style { bg: .Some(color(look, .Bg)), border: .Some(color(look, .Strong)), border_w: 1.0 })
+                let (a, b, c) = (v.style(ui.Style { bg: .Some(color(look, .Text)) }), v.style(ui.Style { bg: .Some(color(look, .Faint)) }), v.style(ui.Style { bg: .Some(color(look, .Light)) }))
+                v.col("pv", ui.Box { style: page, h: .Fixed(58.0), gap: 6.0, pad: ui.Insets.all(9.0) }) { v => v.rect("a", ui.Box { style: a, w: .Fixed(62.0), h: .Fixed(5.0) }); v.rect("b", ui.Box { style: b, w: .Fixed(44.0), h: .Fixed(5.0) }); v.rect("c", ui.Box { style: c, w: .Fixed(24.0), h: .Fixed(11.0) }) }
+                word(mut v, k, "n", t.1, .Ui, k.small() + 0.5, if on { .Text } else { .Soft })
+            }
+            v.cursor(.Pointer)
+        }
+    }
+    title(mut v, k, "h2", "Text")
+    v.row("size", line_box()) { v => about(mut v, k, "Size", ""); choices(mut v, k, "c", [("text_size=13", "Small"), ("text_size=14", "Normal"), ("text_size=15", "Large"), ("text_size=17", "Larger")], "text_size=${ji(s.settings, "text_size")}", "setn") }
+    title(mut v, k, "h3", "While it works")
+    toggle(s, mut v, "keep_awake", "Keep the computer awake", "Windows doesn’t go to sleep while Ghost works. The screen may still turn off")
+    toggle(s, mut v, "notify", "Notifications", "When it finishes or needs you and the window is in the background. Short questions can be answered right there")
+    if s.yes("notify") {
+        v.row("try", line_box()) { v => about(mut v, k, "Try it", "See one, to check that Windows lets them through"); button(mut v, k, "b", "Show one", .Plain, true, "try_notice") }
+        toggle(s, mut v, "score_notice", "Tell me when it goes in circles", "When its score stands still for hours, or many commits finish nothing. Ghost is told first and decides what to do. You hear of it when that didn’t help")
+    }
+    if s.can_switch() {
+        title(mut v, k, "h4", "Window")
+        v.row("old", line_box()) { v => about(mut v, k, "The earlier window", "This one is new and written in Blood. The earlier one has the see-through theme and takes files you drop on it. Your sessions are the same in both"); button(mut v, k, "b", "Use the earlier one", .Plain, !s.any_running(), "old_window") }
+        if s.any_running() { note(mut v, k, "why", "Ghost restarts for this, so it has to be done with its work first.") }
+    }
+}
+/// Only the installed Ghost has both windows beside each other.
+fn State.can_switch(s: State) -> bool { jb(s.boot, "two_windows") }
+fn State.any_running(s: State) -> bool { for m in s.sessions { if jb(m, "running") { return true } }; false }
+
+fn updates(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let u = s.update
+    let f = jv(u, "found")
+    let (doing, error) = (js(u, "doing"), js(u, "error"))
+    v.row("ver", line_box()) { v =>
+        about(mut v, k, "Ghost ${js(s.boot, "version")}", if doing == "looking" { "Asking GitHub" } else if !error.is_empty() { error.clone() } else if f.is_object() { "${js(f, "version")} is out" } else if ji(u, "looked") > 0 { "This is the newest version" } else { "Not checked yet" })
+        if f.is_object() { button(mut v, k, "b", "Update to ${js(f, "version")}", .Main, true, "release") } else { button(mut v, k, "b", "Look now", .Plain, doing != "looking", "look_update") }
+    }
+    toggle(s, mut v, "updates", "Look for new versions", "Asks Ghost’s page on GitHub when it starts and twice a day. Nothing is installed until you say so")
+    title(mut v, k, "h", "More")
+    v.row("what", line_box()) { v => about(mut v, k, "What changed", "Every version with its notes, on GitHub"); button(mut v, k, "b", "Open", .Plain, true, "link:https://github.com/Gh0st2222/ghost-harness/releases") }
+    v.row("bug", line_box()) { v => about(mut v, k, "Report a problem", "On GitHub, where others can find the answer too"); button(mut v, k, "b", "Open", .Plain, true, "link:https://github.com/Gh0st2222/ghost-harness/issues") }
+}
+
+fn working(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    title(mut v, k, "h1", "New sessions start with")
+    let mode = s.set("mode")
+    v.row("mode", line_box()) { v => about(mut v, k, "Freedom", match mode { "plan" => "Looks and thinks, changes nothing", "ask" => "Asks before each edit and command", "full" => "Doesn’t ask, except before something that could wipe a drive", _ => "Works freely in the project, asks before risky steps" }); choices(mut v, k, "c", [("mode=plan", "Plan"), ("mode=ask", "Ask"), ("mode=auto", "Auto"), ("mode=full", "Full")], "mode=$mode", "set") }
+    let e = match s.set("effort") { "minimal" | "low" => "low", "max" | "xhigh" => "max", _ => "high" }
+    v.row("effort", line_box()) { v => about(mut v, k, "Thinking", "How long it thinks before acting"); choices(mut v, k, "c", [("effort=low", "Quick"), ("effort=high", "Thorough"), ("effort=max", "Maximum")], "effort=$e", "set") }
+    title(mut v, k, "h2", "Checking its work")
+    toggle(s, mut v, "final_check", "Last check", "Before it finishes work it hasn’t tested, Ghost shows the model your request again and asks it to check")
+    toggle(s, mut v, "code_check", "Look for errors after edits", "Tells the model right away when an edit breaks the code. TypeScript is also checked for type errors, with the compiler of the project")
+    toggle(s, mut v, "push_review", "Review before pushing", "With Auto-push on, a second reader looks at new commits before they go out and tells Ghost what it found. Something serious waits for a repair, half an hour at most. Costs a few cents each time")
+    title(mut v, k, "h3", "Searching the web")
+    toggle(s, mut v, "web_search", "Web search", "Free. Ghost asks several sources, such as DuckDuckGo, Stack Overflow and Microsoft Learn, and reads the best pages")
+    let has = jt(s.settings, "connected")
+    if s.yes("web_search") && (has.contains("go") || has.contains("zen")) { toggle(s, mut v, "paid_search", "Paid search as a reserve", "When DuckDuckGo pauses Ghost or finds nothing, it also asks OpenCode’s search, at $$0.01 each. Has to be switched on in the OpenCode Console too") }
+    title(mut v, k, "h4", "Limits")
+    number_row(s, mut v, "compact_at", "Condense at", "Conversation length at which old messages become notes, in tokens, from 40,000 to 800,000. Smaller costs less, larger remembers more detail")
+    number_row(s, mut v, "shell_timeout", "Command time limit", "Seconds, from 10 to 1,800, unless the agent sets its own")
+}
+
+fn computer(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    title(mut v, k, "h1", "Browser")
+    v.row("yb", line_box()) { v => about(mut v, k, "Use your browser", "Ghost opens a second, hidden copy of the browser you use most, so pages look and behave as they do for you. Yours stays untouched. Switched off, it uses a plain one of its own"); switch(mut v, k, "sw", s.yes("your_browser"), "own_browser") }
+    let b = s.got("your_browser")
+    if s.yes("your_browser") && b.is_object() {
+        let (name, trouble) = (js(b, "name"), js(b, "trouble"))
+        note(mut v, k, "which", if !trouble.is_empty() { "$trouble Ghost uses its plain one until you switch this off and on again" } else if name.is_empty() { "None was found, so Ghost uses its own" } else if jb(b, "signed") { "$name. Ghost is signed in wherever you are. Saved passwords are not copied" } else { "$name. $name protects its sign-ins, so sign in once in Ghost’s copy where it needs that: the Browser tab shows it" })
+    }
+    title(mut v, k, "h2", "Programs")
+    toggle(s, mut v, "hidden_screen", "A screen of its own", "Programs Ghost starts open where you don’t see them, so they can’t cover your work or take your mouse. Watch them in the Window tab")
+    toggle(s, mut v, "real_input", "Lend the real mouse without asking", "For the few apps that ignore background input. Ghost waits until you pause, acts for a moment and puts your pointer back")
+    title(mut v, k, "h3", "Apps it may use without asking")
+    let l = jt(s.settings, "allowed_apps")
+    for i in 0..l.len() { v.row_ix(i, line_box()) { v => word(mut v, k, "t", l[i], .Mono, k.small() + 0.5, .Text); air(mut v, "a"); button(mut v, k, "b", "Remove", .Quiet, true, "drop_app:$i") } }
+    if l.is_empty() { plain(mut v, k, "none", "None. Ghost asks the first time it wants to use an app. Password managers and Windows security screens are always off limits.") }
+}
+
+fn rights(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    for g in [("allowed_commands", "Commands it may run without asking", "None beyond what the chosen mode allows.", "drop_rule"), ("allowed_tools", "MCP tools it may use without asking", "None, apart from tools whose server says they only read.", "drop_tool")] {
+        v.col(g.0, ui.Box {}) { v =>
+            title(mut v, k, "h", g.1)
+            let l = s.allowed(g.0)
+            for i in 0..l.len() { v.row_ix(i, line_box()) { v => v.col("t", ui.Box { gap: 2.0 }) { v => words(mut v, k, "c", l[i].1, .Mono, k.small() + 0.5, .Text); note(mut v, k, "p", if g.0 == "allowed_tools" { l[i].0.clone() } else if l[i].0 == "*" { "everywhere" } else { base(l[i].0) }) }; button(mut v, k, "b", "Remove", .Quiet, true, "${g.3}:$i") } }
+            if l.is_empty() { plain(mut v, k, "none", g.2) }
+        }
+    }
+}
+
+fn memory(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    plain(mut v, k, "p", "Ghost’s working notes, one per line. It adds, changes and removes them itself, and you can too. They’re advice to itself, not rules: what you say in a chat always counts more.")
+    title(mut v, k, "h1", "About you")
+    if s.paper_at("mem_user") is .Some(_) { v.col("user", ui.Box { h: .Fixed(150.0) }) { v => area(s, mut v, "mem_user", "Nothing saved yet") } }
+    let p = s.memory_of()
+    if !p.is_empty() {
+        title(mut v, k, "h2", "About ${base(p)}")
+        if s.paper_at("mem_proj") is .Some(_) { v.col("proj", ui.Box { h: .Fixed(190.0) }) { v => area(s, mut v, "mem_proj", "Nothing saved yet") } }
+    }
+    note(mut v, k, "saved", "What you change is saved by itself.")
+}
+
+fn guides(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    v.row("find", ui.Box { gap: 12.0, align: .Center, pad: ui.Insets.xy(0.0, 4.0) }) { v => field(s, mut v, "f", "find_guide", "Find a guide", .Fill, ""); word(mut v, k, "n", "${s.skills.len()} guides", .Ui, k.small(), .Faint) }
+    plain(mut v, k, "p", "The agent sees the names of these guides and loads one only when a task needs it. Type / and a name to use one yourself. Add your own in .ghost\\skills in your user folder.")
+    let q = s.val("find_guide").trim().lower()
+    let groups: Vec<str> = []
+    let shown: u64 = 0
+    for x in s.skills { let g = js(x, "category"); if g.is_empty() { g = "general" }; if !groups.contains(g) { groups.push(move g) } }
+    for g in groups {
+        let first = true
+        for i in 0..s.skills.len() {
+            let x = s.skills[i]
+            let c = js(x, "category")
+            if c != g && !(c.is_empty() && g == "general") { continue }
+            if !q.is_empty() && !"${js(x, "name")} ${js(x, "description")} $c".lower().contains(q) { continue }
+            if first { title(mut v, k, "h$g", g); first = false }
+            shown += 1
+            v.row_ix(i, line_box()) { v =>
+                v.col("t", ui.Box { gap: 2.0 }) { v => word(mut v, k, "n", js(x, "name"), .Mono, k.small() + 0.5, .Text); note(mut v, k, "d", js(x, "description")) }
+                if !js(x, "path").is_empty() { sign(mut v, k, "o", "folder", false, "path:${js(x, "path")}") }
+            }
+        }
+    }
+    if shown == 0 { plain(mut v, k, "none", "No guide matches.") }
+}
+
+fn servers(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    plain(mut v, k, "p", "MCP servers give the agent more tools. Paste the same JSON other apps use. Changes apply to new sessions.")
+    v.col("mcp", ui.Box { h: .Fixed(230.0), pad: ui.Insets.xy(0.0, 6.0) }) { v => area(s, mut v, "mcp", "{ \"blender\": { \"command\": \"uvx\", \"args\": [\"blender-mcp\"] } }") }
+    let wrong = s.got("mcp_bad").as_str() ?? ""
+    if !wrong.is_empty() { bad(mut v, k, "bad", wrong) }
+    v.row("b", ui.Box {}) { v => button(mut v, k, "save", "Save and connect", .Main, true, "save_mcp") }
+    title(mut v, k, "h", "Status")
+    let l = items(s.got("mcp_status"))
+    for i in 0..l.len() {
+        let x = l[i]
+        v.col_ix(i, ui.Box { gap: 2.0, pad: ui.Insets.xy(0.0, 6.0) }) { v => caption(mut v, k, "n", js(x, "name"), .Text); if jb(x, "ok") { note(mut v, k, "t", "Connected, ${many(ji(x, "tools").to_u64(), "tool", "tools")}") } else { bad(mut v, k, "t", js(x, "error")) } }
+    }
+    if l.is_empty() { plain(mut v, k, "none", if s.asking("mcp_status") { "Connecting" } else { "No servers yet." }) }
+}
+
+/// The button that deletes something, which asks once more.
+fn clear_it(s: State, mut v: ui.View<Msg>, id: str, bytes: f64) {
+    let k = s.k
+    let busy = s.asking("cleared")
+    if busy && (s.got("clearing").as_str() ?? "") == id { word(mut v, k, "d", "Deleting", .Ui, k.small(), .Faint) }
+    else if s.sure == "disk:$id" { button(mut v, k, "y", "Delete ${room_of(bytes)}", .Danger, !busy, "disk_clear:$id"); button(mut v, k, "n", "Keep", .Quiet, true, "disk_sure") }
+    else { button(mut v, k, "c", "Clear", .Plain, !busy, "disk_sure:$id") }
+}
+fn storage(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let d = s.got("disk")
+    for x in jl(d, "drives") {
+        let (free, total) = (jf(x, "free"), std.f64.max(jf(x, "total"), 1.0))
+        v.col("d${js(x, "name")}", ui.Box { gap: 6.0, pad: ui.Insets.xy(0.0, 6.0) }) { v =>
+            v.row("t", ui.Box { align: .Center }) { v => caption(mut v, k, "n", js(x, "name"), .Text); air(mut v, "a"); word(mut v, k, "f", "${room_of(free)} free of ${room_of(total)}", .Ui, k.small(), if free < 15.0 * GB { .Warn } else { .Soft }) }
+            bar(mut v, k, "b", (1.0 - free / total).to_f32(), free < 15.0 * GB, s.room_w())
+        }
+    }
+    title(mut v, k, "h1", "In your projects")
+    plain(mut v, k, "p", "Programs leave their build output behind. It can be made again, so it is safe to clear: only the next build takes longer.")
+    let l = items(s.got("disk_reports"))
+    for i in 0..l.len() {
+        let p = l[i]
+        let path = js(p, "path")
+        v.col_ix(i, ui.Box { pad: ui.Insets { bottom: 6.0 } }) { v =>
+            v.row("h", line_box()) { v => about(mut v, k, base(path), path); word(mut v, k, "n", room_of(can_go(p)), .Ui, k.ui(), .Text) }
+            let left = jl(p, "leftovers")
+            for n in 0..left.len() {
+                let x = left[n]
+                let (at, kept) = (js(x, "path"), jb(x, "kept"))
+                v.row_ix(n, ui.Box { align: .Center, gap: 12.0, pad: ui.Insets { left: 14.0, top: 5.0, bottom: 5.0 } }) { v =>
+                    v.col("t", ui.Box { gap: 2.0 }) { v => words(mut v, k, "n", near(at, path), .Mono, k.small(), .Text); note(mut v, k, "a", "${js(x, "what")}, last used ${ago(s.now, ji(x, "used"))}${if kept { ". Git keeps files of it, so Ghost leaves it alone" } else { "" }}") }
+                    word(mut v, k, "s", room_of(jf(x, "bytes")), .Ui, k.small() + 0.5, .Soft)
+                    if !kept { clear_it(s, mut v, at, jf(x, "bytes")) }
+                }
+            }
+            let large = jl(p, "large")
+            if large.len() > 0 {
+                let sum = 0.0
+                for x in large { sum += jf(x, "bytes") }
+                let open = s.open.contains_str("large:$path")
+                v.row("large", ui.Box { align: .Center, gap: 12.0, pad: ui.Insets { left: 14.0, top: 4.0 } }) { v => note(mut v, k, "t", "${if large.len() == 1 { "One large file" } else { "${large.len()} large files" }} of ${room_of(sum)}, such as disks of virtual machines. Ghost never touches these."); link(mut v, k, "l", if open { "Hide" } else { "Show" }, "flag:large:$path") }
+                if open { for n in 0..large.len() { let x = large[n]; v.row("l$n", ui.Box { align: .Center, gap: 12.0, pad: ui.Insets { left: 14.0, top: 5.0 } }) { v => v.col("t", ui.Box { gap: 2.0 }) { v => words(mut v, k, "n", near(js(x, "path"), path), .Mono, k.small(), .Text); note(mut v, k, "a", "Last changed ${ago(s.now, ji(x, "used"))}") }; word(mut v, k, "s", room_of(jf(x, "bytes")), .Ui, k.small() + 0.5, .Soft); button(mut v, k, "b", "Show in folder", .Quiet, true, "path:${js(x, "path")}") } } }
+            }
+        }
+    }
+    let left = s.got("disk_todo").len() + if s.got("disk_now") is .Null { 0 } else { 1 }
+    if left > 0 || s.asking("disk_projects") { note(mut v, k, "left", if left == 1 { "Looking through one project" } else if left > 1 { "Looking through $left projects" } else { "Looking through your projects" }) } else if l.is_empty() { note(mut v, k, "none", "Nothing large in your projects.") }
+    title(mut v, k, "h2", "Ghost itself")
+    for o in jl(d, "own") { v.row("o${js(o, "id")}", line_box()) { v => about(mut v, k, js(o, "name"), js(o, "about")); word(mut v, k, "s", room_of(jf(o, "bytes")), .Ui, k.small() + 0.5, .Soft); if jb(o, "clear") && jf(o, "bytes") > 1048576.0 { clear_it(s, mut v, "own:${js(o, "id")}", jf(o, "bytes")) } } }
+    title(mut v, k, "h3", "Cleaning up by itself")
+    toggle(s, mut v, "tidy", "Tidy up after Rust builds", "Clears the compiler’s notes that weren’t used for three days, in projects Ghost works in. They only speed up a build")
+    number_row(s, mut v, "undo_days", "Keep undo for", "Days after a session was last used. Pinned sessions keep it for good. Older undo data is deleted to save disk space")
+}
+/// How much of something is used.
+pub fn bar(mut v: ui.View<Msg>, k: Look, key: str, part: f32, hot: bool, w: f32) {
+    let (back, full) = (ground(mut v, k, .Press), ground(mut v, k, if hot { .Warn } else { .Light }))
+    v.row(key, ui.Box { style: back, w: .Fixed(w), h: .Fixed(5.0) }) { v => v.rect("f", ui.Box { style: full, w: .Fixed(w * std.num.clamp(part, 0.0, 1.0)), h: .Fill }) }
+}
+/// How wide the right side of the settings is.
+fn State.room_w(s: State) -> f32 { let w = std.num.min(s.w - 32.0, 920.0); w - if w < 640.0 { 150.0 } else { 196.0 } - 48.0 }
+
+fn second(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let c = s.spare
+    plain(mut v, k, "p", "Ghost can keep a second copy of your projects with their Git history, your chats and its notes. If your drive breaks, you still have them. Choose a folder on another drive.")
+    title(mut v, k, "h1", "Where to")
+    let to = s.set("copy_to")
+    if to.is_empty() { v.row("none", line_box()) { v => about(mut v, k, "No second copy", "Off until you choose a folder"); button(mut v, k, "b", "Choose a folder", .Main, true, "copy_to") } }
+    else {
+        let busy = jb(c, "busy")
+        v.row("to", line_box()) { v => about(mut v, k, to, if busy { "Copying" } else if ji(c, "at") > 0 { "Last copied ${when(k, s.now, ji(c, "at"))}" } else { "Not copied yet" }); button(mut v, k, "n", "Copy now", .Plain, !busy, "copy_now"); button(mut v, k, "c", "Change", .Plain, true, "copy_to") }
+        let error = js(c, "error")
+        if !error.is_empty() { bad(mut v, k, "bad", "The last copy didn’t work: $error") }
+        else if jn(c, "same_disk") > 0 { words(mut v, k, "same", "On the same disk as this folder: ${join(jt(c, "same_disk").map { n => if n.is_empty() { "your chats and notes" } else { n.clone() } })}. If that disk breaks, both are gone.", .Ui, k.small() + 0.5, .Warn) }
+        v.row("more", line_box()) { v => note(mut v, k, "t", "The folder has a note that explains how to get things back"); if !js(c, "place").is_empty() && ji(c, "at") > 0 { button(mut v, k, "s", "Show in Explorer", .Quiet, true, "path:${js(c, "place")}") }; button(mut v, k, "o", "Switch off", .Quiet, true, "copy_off") }
+    }
+    title(mut v, k, "h2", "What is copied")
+    plain(mut v, k, "w", "After each commit and at the end of each turn, only what is new. Passwords and keys saved in Ghost stay on this computer. Files that Git ignores, such as build output, are left out, and so is a session about a whole drive or your user folder. Switching it off leaves the copy where it is.")
+}
+
+fn shortcut_list(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    for x in [("Send", "Enter"), ("New line", "Shift Enter"), ("Stop the agent", "Esc Esc"), ("Stop every agent, from any app", "Ctrl Alt Esc"), ("Switch between Plan, Ask and Auto", "Shift Tab"), ("Go to a session or do something", "Ctrl K"), ("New session", "Ctrl N"), ("Sessions", "Ctrl B"), ("Side pane", "Ctrl J"), ("Larger or smaller text", "Ctrl + / −"), ("Settings", "Ctrl ,"), ("Mention a file", "@"), ("Commands and guides", "/"), ("Earlier messages", "↑"), ("Picture from the clipboard", "Ctrl Shift V")] {
+        v.row(x.0, ui.Box { align: .Center, gap: 6.0, pad: ui.Insets.xy(0.0, 5.0) }) { v =>
+            caption(mut v, k, "t", x.0, .Text)
+            air(mut v, "a")
+            let n: u64 = 0
+            for key in x.1.split(" ") { n += 1; let st = framed(mut v, k, .Raise, .Strong); v.row("k$n", ui.Box { style: st, w: .Hug, h: .Fixed(22.0), align: .Center, pad: ui.Insets.xy(7.0, 0.0) }) { v => word(mut v, k, "t", key, .Ui, k.small(), .Soft) } }
+        }
+    }
+}
+
+// ---- The small dialogs ----
+
+fn card(mut v: ui.View<Msg>, k: Look, s: State) -> ui.Box { ui.Box { style: framed(mut v, k, .Float, .Strong), w: .Fixed(std.num.min(s.w - 32.0, 520.0)), h: .Hug, gap: 12.0, pad: ui.Insets.all(20.0) } }
+
+pub fn dialogs(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let b = card(mut v, k, s)
+    match s.dialog {
+        "delete" => v.col("delete", b) { v =>
+            v.on_click(.Fresh)
+            let id = s.got("deleting").as_str() ?? ""
+            let (name, own) = ("", false)
+            for m in s.sessions { if js(m, "id") == id { name = js(m, "title"); own = jv(m, "copy").is_object() } }
+            words(mut v, k, "h", "Delete “$name”?", .UiBold, k.ui() + 2.0, .Text)
+            plain(mut v, k, "t", "The conversation and its undo data are gone for good. Files in the project stay as they are.")
+            let c = s.got("deleting_copy")
+            if own && s.asking("deleting_copy") { note(mut v, k, "wait", "Looking at its copy of the project") }
+            if own && jb(c, "exists") {
+                let (open, ahead) = (ji(c, "uncommitted").to_u64(), ji(c, "ahead").to_u64())
+                if open > 0 || ahead > 0 { words(mut v, k, "c", "Its copy of the project has ${if open > 0 { many(open, "uncommitted file", "uncommitted files") } else { "" }}${if open > 0 && ahead > 0 { " and " } else { "" }}${if ahead > 0 { "${many(ahead, "commit", "commits")} that ${if ahead == 1 { "isn’t" } else { "aren’t" }} merged" } else { "" }}. Deleting the copy deletes them too.", .Ui, k.small() + 0.5, .Warn) } else { plain(mut v, k, "c", "Everything in its copy of the project is merged, so the copy can go too.") }
+                v.row("b", ui.Box { gap: 8.0 }) { v => button(mut v, k, "a", "Delete, keep the copy", .Danger, true, "delete_now"); button(mut v, k, "b", "Delete both", .Danger, true, "delete_now:copy"); air(mut v, "s"); button(mut v, k, "c", "Cancel", .Quiet, true, "close") }
+            } else { v.row("b", ui.Box { gap: 8.0 }) { v => button(mut v, k, "a", "Delete", .Danger, true, "delete_now"); button(mut v, k, "c", "Cancel", .Quiet, true, "close") } }
+        }
+        "closing" => v.col("closing", b) { v =>
+            v.on_click(.Fresh)
+            let c = s.got("closing")
+            let (n, jobs) = (ji(c, "running"), ji(c, "jobs"))
+            words(mut v, k, "h", if n > 0 { "Ghost is still working" } else if jobs > 1 { "Commands are still running" } else { "A command is still running" }, .UiBold, k.ui() + 2.0, .Text)
+            let what = if n > 1 { "$n sessions are not finished" } else if n == 1 { "A session is not finished" } else { "" }
+            if jobs > 0 { let t = if jobs > 1 { "$jobs background commands are running" } else if n > 0 { "a background command is running" } else { "A background command is running" }; what.push(if n > 0 { ", and $t" } else { t }) }
+            plain(mut v, k, "t", "$what. Closing the app ends ${if n > 0 { "the work where it is" } else if jobs > 1 { "them" } else { "it" }}. The conversation is saved either way.")
+            v.row("b", ui.Box { gap: 8.0 }) { v => button(mut v, k, "a", "Minimize and keep going", .Main, true, "minimize"); button(mut v, k, "b", "Stop and close", .Danger, true, "quit_now"); button(mut v, k, "c", "Cancel", .Quiet, true, "close") }
+        }
+        _ => update_card(s, mut v, b)
+    }
+}
+
+/// The notes of the new version, on a page that scrolls.
+fn State.lay_sheet(mut s: State) {
+    let g = std.mem.replace(mut s.g, Widths { k: s.k })
+    let p = Pen { w: std.num.min(s.w - 32.0, 520.0) - 52.0 }
+    let t = js(jv(s.update, "found"), "notes")
+    p.markdown(mut g, t, s.k.prose())
+    s.pages[SHEET].w = p.w
+    s.pages[SHEET].set(0, move p.out)
+    s.pages[SHEET].h = std.num.min(s.pages[SHEET].total, std.num.max(s.h - 330.0, 120.0))
+    s.g = move g
+}
+
+fn update_card(s: State, mut v: ui.View<Msg>, b: ui.Box) {
+    let k = s.k
+    let u = s.update
+    let f = jv(u, "found")
+    let doing = js(u, "doing")
+    let n: u64 = 0
+    let (asks, away) = ("", false)
+    for m in s.sessions { if jb(m, "running") { n += 1; if jb(m, "waiting") { asks = js(m, "title") }; if jv(m, "away").is_object() { away = true } } }
+    v.col("update", b) { v =>
+        v.on_click(.Fresh)
+        if !f.is_object() { plain(mut v, k, "h", "This is the newest version."); v.row("b", ui.Box {}) { v => button(mut v, k, "c", "Close", .Plain, true, "close") }; return }
+        words(mut v, k, "h", "Ghost ${js(f, "version")} is out", .UiBold, k.ui() + 2.0, .Text)
+        plain(mut v, k, "t", "You have ${js(s.boot, "version")}. Your sessions, settings and keys stay.")
+        let p = s.pages[SHEET]
+        if p.lines.len() > 0 { let st = framed(mut v, k, .Raise, .Line); v.col("notes", ui.Box { style: st, h: .Fixed(p.h + 20.0), pad: ui.Insets.all(10.0) }) { v => paper(s, mut v, SHEET, "page", p.w, p.h) } }
+        if jb(u, "installed") && n > 0 && doing.is_empty() { plain(mut v, k, "w", "Ghost is working. It can come to a safe point, update itself in about a minute and then carry on${if away { ", also while you sleep" } else { "" }}.") }
+        let error = js(u, "error")
+        if !error.is_empty() { bad(mut v, k, "bad", error) }
+        let (size, done) = (std.f64.max(jf(f, "size"), 1.0), jf(u, "done"))
+        if doing == "loading" || doing == "leaving" {
+            bar(mut v, k, "bar", if doing == "leaving" { 1.0 } else { (done / size).to_f32() }, false, std.num.min(s.w - 32.0, 520.0) - 42.0)
+            v.row("b", ui.Box { align: .Center }) { v => word(mut v, k, "t", if doing == "leaving" { "Ghost closes and comes back in a moment" } else { "${fixed(done / 1e6, 1)} of ${fixed(size / 1e6, 1)} MB" }, .Ui, k.small() + 0.5, .Soft); air(mut v, "a"); if doing == "loading" { button(mut v, k, "c", "Cancel", .Quiet, true, "update_cancel") } }
+        } else if doing == "waiting" {
+            v.row("b", ui.Box { align: .Center, gap: 8.0 }) { v => plain(mut v, k, "t", if asks.is_empty() { "Downloaded. Ghost brings ${if n > 1 { "the sessions" } else { "its work" }} to a safe point first." } else { "Downloaded. First answer the question in “$asks”." }); button(mut v, k, "c", "Cancel", .Quiet, true, "update_cancel") }
+        } else {
+            v.row("b", ui.Box { gap: 8.0 }) { v =>
+                if !jb(u, "installed") { button(mut v, k, "a", "Open its page", .Main, true, "link:${js(f, "page")}") }
+                else if n > 0 { button(mut v, k, "a", "Update, then carry on", .Main, true, "update_go:wait"); button(mut v, k, "b", "Stop and update now", .Danger, true, "update_go:now") }
+                else { button(mut v, k, "a", "Update now", .Main, true, "update_go:now") }
+                button(mut v, k, "c", "Later", .Quiet, true, "close")
+            }
+        }
+    }
+}

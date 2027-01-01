@@ -246,7 +246,7 @@ When the window isn't in front, a Windows notification says that work is finishe
 
 ## New versions
 
-Ghost asks its page on GitHub for a new version when it starts and twice a day. Nothing about you is sent. When there is one, a line above Settings says so and shows what's new. **Update now** downloads the installer, compares it with the checksum on GitHub, closes Ghost, and opens the new version. While work is running, choose **Update, then carry on**: Ghost brings every session to a safe point, updates, and goes on where it stopped, also while you sleep. Background commands and open programs end, and Ghost starts again what it needs. You can call it off until Ghost closes. If the update fails, the version you had stays.
+Ghost asks its page on GitHub for a new version when it starts and twice a day. Nothing about you is sent. When there is one, a button at the top right says so and shows what's new. **Update now** downloads the installer, compares it with the checksum on GitHub, closes Ghost, and opens the new version. While work is running, choose **Update, then carry on**: Ghost brings every session to a safe point, updates, and goes on where it stopped, also while you sleep. Background commands and open programs end, and Ghost starts again what it needs. You can call it off until Ghost closes. If the update fails, the version you had stays.
 
 Switch this off or look by hand in Settings, under Updates. A copy you built yourself only links to the page.
 
@@ -271,6 +271,15 @@ Builds leave gigabytes behind. In Settings, **Storage** shows how full the drive
 ## Looks
 
 **Blood** is the look Ghost starts with: black and red, after the [Blood language](https://blood-lang.org). **Graphite**, **Paper** and the see-through **Glass** are in Settings, under General, or type *theme* after Ctrl+K. Ghost's cursor wears the colour of the theme.
+
+## Two windows
+
+Ghost opens with its new window, which is written in Blood. It starts faster and needs less memory. Sessions, settings and keys are the same in both, and running work isn't tied to a look.
+
+To change, go to Settings, General, **Window**. Ghost closes and comes back in the other one, so this waits until its work is done. If you chose Glass, the earlier window stays until you change it yourself.
+
+- Hold Shift while Ghost starts and the earlier window opens, this one time. Ghost also takes it by itself if the new one can't open.
+- The new window can't take files dropped on it yet: use the plus, `@` or Ctrl+V. Ctrl+Shift+V pastes a picture when there is text in the clipboard too. Emoji have one colour, text from right to left isn't laid out, and Glass looks like Graphite.
 
 ## Where things are kept
 

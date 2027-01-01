@@ -61,6 +61,7 @@ pub struct State {
     pub pick: u64 = 0, pub hours: bool = false, pub plan_open: bool = false
     pub toast: str = "", pub toast_bad: bool = false, pub toast_until: i64 = 0
     pub zoom: str = "", pub zoom_around: Vec<str> = []
+
     pub inputs: Vec<Input> = [], pub papers: Vec<Paper> = [], seed: u64 = 1
     pub photos: Vec<Photo> = [], pub pixels: Vec<Pixels> = [], pub gone: Vec<u32> = [], next_photo: u32 = 10u32
     pub terms: Vec<Term> = [], pub term: u64 = 0, pub term_on: bool = false, pub page_on: bool = false
@@ -76,7 +77,7 @@ pub struct State {
     /// What `git` runs for, when something was last asked for, the window that is watched, and when a command was last seen running.
     pub doing: str = "", pub beats: Map<str, i64> = Map.new(), pub watching: str = "", pub job_over: i64 = 0
     // For the loop.
-    pub copy: Option<str> = .None, pub paste: bool = false, pub quit: bool = false, pub prefs: std.json.Value = NIL, pub prefs_at: i64 = 0, pub focus: str = "", pub polls: Vec<(i64, str)> = []
+    pub copy: Option<str> = .None, pub paste: bool = false, pub looked: bool = false, pub quit: bool = false, pub prefs: std.json.Value = NIL, pub prefs_at: i64 = 0, pub focus: str = "", pub polls: Vec<(i64, str)> = []
 }
 
 pub fn State.live(s: State) -> view Live from { s } { s.lives[s.li] }
@@ -151,7 +152,7 @@ pub fn State.has_pro(s: State) -> bool { for x in s.services { if js(x, "id") ==
 pub fn State.side_w(s: State) -> f32 { if s.sidebar && s.w > 820.0 { 256.0 } else { 0.0 } }
 pub fn State.stage_px(s: State) -> f32 { if s.stage.is_empty() { 0.0 } else { let room = s.w - s.side_w(); if s.w < 1000.0 { room } else { std.f32.round(room * s.stage_w) } } }
 pub fn State.chat_w(s: State) -> f32 { s.w - s.side_w() - s.stage_px() }
-pub fn State.column(s: State) -> f32 { std.num.max(std.num.min(s.chat_w() - 56.0, 760.0), 200.0) }
+pub fn State.column(s: State) -> f32 { std.num.max(std.num.min(s.chat_w() - 56.0, if s.on() { 760.0 } else { 680.0 }), 200.0) }
 
 /// Lays everything out anew.
 pub fn State.again(mut s: State) { s.stale = 2u8; s.pane_stale = true }
@@ -221,6 +222,7 @@ fn jobs_of(l: Vec<std.json.Value>, now: i64) -> Vec<std.json.Value> {
 
 fn State.show(mut s: State, r: std.json.Value) {
     s.stash()
+    s.forget_near()
     s.meta = jv(r, "meta")
     s.unstash()
     s.project = home_of(s.meta)
@@ -244,7 +246,10 @@ fn State.show(mut s: State, r: std.json.Value) {
     s.refusing = false
     s.pages[CHAT].follow = true
     s.pages[CHAT].from = .None
-    s.data.clear()
+    // What isn't about a session stays.
+    let old: Vec<str> = []
+    for key in s.data.keys() { if key != "avatar" && key != "plans" && key != "your_browser" { old.push(key.clone()) } }
+    for key in old { s.data.remove(key) }
     s.extras()
     s.again()
     s.freshen()
@@ -288,6 +293,7 @@ pub fn State.change(mut s: State, id: str, change: std.json.Value) {
 
 pub fn State.show_stage(mut s: State, what: str, turn: str) {
     s.stage = what.clone()
+    if what == "terminal" { s.focus = "term" }
     s.stage_turn = turn.clone()
     if what.is_empty() { s.kept_closed = true }
     s.pages[PANE].scroll = 0.0
@@ -343,7 +349,31 @@ pub fn State.need(mut s: State, src: str, most: i64) {
     if s.photos.len() > 60 { s.gone.push(s.photos[0].id); let _ = s.photos.remove(0) ?? Photo { src: "", id: 0u32 } }
     s.next_photo += 1u32
     s.photos.push(Photo { src: src.clone(), id: s.next_photo })
-    s.call("picture", obj([("src", text(src)), ("w", num(most)), ("h", num(most))]), "picture", src)
+    s.call("picture", obj([("src", text(src)), ("w", num(most)), ("h", num(most)), ("project", jv(s.meta, "project"))]), "picture", src)
+}
+/// The same picture for the whole window, beside the small one.
+pub fn State.need_big(mut s: State, src: str) {
+    if s.photo("big|$src") is .Some(_) { return }
+    s.next_photo += 1u32
+    s.photos.push(Photo { src: "big|$src", id: s.next_photo })
+    s.call("picture", obj([("src", text(src)), ("w", num(2400)), ("h", num(2400)), ("project", jv(s.meta, "project"))]), "picture", "big|$src")
+}
+/// The agent may have drawn a picture anew under the same name.
+pub fn State.look_again(mut s: State) {
+    for i in 0..s.photos.len() {
+        let src = s.photos[i].src.clone()
+        if src.starts_with("data:") || src.starts_with("live:") || src.contains("\\sessions\\") { continue }
+        if src.starts_with("big|") { if "big|${s.zoom}" != src { s.photos[i].src = "" }; continue }
+        s.call("picture", obj([("src", text(src)), ("w", num(700)), ("h", num(700)), ("project", jv(s.meta, "project"))]), "picture", src)
+    }
+}
+/// Names without a folder mean other files in another project.
+pub fn State.forget_near(mut s: State) {
+    let i: u64 = 0
+    while i < s.photos.len() {
+        let far = s.photos[i].src.contains(":")
+        if far { i += 1 } else { s.gone.push(s.photos[i].id); let _ = s.photos.remove(i) ?? Photo { src: "", id: 0u32 } }
+    }
 }
 /// Live pictures of the page and the window always use the same place.
 pub fn State.frame(mut s: State, d: std.json.Value, move bytes: Vec<u8>) {
@@ -387,6 +417,7 @@ fn State.term_data(mut s: State, d: std.json.Value) {
     for i in 0..s.terms.len() {
         if s.terms[i].id != js(d, "id") { continue }
         if jb(d, "ended") { s.terms[i].ended = true; continue }
+        if i == s.term && s.stage == "terminal" { s.pane_stale = true }
         let raw = std.enc.base64_decode_vec(std.bytes.of_str(js(d, "data")).view_of(), .Standard) ?? []
         s.terms[i].vt.feed(raw.view_of())
         // What programs ask the terminal goes back to them.
@@ -398,8 +429,11 @@ fn State.term_data(mut s: State, d: std.json.Value) {
 
 fn State.failed(mut s: State, tag: str, arg: str, error: str) {
     match tag {
-        "slot" => { s.busy.remove(arg); let old = s.got(arg); if old is .Null { s.data.insert("$arg!", text(error)) } else { s.say(error, true) }; s.data.insert("$arg!", text(error)); s.pane_stale = true }
+        "slot" => { s.busy.remove(arg); let old = s.got(arg); if old is .Null { s.data.insert("$arg!", text(error)) } else { s.say(error, true) }; s.data.insert("$arg!", text(error)); s.pane_stale = true; if arg == "back" { s.stale = 2u8 } }
         "quiet" | "pro_saved" | "acct" | "pro" => {}
+        "poll" => s.poll_failed(arg)
+        "code" => { s.busy.remove("code"); let _ = s.data.remove("sign_start"); s.plan_note(true, error) }
+        "disk_step" => s.disk_came(NIL)
         "picture" => if s.photo(arg) is .Some(i) { s.photos[i].state = 2u8 }
         "models" => if !arg.is_empty() { s.checking = s.checking.saturating_sub(1); s.call("services", NIL, "services", "") }
         "sent" => {
@@ -420,7 +454,7 @@ fn State.failed(mut s: State, tag: str, arg: str, error: str) {
 fn State.answer(mut s: State, tag: str, arg: str, v: std.json.Value, move bytes: Vec<u8>) {
     match tag {
         "" | "quiet" => {}
-        "slot" => { s.busy.remove(arg); s.data.remove("$arg!"); s.data.insert(arg.clone(), v.clone()); s.pane_stale = true; s.landed(arg, v) }
+        "slot" => { s.busy.remove(arg); s.data.remove("$arg!"); s.data.insert(arg.clone(), v.clone()); s.pane_stale = true; if arg == "back" { s.stale = 2u8 }; s.landed(arg, v) }
         "prefs" => {
             s.prefs = if v.is_object() { v.clone() } else { std.json.object().finish() }
             if jv(s.prefs, "sidebar") is .Bool { .. } { s.sidebar = jb(s.prefs, "sidebar") }
@@ -452,7 +486,7 @@ fn State.answer(mut s: State, tag: str, arg: str, v: std.json.Value, move bytes:
             for m in s.sessions { if jb(m, "running") { on = js(m, "id") } }
             s.visit(on)
         }
-        "saved" => put_in(mut s.boot, "has_key", v)
+        "saved" => { put_in(mut s.boot, "has_key", v); if arg == "mcp" { s.want("mcp_status", "mcp_status", NIL) } }
         "update" => s.update = v.clone()
         "uploads" => s.uploads = items(v)
         "spare" => s.spare = v.clone()
@@ -539,6 +573,7 @@ fn State.answer(mut s: State, tag: str, arg: str, v: std.json.Value, move bytes:
         "pasted" => if v is .Str { .. } { s.answer("shot", "", v, []) }
         "job_text" => s.job_came(arg, v)
         "term" => {}
+        "disk_step" => s.disk_came(v)
         "code" => s.signing(arg, v)
         "poll" => s.polled(arg, v)
         _ => { let _ = s.busy.remove(tag) }
@@ -651,7 +686,7 @@ fn State.event(mut s: State, e: std.json.Value) {
             s.kept_closed = false
             if s.toast.starts_with("Press Esc again") { s.toast = "" }
             s.refresh()
-            if here { s.stale = 2u8; s.freshen() }
+            if here { s.stale = 2u8; s.look_again(); s.freshen() }
         }
         _ => {}
     }

@@ -6,6 +6,8 @@ Needs Rust 1.95 or newer, Node and the Visual Studio C++ build tools.
 .\build.ps1
 ```
 
+The new window is in `blood/`, written in [Blood](https://blood-lang.org). `build.ps1` builds it when `blood` is on the path (0.0.29, with its LLVM). If not, it says so, and the installer has only the earlier window. [Its own page](../blood/README.md) says more.
+
 The installer is Ghost's own program, in `crates/ghost-setup`. It lands in `target\release\installer`. Without a window: `/S` installs, `/D=C:\folder` chooses the folder, `--no-desktop` leaves out the shortcut. The uninstaller takes `--quiet`, and `--data` to remove sessions, settings and keys as well.
 
 A release needs a tag such as `v0.2.0` and the installer under its original name. Ghost finds it by that name and compares the checksum GitHub makes.
@@ -13,6 +15,8 @@ A release needs a tag such as `v0.2.0` and the installer under its original name
 | Check | Command |
 |---|---|
 | Unit tests | `cargo test` |
+| The new window, started from an installed folder | `pwsh tests/blood.ps1 <installed folder> <scratch folder>` |
+| The new window's text work | `cd blood; blood test text_tests.blood; blood test json_tests.blood` |
 | Marks inside changed lines | `node tests/words.mjs` |
 | The installer's own window, in a folder and registry key of its own | `pwsh tests/setup.ps1 <installer> <scratch folder>` |
 | An update from start to finish, with a stand-in for GitHub | `node tests/update.mjs <installer> <scratch folder>` |

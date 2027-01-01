@@ -34,7 +34,7 @@ fn e(x: impl std::fmt::Display) -> String {
 
 pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
-        boot, earlier, hours, sessions, open_session, create_session, delete_session, fork_session, export_session, search_sessions, spent, change_session, send, set_away, wind_down, stop, clear_queue, take_back, show_picture, job_output, stop_job, clear_jobs, set_aside, answer, compact, undo_note, rewind, changes, restore, repo, folder_repo, commit, push, suggest_commit, merge_copy, github, github_lists, create_pull, suggest_pull, pull, publish, copy_state, save_settings, services, connect, disconnect, models, mcp_status, extras, files,
+        boot, switch_window, earlier, hours, sessions, open_session, create_session, delete_session, fork_session, export_session, search_sessions, spent, change_session, send, set_away, wind_down, stop, clear_queue, take_back, show_picture, job_output, stop_job, clear_jobs, set_aside, answer, compact, undo_note, rewind, changes, restore, repo, folder_repo, commit, push, suggest_commit, merge_copy, github, github_lists, create_pull, suggest_pull, pull, publish, copy_state, save_settings, services, connect, disconnect, models, mcp_status, extras, files,
         read_image, load_image, watch_screen, close_hidden, release_screen, browser_input, browser_open, browser_window, browser_size, browser_console, local_pages, pro_saved, read_night, open_term, write_term, resize_term, close_term, open_path, open_file, recorded, uploads, set_auto_push, spare, set_spare, copy_now, disk, disk_projects, disk_project, disk_clear, your_browser, open_link, try_notice, update_now, update_look, update_go, update_cancel, memory, save_memory, ready, quit,
         pro_begin, pro_poll, pro_pair_begin, pro_pair_redeem, pro_status, pro_plans, pro_portal, pro_revoke, pro_disconnect,
         account_status, account_start, account_poll, account_checkout, account_logout, account_avatar
@@ -50,7 +50,7 @@ pub fn backdrop(w: &WebviewWindow, theme: &str) {
 #[tauri::command]
 async fn boot(app: State<'_, App>) -> Res<Value> {
     let s = app.engine.settings();
-    Ok(json!({"settings": s, "has_key": s.ready(), "sessions": app.engine.list(), "home": util::home(), "user": std::env::var("USERPROFILE").unwrap_or_default(), "version": env!("CARGO_PKG_VERSION"), "stop_key": app.stop_key.load(std::sync::atomic::Ordering::Relaxed)}))
+    Ok(json!({"settings": s, "has_key": s.ready(), "sessions": app.engine.list(), "home": util::home(), "user": std::env::var("USERPROFILE").unwrap_or_default(), "version": env!("CARGO_PKG_VERSION"), "two_windows": beside("ghost-ui.exe") && beside("ghost-bridge.exe"), "stop_key": app.stop_key.load(std::sync::atomic::Ordering::Relaxed)}))
 }
 
 /// The window stays hidden until the interface has drawn itself, so it never flashes white.
@@ -62,6 +62,20 @@ async fn ready(w: WebviewWindow) -> Res<()> {
 #[tauri::command]
 async fn quit(app: AppHandle) {
     app.exit(0);
+}
+
+fn beside(name: &str) -> bool {
+    std::env::current_exe().is_ok_and(|e| e.with_file_name(name).is_file())
+}
+
+/// Closes this window and opens Ghost's other one.
+#[tauri::command]
+async fn switch_window(h: AppHandle, app: State<'_, App>, to: String) -> Res<()> {
+    app.engine.update_settings(|s| s.window = to).map_err(e)?;
+    let exe = std::env::current_exe().map_err(e)?.with_file_name("ghost-app.exe");
+    std::process::Command::new(exe).arg("--after").arg(std::process::id().to_string()).spawn().map_err(e)?;
+    h.exit(0);
+    Ok(())
 }
 
 #[tauri::command]

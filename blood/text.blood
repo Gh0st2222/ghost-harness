@@ -345,7 +345,7 @@ pub fn Pen.markdown(mut p: Pen, mut g: Widths, text: str, size: f32) {
         }
         if body.starts_with("![") && body.ends_with(")") && body.contains("](") && !body.contains("](http") {
             let src = body[(body.find("](") ?? 0) + 2..body.len() - 1].clone()
-            p.put(Line { h: 200.0, join: .Skip, segs: [Seg { x: 0.0, text: "md:$src", kind: .Picture, w: 320.0, h: 190.0 }] })
+            p.put(Line { h: 200.0, join: .Skip, segs: [Seg { x: 0.0, text: src.clone(), kind: .Picture, w: 320.0, h: 190.0, act: "zoom:$src" }] })
             continue
         }
         p.write(mut g, spans(body, size, .Text, .Prose), 0.0, p.w, lead, .Clear, 0.0, 0.0)

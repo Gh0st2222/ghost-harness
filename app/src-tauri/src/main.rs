@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod blood;
 mod commands;
 mod notice;
 mod update;
@@ -23,6 +24,9 @@ pub struct App {
 }
 
 fn main() {
+    if blood::open() {
+        return;
+    }
     let mut builder = tauri::Builder::default();
     let mut context = tauri::generate_context!();
     let quiet = std::env::var("GHOST_QUIET").ok();

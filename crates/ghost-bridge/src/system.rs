@@ -48,6 +48,36 @@ pub fn minimized() -> bool {
     unsafe { wm::IsIconic(HWND(window() as _)) }.as_bool()
 }
 
+pub fn minimize() {
+    unsafe { let _ = wm::ShowWindow(HWND(window() as _), wm::SW_MINIMIZE); }
+}
+
+/// The taskbar sees one Ghost, whichever window is open, and pins the program that opens the right one.
+pub fn name_window() {
+    use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_AppUserModel_RelaunchCommand, PKEY_AppUserModel_RelaunchDisplayNameResource, PKEY_AppUserModel_RelaunchIconResource};
+    use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+    use windows::Win32::UI::Shell::{PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow}};
+    let Some(app) = std::env::current_exe().ok().map(|e| e.with_file_name("ghost-app.exe")).filter(|a| a.is_file()) else { return };
+    for _ in 0..100 {
+        if window() != 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let set = || -> windows::core::Result<()> {
+        unsafe {
+            let s: IPropertyStore = SHGetPropertyStoreForWindow(HWND(window() as _))?;
+            let app = app.display();
+            // The name has to be the last one: Windows reads the others when it changes.
+            s.SetValue(&PKEY_AppUserModel_RelaunchCommand, &PROPVARIANT::from(format!("\"{app}\"").as_str()))?;
+            s.SetValue(&PKEY_AppUserModel_RelaunchDisplayNameResource, &PROPVARIANT::from("Ghost"))?;
+            s.SetValue(&PKEY_AppUserModel_RelaunchIconResource, &PROPVARIANT::from(format!("{app},0").as_str()))?;
+            s.SetValue(&PKEY_AppUserModel_ID, &PROPVARIANT::from("app.ghost.harness"))
+        }
+    };
+    let _ = set();
+}
+
 struct Owner;
 impl raw_window_handle::HasWindowHandle for Owner {
     fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
@@ -80,6 +110,9 @@ pub fn choose(what: &str, title: &str, name: &str) -> Vec<String> {
 
 /// A picture that was copied, as a PNG file in memory.
 pub fn copied() -> Option<Vec<u8>> {
+    if let Some(p) = std::env::var_os("GHOST_COPIED") {
+        return std::fs::read(p).ok();
+    }
     unsafe {
         clip::OpenClipboard(None).ok()?;
         let take = |format: u32| -> Option<Vec<u8>> {

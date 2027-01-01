@@ -12,7 +12,7 @@ rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
 const pc = `${dir}\\pc`, home = `${dir}\\home`, project = `${dir}\\tide-clock`, app = `${pc}\\Local\\Ghost`;
 for (const d of [pc, home, project]) mkdirSync(d, { recursive: true });
 writeFileSync(`${dir}/.ghost-test`, ''); writeFileSync(`${project}/notes.txt`, 'hello from notes\n');
-writeFileSync(`${home}/settings.json`, JSON.stringify({ notify: false, recent_projects: [project] }));
+writeFileSync(`${home}/settings.json`, JSON.stringify({ notify: false, window: 'web', recent_projects: [project] }));
 const key = `HKCU\\Software\\GhostSetupTest\\${pc.replace(/[^A-Za-z0-9]/g, '')}`;
 const file = readFileSync(setup), sha = createHash('sha256').update(file).digest('hex');
 let digest = 'f'.repeat(64), slow = 0, tag = 'v99.1.0', asked = [];

@@ -49,6 +49,8 @@ Needs 64-bit Windows, tested on Windows 11. [Git](https://git-scm.com) gives you
 
 **Four looks.** Blood is the first, after the [Blood language](https://blood-lang.org). Graphite, Paper and Glass are in the settings.
 
+**The window itself is written in Blood.** New in 0.2.0: it opens in under a second, draws itself without a web page, and scrolls through months of work. The earlier window is still inside, one click away in the settings. [How it is built](blood/README.md)
+
 <h2 id="your-pc-stays-yours"><img src="docs/pictures/title-your-pc-stays-yours.webp" width="100%" alt="Your PC stays yours"></h2>
 
 You choose how much Ghost may do alone, and switch at any time with Shift+Tab.
@@ -89,12 +91,13 @@ Plans open right in the app. Cancel any time, and the plan runs to the end of th
 <h2 id="good-to-know"><img src="docs/pictures/title-good-to-know.webp" width="100%" alt="Good to know"></h2>
 
 - **An early version.** Day to day, Ghost has been used with DeepSeek on OpenCode Go. The tests use a scripted model that plays the part of DeepSeek and of the other services.
-- **The clips show the real app** with that scripted model. The stage times and the score in the night clip are filled in.
+- **The clips show the real app** with that scripted model, the first one in the new window and the others in the earlier one. The stage times and the score in the night clip are filled in.
+- **The new window is young,** and so is Blood. What it can't do yet: take files dropped on it (use the plus or Ctrl+V), the see-through Glass look, emoji in colour, and text from right to left. The earlier window does all of that.
 - Some apps, mostly games, ignore input from the background. Programs that run as administrator and password managers are off limits.
 
 <h2 id="build-it"><img src="docs/pictures/title-build-it.webp" width="100%" alt="Build it"></h2>
 
-Needs Rust 1.95 or newer, Node and the Visual Studio C++ build tools.
+Needs Rust 1.95 or newer, Node and the Visual Studio C++ build tools. For the new window also [Blood](https://blood-lang.org) 0.0.29 and its LLVM; without them you get an installer with the earlier one.
 
 ```powershell
 .\build.ps1

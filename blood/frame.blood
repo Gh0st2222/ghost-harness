@@ -141,7 +141,7 @@ fn sessions(s: State, mut v: ui.View<Msg>) {
             if first { heading(mut v, k, "h$group", group); first = false }
             shown += 1
             let id = js(m, "id")
-            if s.tab == "rename:$id" { field(s, mut v, "rename", "rename", "Name", .Fill, "renamed"); continue }
+            if s.tab == "rename:$id" { field(s, mut v, "rename", "rename", "Name", .Fill, "renamed:$id"); continue }
             let here = s.id() == id
             let st = live(mut v, k, here)
             v.row(id, ui.Box { style: st, h: .Fixed(46.0), align: .Center, gap: 6.0, pad: ui.Insets { left: 10.0, right: 4.0 } }) { v =>
@@ -207,7 +207,8 @@ pub fn chat(s: State, mut v: ui.View<Msg>) {
         top(s, mut v)
         if !s.on() { home(s, mut v); return }
         v.stack("talk", ui.Box { h: .Fill }) { v =>
-            v.col("in", ui.Box { h: .Fill, align: .Center }) { v => paper(s, mut v, CHAT, "chat", s.column(), s.pages[CHAT].h) }
+            // The bar stands beside the text, not on it.
+            v.col("in", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 20.0 } }) { v => paper(s, mut v, CHAT, "chat", s.column() + 20.0, s.pages[CHAT].h) }
             if !s.pages[CHAT].follow && s.pages[CHAT].most() - s.pages[CHAT].scroll > 400.0 {
                 v.col("newest", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 8.0 } }) { v => press(mut v, k, "b", "down", "Newest", .Plain, true, .Do("down")) }
             }

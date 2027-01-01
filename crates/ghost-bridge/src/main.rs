@@ -10,7 +10,8 @@ use ghost_core::{util, Engine};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, OnceLock};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::collections::HashMap;
 use std::time::Duration;
 
 pub mod tauri;
@@ -122,13 +123,46 @@ fn picture(a: &Value) -> Result<(Value, Vec<u8>), String> {
     let src = a["src"].as_str().unwrap_or("");
     let bytes = match src.split_once(";base64,") {
         Some((_, b)) => STANDARD.decode(b).map_err(|e| e.to_string())?,
-        None => std::fs::read(src).map_err(|e| e.to_string())?,
+        None => {
+            let project = a["project"].as_str().unwrap_or("");
+            let p = util::resolve(std::path::Path::new(project), src.trim_start_matches("file:///"));
+            if util::on_network(&p.to_string_lossy()) && !util::on_network(project) {
+                return Err("Pictures from other computers aren't loaded.".into());
+            }
+            if std::fs::metadata(&p).map_err(|e| e.to_string())?.len() > 25_000_000 {
+                return Err("That picture is larger than 25 MB.".into());
+            }
+            std::fs::read(p).map_err(|e| e.to_string())?
+        }
     };
+    let most = |k: &str| a[k].as_u64().unwrap_or(2000).clamp(1, 4000) as u32;
+    if src.contains("image/svg") || src.to_lowercase().ends_with(".svg") {
+        return drawing(&bytes, most("w"), most("h")).ok_or("This drawing can't be shown here.".into());
+    }
     let img = image::load_from_memory(&bytes).map_err(|_| "This kind of picture can't be shown here.".to_string())?;
     let (full_w, full_h) = (img.width(), img.height());
-    let most = |k: &str| a[k].as_u64().unwrap_or(2000).clamp(1, 4000) as u32;
     let (w, h, px) = pixels(img, most("w"), most("h"));
     Ok((json!({"w": w, "h": h, "full_w": full_w, "full_h": full_h}), px))
+}
+
+/// An SVG file as pixels. What it links to isn't loaded.
+fn drawing(bytes: &[u8], w: u32, h: u32) -> Option<(Value, Vec<u8>)> {
+    use resvg::{tiny_skia, usvg};
+    static FONTS: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
+    let mut o = usvg::Options::default();
+    o.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    if bytes.windows(5).any(|b| b == b"<text") {
+        o.fontdb = FONTS.get_or_init(|| { let mut d = usvg::fontdb::Database::new(); d.load_system_fonts(); Arc::new(d) }).clone();
+    }
+    let t = usvg::Tree::from_data(bytes, &o).ok()?;
+    let (fw, fh) = (t.size().width(), t.size().height());
+    // Small icons are drawn larger, since that costs them nothing.
+    let s = (w as f32 / fw).min(h as f32 / fh).min((256.0 / fw.max(fh)).max(1.0));
+    let (pw, ph) = (((fw * s).ceil() as u32).max(1), ((fh * s).ceil() as u32).max(1));
+    let mut m = tiny_skia::Pixmap::new(pw, ph)?;
+    resvg::render(&t, tiny_skia::Transform::from_scale(s, s), &mut m.as_mut());
+    let px = m.pixels().iter().flat_map(|p| { let c = p.demultiply(); [c.red(), c.green(), c.blue(), c.alpha()] }).collect();
+    Some((json!({"w": pw, "h": ph, "full_w": fw.max(pw as f32), "full_h": fh.max(ph as f32)}), px))
 }
 
 fn prefs() -> std::path::PathBuf {
@@ -140,6 +174,20 @@ fn keep_prefs(v: &Value) -> std::io::Result<()> {
     let new = prefs().with_extension("new");
     std::fs::write(&new, v.to_string())?;
     std::fs::rename(new, prefs())
+}
+
+/// The newest live picture of each session, by "page" or "screen". A message can take it along.
+static LAST: Mutex<Option<HashMap<(String, &'static str), String>>> = Mutex::new(None);
+fn keep(session: &Value, of: &'static str, data: &Value) {
+    if let (Some(s), Some(d)) = (session.as_str(), data.as_str()) {
+        LAST.lock().unwrap().get_or_insert_default().insert((s.into(), of), d.into());
+    }
+}
+fn last(id: &str, of: &str) -> Value {
+    let all = LAST.lock().unwrap();
+    let Some((_, d)) = all.as_ref().and_then(|m| m.iter().find(|((s, o), _)| s == id && *o == of)) else { return Value::Null };
+    // A PNG begins with these letters, everything else here is a JPEG.
+    json!(format!("data:image/{};base64,{d}", if d.starts_with("iVBOR") { "png" } else { "jpeg" }))
 }
 
 /// What only this window needs. Everything else are the functions of today's window.
@@ -160,7 +208,11 @@ async fn own(h: &AppHandle, name: &str, a: &Value) -> Option<Result<(Value, Vec<
         "focused" => {
             let app = h.state::<App>();
             app.notices.clear();
-            app.engine.unseen.store(system::minimized(), Ordering::Relaxed);
+            plain(Value::Null)
+        }
+        "live_picture" => plain(last(a["id"].as_str().unwrap_or(""), a["of"].as_str().unwrap_or(""))),
+        "minimize" => {
+            system::minimize();
             plain(Value::Null)
         }
         "busy" => {
@@ -175,11 +227,45 @@ async fn own(h: &AppHandle, name: &str, a: &Value) -> Option<Result<(Value, Vec<
 fn tell(h: &AppHandle, e: &Event) {
     let v = serde_json::to_value(e).unwrap_or_default();
     let out = h.0.out.clone();
+    if v["kind"] == "screen_frame" {
+        keep(&v["session"], "screen", &v["data"]);
+    } else if v["live"]["type"] == "frame" {
+        keep(&v["session"], "page", &v["live"]["data"]);
+    }
     match (v["kind"].as_str(), v["live"]["type"].as_str()) {
         (Some("screen_frame"), _) => tokio::task::spawn_blocking(move || out.frame(json!({"of": "screen", "session": v["session"]}), v["data"].as_str().unwrap_or(""), 1400)).is_finished(),
         (Some("browser"), Some("frame")) => tokio::task::spawn_blocking(move || out.frame(json!({"of": "page", "session": v["session"], "width": v["live"]["width"], "height": v["live"]["height"]}), v["live"]["data"].as_str().unwrap_or(""), 1400)).is_finished(),
         _ => return out.event("ghost", v),
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pictures_of_every_kind() {
+        let svg = format!("data:image/svg+xml;base64,{}", STANDARD.encode(r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#ff0000"/><text x="2" y="12">a</text><image href="C:/secret.png" width="5" height="5"/></svg>"##));
+        let (v, px) = picture(&json!({"src": svg, "w": 400, "h": 400})).unwrap();
+        assert_eq!((v["w"].as_u64(), v["h"].as_u64(), px.len()), (Some(256), Some(128), 256 * 128 * 4));
+        assert_eq!(&px[px.len() - 4..], [255, 0, 0, 255]);
+        let icons = concat!(env!("CARGO_MANIFEST_DIR"), "/../../app/src-tauri/icons");
+        let (v, px) = picture(&json!({"src": "128x128.png", "w": 64, "h": 64, "project": icons})).unwrap();
+        assert_eq!((v["w"].as_u64(), v["full_w"].as_u64(), px.len()), (Some(64), Some(128), 64 * 64 * 4));
+        assert!(picture(&json!({"src": "nope.png", "project": icons})).is_err());
+        assert!(picture(&json!({"src": r"\\other\share\a.png", "project": icons})).is_err());
+        assert!(picture(&json!({"src": "Cargo.toml", "project": env!("CARGO_MANIFEST_DIR")})).is_err());
+    }
+
+    #[test]
+    fn the_last_picture_of_each_kind() {
+        keep(&json!("s1"), "page", &json!("iVBORabc"));
+        keep(&json!("s1"), "screen", &json!("/9j/abc"));
+        keep(&json!("s1"), "page", &json!("iVBORdef"));
+        assert_eq!(last("s1", "page"), "data:image/png;base64,iVBORdef");
+        assert_eq!(last("s1", "screen"), "data:image/jpeg;base64,/9j/abc");
+        assert_eq!(last("s2", "page"), Value::Null);
+    }
 }
 
 #[tokio::main]
@@ -208,6 +294,14 @@ async fn main() {
             tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
         }
     });
+    // Nobody tells when the window is minimized, so that is looked up. Live pictures wait for it.
+    let e = engine.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            e.unseen.store(system::window() != 0 && system::minimized(), Ordering::Relaxed);
+        }
+    });
     tokio::spawn(update::keep_looking(h.clone()));
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     std::thread::spawn(move || {
@@ -218,11 +312,12 @@ async fn main() {
             }
         }
     });
+    std::thread::spawn(system::name_window);
     let _ = h.emit("ready", Value::Null);
     while let Some(mut v) = rx.recv().await {
         let (h, id, name, args) = (h.clone(), v["id"].take(), v["call"].as_str().unwrap_or("").to_string(), v["args"].take());
-        // Keys have to reach a terminal in the order they were pressed.
-        let in_order = name == "write_term" || name == "browser_input";
+        // Keys have to reach a terminal in the order they were pressed, and the last change to the settings has to be the one that stays.
+        let in_order = matches!(&name[..], "write_term" | "browser_input" | "save_settings");
         let work = async move {
             let r = match own(&h, &name, &args).await {
                 Some(r) => r,
@@ -232,8 +327,15 @@ async fn main() {
         };
         if in_order { work.await } else { drop(tokio::spawn(work)) }
     }
+    // The window is gone, so nobody could end this any more if something didn't let go.
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(15));
+        std::process::exit(1);
+    });
     let app = h.state::<App>();
     app.terminals.close_all();
     app.notices.clear();
     app.engine.shutdown().await;
+    // Returning would wait for work in other threads, such as a question to Windows that gets no answer.
+    std::process::exit(0);
 }

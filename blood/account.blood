@@ -1,0 +1,464 @@
+/// Where models come from: services with a key, servers on this computer, the account and the plans.
+namespace ghost_ui
+
+/// The most asked for. The others appear on request.
+const TOP: u64 = 8
+fn top_services() -> Vec<str> { ["go", "anthropic", "openai", "google", "openrouter", "deepseek", "ollama", "lmstudio"] }
+
+fn State.say_here(mut s: State, good: bool, t: str) { s.data.insert("said", obj([("ok", flag(good)), ("text", text(t))])) }
+fn who(u: std.json.Value) -> str { if !js(u, "username").is_empty() { js(u, "username") } else if !js(u, "name").is_empty() { js(u, "name") } else if !js(u, "email").is_empty() { js(u, "email") } else { "your account" } }
+/// The plan of the account that can be used for Ghost.
+fn usable(v: std.json.Value) -> std.json.Value { for x in jl(v, "subscriptions") { if js(x, "product") == "ghost" && jb(x, "usable") { return x.clone() } }; .Null }
+fn State.plan_note(mut s: State, wrong: bool, t: str) { s.data.insert("plan_note", obj([("bad", flag(wrong)), ("text", text(t))])) }
+fn State.drop_waits(mut s: State) { for key in ["signing", "joining", "paying"] { let _ = s.data.remove(key) } }
+
+/// Opens the form of a service.
+fn State.form(mut s: State, v: std.json.Value) {
+    let _ = s.data.remove("said")
+    let _ = s.data.remove("connect!")
+    let _ = s.open.remove("elsewhere")
+    s.fill("svc_name", js(v, "name")); s.fill("svc_url", js(v, "url")); s.fill("svc_key", "")
+    s.data.insert("svc", v.clone())
+}
+
+pub fn State.act_account(mut s: State, verb: str, a: str, mut cmds: ui.Cmds<Msg>) {
+    let _ = cmds.is_empty()
+    match verb {
+        // Services.
+        "svc" => for x in s.services { if js(x, "id") == a { let y = x.clone(); s.form(y); return } }
+        "svc_own" => s.form(obj([("id", text("")), ("name", text("")), ("about", text("")), ("url", text("")), ("api", text("chat")), ("keys", text("")), ("keyless", flag(false)), ("connected", flag(false)), ("own", flag(true))]))
+        "svc_back" => { let _ = s.data.remove("svc"); let _ = s.data.remove("said"); let _ = s.data.remove("connect!"); s.fill("svc_key", "") }
+        "svc_api" => { let x = s.got("svc"); put_in(mut x, "api", text(a)); s.data.insert("svc", x) }
+        "svc_keyless" => { let x = s.got("svc"); let on = jb(x, "keyless"); put_in(mut x, "keyless", flag(!on)); s.data.insert("svc", x) }
+        "svc_go" => {
+            if s.asking("connect") { return }
+            let x = s.got("svc")
+            let name = s.val("svc_name").trim().clone()
+            put_in(mut x, "name", text(if name.is_empty() { "My server" } else { name }))
+            put_in(mut x, "url", text(s.val("svc_url").trim().clone()))
+            drop_in(mut x, "connected"); drop_in(mut x, "own"); drop_in(mut x, "trouble")
+            if !s.can_connect() { return }
+            let _ = s.data.remove("connect"); let _ = s.data.remove("connect!")
+            s.data.insert("svc_was", jv(x, "name"))
+            s.want("connect", "connect", obj([("service", x), ("key", text(s.val("svc_key")))]))
+        }
+        "svc_off" => { let id = js(s.got("svc"), "id"); let _ = s.data.remove("svc"); s.call("disconnect", obj([("id", text(id))]), "reload", "") }
+        // Ghost Pro.
+        "manage" => s.want("portal", "pro_portal", obj([("tier", NIL)]))
+        "pair_form" => { s.ticks_flip("pairing"); s.fill("pair", ""); let _ = s.data.remove("paired!") }
+        "pair_go" => if !s.val("pair").trim().is_empty() && !s.asking("paired") { let _ = s.data.remove("paired"); s.want("paired", "pro_pair_redeem", obj([("code", text(s.val("pair").trim().clone()))])) }
+        "pair_begin" => s.want("pair_code", "pro_pair_begin", NIL)
+        "sign_out" => { s.drop_waits(); let _ = s.data.remove("svc"); s.data.insert("signed_out", flag(false)); s.want("signed_out", "account_logout", NIL) }
+        // The plans.
+        "sign_in" => if s.got("signing") is .Null { let _ = s.data.remove("plan_note"); s.data.insert("sign_start", obj([("provider", text(a))])); s.call("account_start", obj([("provider", text(a))]), "code", "sign:$a") }
+        "plans_stop" => s.drop_waits()
+        "buy" => s.choose_plan(a)
+        "poll_sign" => s.poll_for("signing", "account_poll", "The sign-in took too long. Try again.")
+        "poll_join" => s.poll_for("joining", "pro_poll", "The code expired. Pick your plan again to get a new one.")
+        "poll_pay" => s.poll_for("paying", "account_status", "The checkout took too long. Pick your plan again to get a new one.")
+        _ => {}
+    }
+}
+
+/// Asks once more whether the person is done in the browser.
+fn State.poll_for(mut s: State, slot: str, name: str, late: str) {
+    let w = s.got(slot)
+    if !w.is_object() { return }
+    if s.over_all != "plans" { let _ = s.data.remove(slot); return }
+    if s.now > ji(w, "until") { let _ = s.data.remove(slot); s.plan_note(true, late); return }
+    s.call(name, if slot == "paying" { NIL } else { obj([("code", jv(w, "code"))]) }, "poll", slot)
+}
+fn State.poll_again(mut s: State, slot: str) { let w = s.got(slot); if w.is_object() { s.polls.push((s.now + ji(w, "each"), match slot { "signing" => "poll_sign", "joining" => "poll_join", _ => "poll_pay" })) } }
+
+fn State.tiers(s: State) -> Vec<std.json.Value> { jl(s.got("plans"), "tiers") }
+fn State.tier_at(s: State, key: str) -> i64 { let l = s.tiers(); for i in 0..l.len() { if js(l[i], "key") == key { return i.to_i64() } }; -1 }
+fn State.my_tier(s: State) -> str { if s.pro.is_object() { js(s.pro, "tier_key") } else { js(usable(s.acct), "tier_key") } }
+
+fn State.choose_plan(mut s: State, key: str) {
+    if s.my_tier() == key || !(s.got("signing") is .Null) || !(s.got("joining") is .Null) || !(s.got("paying") is .Null) || s.asking("portal") || s.asking("code") { return }
+    let _ = s.data.remove("plan_note")
+    let i = s.tier_at(key)
+    if i < 0 { return }
+    let name = js(s.tiers()[i.to_u64()], "name")
+    s.busy.insert("code", true)
+    // Already on a plan: the billing page is where a higher or lower one is chosen.
+    if s.pro.is_object() { s.call("pro_portal", obj([("tier", text(key))]), "code", "portal:$key"); s.plan_note(false, if i > s.tier_at(s.my_tier()) { "The billing page opens in your browser. Choose $name there to switch. This updates as soon as you do." } else { "The billing page opens in your browser. Choose $name there. A switch to a lower plan takes effect at the end of the period you already paid for." }) }
+    else if s.acct.is_object() { s.call("account_checkout", obj([("tier", text(key))]), "code", "pay:$key") }
+    else { s.call("pro_begin", NIL, "code", "join:$key") }
+}
+
+/// What has to be opened in the browser has come.
+pub fn State.signing(mut s: State, arg: str, v: std.json.Value) {
+    let _ = s.busy.remove("code")
+    let (what, rest) = cut_at(arg)
+    let url = match what { "sign" => js(v, "url"), "join" => { let u = js(v, "verification_uri"); "$u${if u.contains("?") { "&" } else { "?" }}plan=$rest" }, _ => v.as_str() ?? "" }
+    if url.is_empty() { return }
+    s.tell("open_link", obj([("url", text(url))]))
+    let more = ji(v, "expires_in")
+    let until = s.now + if more > 0 { more } else { 900 } * 1000
+    match what {
+        "sign" => { let _ = s.data.remove("sign_start"); s.data.insert("signing", obj([("provider", text(rest)), ("code", jv(v, "code")), ("url", text(url)), ("until", num(until)), ("each", num(std.num.max(ji(v, "interval"), 2) * 1000))])); s.poll_again("signing") }
+        "join" => { s.data.insert("joining", obj([("key", text(rest)), ("code", jv(v, "device_code")), ("shown", jv(v, "user_code")), ("url", text(url)), ("until", num(until)), ("each", num(std.num.max(ji(v, "interval"), 3) * 1000))])); s.poll_again("joining") }
+        "pay" => { s.data.insert("paying", obj([("key", text(rest)), ("url", text(url)), ("until", num(until)), ("each", num(3000))])); s.poll_again("paying") }
+        _ => {}
+    }
+}
+fn State.joined(mut s: State, v: std.json.Value) {
+    s.acct = v.clone()
+    s.call("boot", NIL, "boot", "again")
+    s.load_account(true)
+}
+pub fn State.polled(mut s: State, slot: str, v: std.json.Value) {
+    let w = s.got(slot)
+    // Cancelled meanwhile.
+    if !w.is_object() { return }
+    match slot {
+        "signing" => {
+            let state = js(v, "state")
+            if state == "pending" || state.is_empty() { s.poll_again(slot); return }
+            let _ = s.data.remove(slot)
+            if state == "failed" { s.plan_note(true, js(v, "message")); return }
+            let view = jv(v, "view")
+            let own = usable(view)
+            let name = who(jv(view, "user"))
+            s.joined(view)
+            if !js(view, "device_error").is_empty() { s.plan_note(true, js(view, "device_error")) }
+            else if own.is_object() { s.plan_note(false, "Signed in as $name. This computer is on your ${js(own, "tier_name")} plan.") }
+            else { s.plan_note(false, "Signed in as $name. Pick a plan and it stays with your account on every computer.") }
+        }
+        "joining" => {
+            if (v.as_str() ?? "").is_empty() { s.poll_again(slot); return }
+            let _ = s.data.remove(slot)
+            let i = s.tier_at(js(w, "key"))
+            s.joined(s.acct.clone())
+            s.plan_note(false, "You’re in. The ${if i >= 0 { js(s.tiers()[i.to_u64()], "name") } else { "new" }} plan is connected. Ghost now uses it for new sessions and whenever you pick one of its models.")
+        }
+        _ => {
+            if v is .Null { let _ = s.data.remove(slot); s.acct = NIL; s.plan_note(true, "Your sign-in ended. Sign in again to continue."); return }
+            s.acct = v.clone()
+            if !usable(v).is_object() { s.poll_again(slot); return }
+            let _ = s.data.remove(slot)
+            s.joined(v)
+            if !js(v, "device_error").is_empty() { s.plan_note(true, js(v, "device_error")) } else { s.plan_note(false, "You’re in. The ${js(usable(v), "tier_name")} plan is on ${who(jv(v, "user"))} and this computer is connected. Ghost now uses it for new sessions and whenever you pick one of its models.") }
+        }
+    }
+}
+/// A question to the plans' server went wrong. Waiting goes on, except where the code is used up.
+pub fn State.poll_failed(mut s: State, slot: str) {
+    if slot == "joining" { let _ = s.data.remove(slot); s.plan_note(true, "Ghost couldn’t finish connecting. Pick your plan again to retry.") } else { s.poll_again(slot) }
+}
+
+pub fn State.landed_account(mut s: State, slot: str, v: std.json.Value) {
+    match slot {
+        "connect" => {
+            let name = s.got("svc_was").as_str() ?? ""
+            let _ = s.data.remove("svc")
+            s.fill("svc_key", ""); s.fill("find_service", "")
+            s.say_here(true, "${v.as_str() ?? ""} answered. $name is connected.")
+            s.call("boot", NIL, "boot", "again")
+        }
+        "portal" => { let u = v.as_str() ?? ""; if !u.is_empty() { s.tell("open_link", obj([("url", text(u))])) } }
+        "paired" => { let _ = s.open.remove("pairing"); s.fill("pair", ""); s.say_here(true, "This computer is connected to your Ghost Pro plan."); s.call("boot", NIL, "boot", "again"); s.load_account(true) }
+        "signed_out" => { s.acct = NIL; s.pro = NIL; let _ = s.data.remove("avatar"); let _ = s.data.remove("pair_code"); s.plan_note(false, "Signed out. This computer left the plan. Sign in again at any time."); s.say_here(true, "Signed out. Ghost Pro is no longer connected on this computer."); if s.over_all.is_empty() && s.dialog.is_empty() { s.say("Signed out.", false) }; s.call("boot", NIL, "boot", "again"); s.load_account(true) }
+        _ => {}
+    }
+}
+
+fn State.can_connect(s: State) -> bool {
+    let x = s.got("svc")
+    !s.asking("connect") && !s.val("svc_url").trim().is_empty() && (jb(x, "keyless") || jb(x, "connected") || !s.val("svc_key").trim().is_empty())
+}
+
+/// A field that shows stars. What is typed or pasted goes into the real one, letter for letter.
+fn secret(s: State, mut v: ui.View<Msg>, key: str, name: str, hint: str, enter: str) {
+    let k = s.k
+    let st = v.style(ui.Style { font: font(k, .Mono, k.ui()), color: .Some(color(k, if s.val(name).is_empty() { .Faint } else { .Text })), bg: .Some(color(k, .Raise)), hover_bg: .Some(color(k, .Raise)), border: .Some(color(k, .Strong)), border_w: 1.0, caret_ink: .Some(color(k, .Light)), pad: ui.Insets.xy(9.0, 0.0), radius: if k.theme == 0 { 0.0 } else { 6.0 } })
+    let spec = ui.FieldSpec { w: .Fill, h: .Fixed(32.0), font: .Some(font(k, .Mono, k.ui())), style: st }
+    let shown = ui.TextField {}
+    if s.field_at(name) is .Some(i) { shown.value = "*".repeat(s.inputs[i].f.value.len()); shown.rev = s.inputs[i].f.rev; shown.selection = s.inputs[i].f.selection }
+    v.text_field(key, hint, shown, spec, |move change| .Field { name: name.clone(), change: move change })
+    if !enter.is_empty() { v.on_key(.Enter, ui.Mods {}, .Do(enter.clone())) }
+}
+
+fn over(mut v: ui.View<Msg>, k: Look, key: str, t: str) { v.row(key, ui.Box { h: .Hug, pad: ui.Insets { top: 6.0 } }) { v => word(mut v, k, "t", t, .Ui, k.small() + 0.5, .Soft) } }
+
+/// Connecting a service, in the settings and on the first start.
+pub fn connect(s: State, mut v: ui.View<Msg>, first: bool) {
+    let k = s.k
+    let x = s.got("svc")
+    if x.is_object() { v.col("form", ui.Box { gap: 7.0 }) { v => service_form(s, mut v, x) }; return }
+    let said = s.got("said")
+    if said.is_object() { words(mut v, k, "said", js(said, "text"), .Ui, k.small() + 0.5, if jb(said, "ok") { .Add } else { .Danger }) }
+    if !s.has_pro() { pro_offer(s, mut v) }
+    let mine: Vec<std.json.Value> = []
+    for own in [false, true] { for y in s.services { if jb(y, "connected") && jb(y, "own") == own { mine.push(y.clone()) } } }
+    if mine.len() > 0 {
+        let st = framed(mut v, k, .Clear, .Line)
+        v.col("mine", ui.Box { style: st }) { v =>
+            for i in 0..mine.len() {
+                let y = mine[i]
+                let trouble = js(y, "trouble")
+                let st = live(mut v, k, false)
+                v.row_ix(i, ui.Box { style: st, align: .Center, gap: 10.0, pad: ui.Insets.xy(11.0, 9.0) }) { v =>
+                    v.on_click(.Do("svc:${js(y, "id")}"))
+                    dot(mut v, k, "d", if !trouble.is_empty() { .Warn } else if s.checking > 0 { .Faint } else { .Add })
+                    word(mut v, k, "n", js(y, "name"), .UiBold, k.ui(), .Text)
+                    words(mut v, k, "a", if !trouble.is_empty() { "$trouble. Its models are from the last time" } else if jb(y, "keyless") { js(y, "url") } else { js(y, "about") }, .Ui, k.small(), if trouble.is_empty() { .Faint } else { .Warn })
+                    icon(mut v, k, "r", "right", 12.0, .Faint)
+                }
+                v.cursor(.Pointer)
+            }
+        }
+    }
+    let all = s.open.contains_str("all_services")
+    v.row("head", ui.Box { align: .Center, gap: 12.0, pad: ui.Insets { top: 10.0, bottom: 2.0 } }) { v =>
+        caption(mut v, k, "t", if first { "Or use your own key" } else if mine.len() > 0 { "Add another" } else { "Choose where your models come from" }, .Text)
+        air(mut v, "a")
+        if all { field(s, mut v, "f", "find_service", "Find a service", .Fixed(200.0), "") }
+    }
+    let q = s.val("find_service").trim().lower()
+    let shown: Vec<std.json.Value> = []
+    if all || !q.is_empty() { for y in s.services { if !jb(y, "connected") && js(y, "id") != "ghostpro" && (q.is_empty() || "${js(y, "name")}${js(y, "about")}${js(y, "id")}".lower().contains(q)) { shown.push(y.clone()) } } }
+    else { for id in top_services() { for y in s.services { if js(y, "id") == id && !jb(y, "connected") { shown.push(y.clone()) } } } }
+    if all { shown.push(obj([("id", text("")), ("name", text("Another server")), ("about", text("Any server that speaks the format of OpenAI or Anthropic"))])) }
+    let per: u64 = if first || s.room_w() < 430.0 { 2 } else { 2 }
+    let rows = (shown.len() + per - 1) / per
+    for r in 0..rows {
+        v.row("row$r", ui.Box { gap: 8.0, pad: ui.Insets { top: 6.0 } }) { v =>
+            for i in 0..per {
+                if r * per + i >= shown.len() { v.col_ix(i, ui.Box {}) { v => air(mut v, "a") }; continue }
+                let y = shown[r * per + i]
+                let st = v.style(ui.Style { bg: .Some(color(k, .Raise)), hover_bg: .Some(color(k, .Hover)), border: .Some(color(k, .Line)), border_w: 1.0, radius: if k.theme == 0 { 0.0 } else { 8.0 } })
+                v.col_ix(i, ui.Box { style: st, h: .Fixed(58.0), justify: .Center, gap: 3.0, pad: ui.Insets.xy(11.0, 6.0) }) { v =>
+                    v.on_click(.Do(if js(y, "id").is_empty() { "svc_own" } else { "svc:${js(y, "id")}" }))
+                    word(mut v, k, "n", js(y, "name"), .Ui, k.ui(), .Text)
+                    note(mut v, k, "a", short(js(y, "about"), 84))
+                }
+                v.cursor(.Pointer)
+            }
+        }
+    }
+    if !all { v.row("more", ui.Box { pad: ui.Insets { top: 6.0 } }) { v => button(mut v, k, "b", "Show all services", .Quiet, true, "flag:all_services") } }
+}
+
+fn pro_offer(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let st = framed(mut v, k, .Wash, .Light)
+    v.col("offer", ui.Box { style: st, gap: 9.0, pad: ui.Insets.all(13.0) }) { v =>
+        if s.open.contains_str("pairing") {
+            v.row("h", ui.Box { align: .Center }) { v => word(mut v, k, "t", "Ghost Pro", .UiBold, k.ui(), .Text); air(mut v, "a"); link(mut v, k, "b", "Back", "pair_form") }
+            plain(mut v, k, "t", "On the computer that already has Ghost Pro, open Settings, Models and accounts, Add a device, and type the code it shows here.")
+            v.row("f", ui.Box { gap: 8.0, align: .Center }) { v => field(s, mut v, "pair", "pair", "XXXX-XXXX", .Fixed(170.0), "pair_go"); button(mut v, k, "go", if s.asking("paired") { "Checking" } else { "Connect" }, .Main, !s.asking("paired") && !s.val("pair").trim().is_empty(), "pair_go") }
+            let wrong = s.got("paired!").as_str() ?? ""
+            if !wrong.is_empty() { bad(mut v, k, "bad", wrong) }
+        } else {
+            v.row("h", ui.Box { align: .Center, gap: 12.0 }) { v =>
+                v.col("t", ui.Box { gap: 3.0 }) { v => word(mut v, k, "n", "Ghost Pro", .UiBold, k.ui(), .Text); words(mut v, k, "a", if s.acct.is_object() { "Signed in as ${who(jv(s.acct, "user"))}. Pick a plan for this computer" } else { "Included AI from $$20 a month, with DeepSeek V4.1 Flash 1214. Ghost stays free with your own key" }, .Ui, k.small(), .Soft) }
+                button(mut v, k, "b", if s.acct.is_object() { "See plans" } else { "Subscribe or sign in" }, .Main, true, "plans")
+            }
+            link(mut v, k, "l", "I use Pro on another device", "pair_form")
+        }
+    }
+}
+
+fn service_form(s: State, mut v: ui.View<Msg>, x: std.json.Value) {
+    let k = s.k
+    let id = js(x, "id")
+    let own = id.is_empty() || jb(x, "own")
+    let (free, on, pro) = (jb(x, "keyless"), jb(x, "connected"), id == "ghostpro")
+    v.row("back", ui.Box { w: .Hug }) { v => press(mut v, k, "b", "left", if id.is_empty() { "Another server" } else { js(x, "name") }, .Quiet, true, .Do("svc_back")) }
+    if own { over(mut v, k, "l1", "Name"); field(s, mut v, "name", "svc_name", "My server", .Fill, "") }
+    if own || free || s.open.contains_str("elsewhere") { over(mut v, k, "l2", "Address"); field(s, mut v, "url", "svc_url", "http://localhost:1234/v1", .Fill, "svc_go") }
+    if own {
+        over(mut v, k, "l3", "It speaks the format of")
+        choices(mut v, k, "api", [("chat", "OpenAI chat"), ("responses", "OpenAI Responses"), ("messages", "Anthropic")], js(x, "api"), "svc_api")
+        v.row("keyed", ui.Box { align: .Center, gap: 10.0, pad: ui.Insets.xy(0.0, 6.0) }) { v => switch(mut v, k, "sw", !free, "svc_keyless"); caption(mut v, k, "t", "It asks for a key", .Text) }
+    }
+    if !free { over(mut v, k, "l4", if pro { "Device key" } else { "API key" }); secret(s, mut v, "key", "svc_key", if on { "Saved. Paste a new one to replace it" } else { "Paste your key" }, "svc_go") }
+    let wrong = s.got("connect!").as_str() ?? ""
+    if !wrong.is_empty() { bad(mut v, k, "bad", wrong) }
+    let busy = s.asking("connect")
+    v.row("b", ui.Box { gap: 8.0, pad: ui.Insets.xy(0.0, 6.0) }) { v =>
+        button(mut v, k, "go", if busy { "Checking" } else if on && s.val("svc_key").trim().is_empty() { "Test" } else { "Connect" }, .Main, s.can_connect(), "svc_go")
+        if pro && on { button(mut v, k, "m", "Manage subscription", .Plain, !s.asking("portal"), "manage") }
+        if !pro && !js(x, "keys").is_empty() { button(mut v, k, "k", "Get a key", .Plain, true, "link:${js(x, "keys")}") }
+        if pro && on && s.acct.is_object() { button(mut v, k, "o", "Sign out", .Plain, true, "sign_out") }
+        air(mut v, "a")
+        if on && !(pro && s.acct.is_object()) { button(mut v, k, "d", "Disconnect", .Danger, true, "svc_off") }
+    }
+    let t = ""
+    if pro { t.push("Ghost Pro runs on a monthly plan. The device key only works for your subscription. Manage or cancel it any time with Manage subscription.") }
+    else if id == "go" || id == "zen" { t.push("DeepSeek also needs the Global region, in Settings, Privacy of the OpenCode Console. ") }
+    if id == "ollama" || id == "lmstudio" { t.push("Load a model that can use tools, and give it a context length of 64,000 tokens or more${if id == "ollama" { " (Settings, Context length, in Ollama)" } else { "" }}. With less it forgets what it is doing. Nothing you send leaves your computer.") }
+    else if !pro && free { t.push("Ghost checks it with one short request.") }
+    else if !pro { t.push("Ghost checks it with one short request. The key is stored in Windows Credential Manager on this computer and only goes to this service.") }
+    note(mut v, k, "hint", t)
+    if !own && !pro && !free && !s.open.contains_str("elsewhere") { link(mut v, k, "else", "Use another address", "flag:elsewhere") }
+}
+
+fn day(k: Look, iso: str) -> str {
+    // "2026-12-24T…" as "24 Dec".
+    if iso.len() < 10 { return "" }
+    let _ = k
+    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let m = std.num.parse_u64(iso[5..7]) ?? 0
+    let d = std.num.parse_u64(iso[8..10]) ?? 0
+    if m == 0 || m > 12 { "" } else { "$d ${months[m - 1]}" }
+}
+
+fn accounts(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    title(mut v, k, "h1", "Services")
+    v.col("connect", ui.Box { gap: 6.0 }) { v => connect(s, mut v, false) }
+    let p = s.pro
+    if p.is_object() {
+        let st = framed(mut v, k, .Raise, .Strong)
+        v.row("gap", ui.Box { h: .Fixed(14.0) }) { v => air(mut v, "a") }
+        v.col("pro", ui.Box { style: st, gap: 11.0, pad: ui.Insets.all(13.0) }) { v =>
+            v.row("h", ui.Box { align: .Center, gap: 10.0 }) { v =>
+                word(mut v, k, "n", "Ghost Pro, ${js(p, "tier_name")}", .UiBold, k.ui(), .Text)
+                if s.acct.is_object() { word(mut v, k, "w", short(who(jv(s.acct, "user")), 24), .Ui, k.small(), .Faint) }
+                let status = js(p, "status")
+                if status != "active" && status != "canceled" { word(mut v, k, "s", status.replace("_", " "), .Ui, k.small(), .Danger) }
+                air(mut v, "a")
+                if s.acct.is_object() { link(mut v, k, "o", "Sign out", "sign_out") }
+                link(mut v, k, "m", "Manage", "manage")
+                if !js(p, "upgrade_url").is_empty() { link(mut v, k, "u", if js(p, "tier_key") == "maxx2" { "Plans" } else { "Upgrade" }, "plans") }
+            }
+            let l = jv(p, "limits")
+            for b in [("5 hours", "used_5h_usd", "five_hour_usd"), ("Week", "used_week_usd", "week_usd"), ("Month", "used_period_usd", "month_usd")] {
+                let (used, most) = (jf(p, b.1), jf(l, b.2))
+                let part = if most > 0.0 { std.f64.min(used / most, 1.0) } else { 0.0 }
+                v.row(b.0, ui.Box { align: .Center, gap: 10.0 }) { v => v.row("n", ui.Box { w: .Fixed(64.0) }) { v => word(mut v, k, "t", b.0, .Ui, k.small(), .Soft) }; bar(mut v, k, "b", part.to_f32(), part > 0.85, std.num.max(s.room_w() - 210.0, 60.0)); word(mut v, k, "p", "${if used > 0.0 && part < 0.005 { "<1" } else { fixed(part * 100.0, 0) }}% used", .Ui, k.small(), .Soft) }
+            }
+            v.row("f", ui.Box { align: .Center, gap: 10.0 }) { v => note(mut v, k, "t", "${if jb(p, "cancel_at_period_end") { "Cancels" } else { "Renews" }} ${day(k, js(p, "period_end"))}, ${many(ji(l, "max_parallel").to_u64(), "request", "requests")} at once, ${many(ji(l, "devices").to_u64(), "computer", "computers")}"); link(mut v, k, "a", "Add a device", "pair_begin") }
+            let c = js(s.got("pair_code"), "pair_code")
+            if c.len() > 4 { words(mut v, k, "c", "On the other computer choose “I use Pro on another device” and type ${c[0..4]}-${c[4..c.len()]}. It works for 10 minutes.", .Ui, k.small() + 0.5, .Add) }
+        }
+    }
+    let spent = items(s.got("spent"))
+    let any = false
+    for x in spent { let n: f64 = x.as_f64() ?? 0.0f64; if n > 0.0 { any = true } }
+    if any && spent.len() == 3 {
+        title(mut v, k, "h2", "Spent on your own services")
+        v.row("spent", ui.Box { gap: 30.0, pad: ui.Insets.xy(0.0, 6.0) }) { v => let names = ["Today", "Last 7 days", "This month"]; for i in 0..3 { v.col_ix(i, ui.Box { w: .Hug, gap: 3.0 }) { v => word(mut v, k, "n", money(spent[i].as_f64() ?? 0.0), .UiBold, k.ui() + 4.0, .Text); word(mut v, k, "t", names[i], .Ui, k.small(), .Faint) } } }
+        note(mut v, k, "sp", "Your own API keys only. Ghost Pro turns are part of your plan and are not counted here, and neither are deleted sessions and other apps. The site of each service has the exact figures.")
+    }
+    title(mut v, k, "h3", "New sessions")
+    let m = s.model_of(s.set("model"))
+    v.row("model", line_box()) { v =>
+        about(mut v, k, "Model", if m.is_object() { "${tokens(jf(m, "context"))} context${if jb(m, "vision") { ", sees pictures" } else { ", no pictures, so no computer control" }}${if js(m, "id").starts_with("ghostpro:") { ", included in Ghost Pro" } else if jb(m, "priced") { ", $$${trimmed(jf(m, "price_in"))} in and $$${trimmed(jf(m, "price_out"))} out per million${if jf(m, "factor") > 1.0 { ", ${trimmed(jf(m, "factor"))} times that right now" } else { "" }}" } else { "" }}" } else { "Not in the list of its service" })
+        chooser(mut v, k, "pick", "", short(s.model_name(s.set("model")), 34), "default_model", .Text)
+    }
+}
+
+// ---- The plans ----
+
+fn steps_mark(mut v: ui.View<Msg>, k: Look, key: str, n: i64, size: f32) {
+    let (lit, off) = (ground(mut v, k, .Light), ground(mut v, k, .Press))
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(size), gap: size * 0.16, align: .End }) { v => for i in 0..4 { v.rect("b$i", ui.Box { style: if i.to_i64() <= n { lit } else { off }, w: .Fixed(size * 0.3), h: .Fixed(size * (0.4 + 0.2 * i.to_f32())) }) } }
+}
+fn many_x(a: f64, b: f64) -> str { let r = std.f64.round(a / b * 10.0) / 10.0; "${trimmed(r)}×" }
+fn at_once(n: i64) -> str { if n == 1 { "1 request at a time" } else { "$n requests at once" } }
+/// What a plan adds to the one before it.
+fn adds(l: Vec<std.json.Value>, i: u64) -> Vec<str> {
+    let p = l[i]
+    if i == 0 { return [at_once(ji(p, "max_parallel")), many(ji(p, "devices").to_u64(), "computer", "computers"), "DeepSeek V4.1 Flash 1214 included", "Limits for 5 hours, week and month", "Commercial-use licence"] }
+    let o = l[i - 1]
+    let out: Vec<str> = ["${many_x(jf(p, "worth_usd"), std.f64.max(jf(o, "worth_usd"), 1.0))} the AI usage of ${js(o, "name")}"]
+    if ji(p, "max_parallel") != ji(o, "max_parallel") { out.push(at_once(ji(p, "max_parallel"))) }
+    if ji(p, "devices") != ji(o, "devices") { out.push(many(ji(p, "devices").to_u64(), "computer", "computers")) }
+    move out
+}
+
+pub fn plans(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let (w, h) = (std.num.min(s.w - 32.0, 1060.0), std.num.min(s.h - 32.0, 740.0))
+    let st = framed(mut v, k, .Float, .Strong)
+    let (join, pay) = (s.got("joining"), s.got("paying"))
+    let out = if join.is_object() { join.clone() } else { pay.clone() }
+    v.col("plans", ui.Box { style: st, w: .Fixed(w), h: .Fixed(if out.is_object() { std.num.min(h, 430.0) } else { h }) }) { v =>
+        v.on_click(.Fresh)
+        v.row("top", ui.Box { h: .Fixed(46.0), align: .Center, pad: ui.Insets { left: 22.0, right: 9.0 } }) { v => word(mut v, k, "t", if out.is_object() { "Finish in your browser" } else { "Ghost Pro" }, .UiBold, k.ui() + 1.0, .Text); air(mut v, "a"); sign(mut v, k, "x", "close", false, "close") }
+        if out.is_object() { outside(s, mut v, out, join.is_object()); return }
+        v.scroll("in", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets { left: 22.0, right: 24.0, bottom: 22.0 } }) { v =>
+            word(mut v, k, "h", if k.theme == 0 { "PLANS THAT GROW WITH YOUR WORK" } else { "Plans that grow with your work" }, .Title, if k.theme == 0 { 28.0 } else { 22.0 }, .Text)
+            plain(mut v, k, "lead", "Every plan includes DeepSeek V4.1 Flash 1214, one bill and no keys to juggle. Usage is three bars: 5 hours, week and month. Ghost stays free with your own key.")
+            person(s, mut v)
+            let n = s.got("plan_note")
+            let status = js(s.pro, "status")
+            if n.is_object() { let st = framed(mut v, k, .Raise, if jb(n, "bad") { .Danger } else { .Add }); v.col("note", ui.Box { style: st, pad: ui.Insets.all(11.0) }) { v => words(mut v, k, "t", js(n, "text"), .Ui, k.small() + 0.5, .Text) } }
+            else if s.pro.is_object() && status != "active" && status != "canceled" { v.row("paused", ui.Box { align: .Center, gap: 10.0 }) { v => words(mut v, k, "t", "Your plan is ${status.replace("_", " ")}.", .Ui, k.ui(), .Danger); button(mut v, k, "b", "Check billing", .Plain, true, "manage") } }
+            let l = s.tiers()
+            if l.is_empty() {
+                if s.asking("plans") { plain(mut v, k, "wait", "Loading the plans") } else { v.row("none", ui.Box { align: .Center, gap: 12.0 }) { v => words(mut v, k, "t", "The plans couldn’t be loaded. Check your internet connection.", .Ui, k.ui(), .Soft); button(mut v, k, "b", "Try again", .Main, true, "plans") } }
+                return
+            }
+            let per: u64 = if w > 900.0 { 4 } else if w > 520.0 { 2 } else { 1 }
+            for r in 0..(l.len() + per - 1) / per {
+                v.row("row$r", ui.Box { gap: 12.0 }) { v => for c in 0..per { let i = r * per + c; if i < l.len() { v.col_ix(c, ui.Box { h: .Fill }) { v => tier(s, mut v, l, i, if per == 4 { 470.0 } else { 392.0 }) } } else { v.col_ix(c, ui.Box {}) { v => air(mut v, "a") } } } }
+            }
+            note(mut v, k, "f1", "Usage limits apply: in any 5 hours you can use up to 20% of a week’s share, in any week up to 50% of a month’s, and each month your full allowance. How far your AI goes depends on the size and kind of your tasks.")
+            note(mut v, k, "f2", "Prices in US dollars. ${js(s.got("plans"), "no_refund")} Manage or cancel any time in the settings under Models and accounts. Where the law gives you a withdrawal right, the service starts immediately at your request and that right ends once it begins.")
+        }
+    }
+}
+
+/// While the person pays in the browser.
+fn outside(s: State, mut v: ui.View<Msg>, x: std.json.Value, code: bool) {
+    let k = s.k
+    let i = s.tier_at(js(x, "key"))
+    v.col("out", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 15.0, pad: ui.Insets.all(24.0) }) { v =>
+        steps_mark(mut v, k, "m", i, 34.0)
+        if i >= 0 { let p = s.tiers()[i.to_u64()].clone(); word(mut v, k, "h", "${js(p, "name")}, ${dollars(jf(p, "price_usd"))} a month", .UiBold, k.ui() + 5.0, .Text) }
+        v.col("t", ui.Box { w: .Fixed(std.num.min(s.w - 90.0, 540.0)), gap: 10.0 }) { v => plain(mut v, k, "t", if code { "Choose it on the page that just opened in your browser. The code is already filled in. This window connects itself the moment you’re done." } else { "Finish the payment on the page that just opened in your browser. The plan goes to your account, and this computer connects to it the moment the payment goes through." }) }
+        if code { let st = framed(mut v, k, .Raise, .Strong); v.row("code", ui.Box { style: st, w: .Hug, pad: ui.Insets.xy(18.0, 10.0) }) { v => word(mut v, k, "c", js(x, "shown"), .MonoBold, 22.0, .Text) } }
+        word(mut v, k, "w", if code { "Waiting for you to finish in the browser" } else { "Waiting for your payment" }, .Ui, k.small() + 0.5, .LightText)
+        v.row("b", ui.Box { w: .Hug, gap: 8.0 }) { v => button(mut v, k, "o", "Open the page again", .Plain, true, "link:${js(x, "url")}"); button(mut v, k, "c", "Cancel", .Quiet, true, "plans_stop") }
+    }
+}
+
+/// Who is signed in, or how to.
+fn person(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let st = framed(mut v, k, .Raise, .Line)
+    let w = s.got("signing")
+    v.row("acct", ui.Box { style: st, align: .Center, gap: 11.0, pad: ui.Insets.xy(13.0, 10.0) }) { v =>
+        if w.is_object() {
+            words(mut v, k, "t", "Finish signing in with ${if js(w, "provider") == "google" { "Google" } else { "GitHub" }} in your browser. This window connects itself.", .Ui, k.small() + 0.5, .LightText)
+            button(mut v, k, "o", "Open it again", .Plain, true, "link:${js(w, "url")}"); button(mut v, k, "c", "Cancel", .Quiet, true, "plans_stop")
+        } else if s.acct.is_object() {
+            face(s, mut v, 30.0)
+            let u = jv(s.acct, "user")
+            let own = usable(s.acct)
+            v.col("w", ui.Box { gap: 2.0 }) { v => word(mut v, k, "n", who(u), .UiBold, k.ui(), .Text); word(mut v, k, "e", "${js(u, "email")}${if own.is_object() { ", ${js(own, "tier_name")} plan on ${jn(own, "devices")} of ${many(ji(jv(own, "limits"), "devices").to_u64(), "computer", "computers")}" } else { "" }}", .Ui, k.small(), .Faint) }
+            button(mut v, k, "o", if s.asking("signed_out") { "Signing out" } else { "Sign out" }, .Plain, !s.asking("signed_out"), "sign_out")
+        } else {
+            words(mut v, k, "t", "Sign in so your plan follows your account: one sign-in, every computer.", .Ui, k.small() + 0.5, .Soft)
+            button(mut v, k, "g", "Continue with Google", .Plain, s.got("sign_start") is .Null, "sign_in:google"); button(mut v, k, "h", "Continue with GitHub", .Plain, s.got("sign_start") is .Null, "sign_in:github")
+        }
+    }
+}
+
+fn tier(s: State, mut v: ui.View<Msg>, l: Vec<std.json.Value>, i: u64, h: f32) {
+    let k = s.k
+    let p = l[i]
+    let key = js(p, "key")
+    let (mine, hit) = (s.my_tier(), jb(p, "popular"))
+    let here = mine == key
+    let st = framed(mut v, k, if hit || here { .Wash } else { .Raise }, if here || hit { .Light } else { .Line })
+    v.col("plan", ui.Box { style: st, h: .Fixed(h), gap: 8.0, pad: ui.Insets.all(15.0) }) { v =>
+        v.row("m", ui.Box { align: .Center }) { v => steps_mark(mut v, k, "s", i.to_i64(), 20.0); air(mut v, "a"); if here { word(mut v, k, "p", "Current plan", .Ui, k.small() - 0.5, .LightText) } else if hit { word(mut v, k, "p", "Most popular", .Ui, k.small() - 0.5, .LightText) } }
+        word(mut v, k, "n", js(p, "name"), .UiBold, k.ui() + 3.0, .Text)
+        v.col("tag", ui.Box { h: .Fixed(k.small() * 2.9) }) { v => plain(mut v, k, "t", js(p, "tagline")) }
+        v.row("price", ui.Box { align: .End, gap: 6.0 }) { v => word(mut v, k, "b", dollars(jf(p, "price_usd")), .Title, 30.0, .Text); word(mut v, k, "m", "USD a month", .Ui, k.small(), .Faint) }
+        plain(mut v, k, "worth", "about $$${fixed(jf(p, "worth_usd"), 0)}+ of AI included")
+        note(mut v, k, "bill", "Billed monthly. Cancel any time.")
+        let on = !here && s.got("signing") is .Null && !s.asking("code")
+        let name = js(p, "name")
+        v.row("go", ui.Box {}) { v => button(mut v, k, "b", if here { "Current plan" } else if !s.pro.is_object() { "Get $name" } else if i.to_i64() > s.tier_at(mine) { "Upgrade to $name" } else { "Switch to $name" }, if hit && !here { .Main } else { .Plain }, on, "buy:$key") }
+        v.row("line", ui.Box { pad: ui.Insets.xy(0.0, 3.0) }) { v => rule(mut v, k, "r") }
+        note(mut v, k, "and", if i == 0 { "Everything in Free, and:" } else { "Everything in ${js(l[i - 1], "name")}, and:" })
+        for x in adds(l, i) { v.row(x, ui.Box { gap: 7.0 }) { v => icon(mut v, k, "c", "check", 13.0, .Add); words(mut v, k, "t", x, .Ui, k.small(), .Soft) } }
+    }
+}

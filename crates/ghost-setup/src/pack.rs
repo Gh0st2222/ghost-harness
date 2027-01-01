@@ -115,6 +115,48 @@ pub fn build(stub: &Path, out: &Path, parts: &[(String, PathBuf)]) -> anyhow::Re
     Ok(())
 }
 
+/// Blood builds console programs without an icon. Windows opens a black window for those.
+pub fn dress(to: &Path, from: &Path) -> anyhow::Result<()> {
+    let mut b = std::fs::read(to).with_context(|| to.display().to_string())?;
+    let pe = b.get(0x3C..0x40).map(|x| u32::from_le_bytes(x.try_into().unwrap()) as usize).context("This is no program.")?;
+    ensure!(b.get(pe..pe + 4) == Some(b"PE\0\0"), "This is no program.");
+    b[pe + 24 + 68] = 2;
+    std::fs::write(to, b)?;
+    let kind = |n: usize| PCWSTR(n as *const u16);
+    unsafe {
+        let m = LoadLibraryExW(&HSTRING::from(from), None, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE)?;
+        let read = |k: usize, id: PCWSTR| -> Option<Vec<u8>> {
+            let r = FindResourceW(Some(m), id, kind(k));
+            let size = SizeofResource(Some(m), r) as usize;
+            let p = LockResource(LoadResource(Some(m), r).ok()?) as *const u8;
+            (!p.is_null() && size > 0).then(|| std::slice::from_raw_parts(p, size).to_vec())
+        };
+        unsafe extern "system" fn first(_: windows::Win32::Foundation::HMODULE, _: PCWSTR, name: PCWSTR, to: isize) -> windows::core::BOOL {
+            unsafe { *(to as *mut usize) = name.0 as usize };
+            false.into()
+        }
+        let mut group = 0usize;
+        let _ = EnumResourceNamesW(Some(m), kind(14), Some(first), &mut group as *mut _ as isize);
+        let icons = read(14, kind(group)).context("The other program has no icon.")?;
+        let mut all = vec![(14, 1, icons.clone())];
+        // Each picture of the icon is 14 bytes in the list, and its number is the last two of them.
+        for e in icons[6..].chunks_exact(14) {
+            let id = u16::from_le_bytes([e[12], e[13]]) as usize;
+            all.push((3, id, read(3, kind(id)).context("A picture of the icon is missing.")?));
+        }
+        if let Some(v) = read(16, kind(1)) {
+            all.push((16, 1, v));
+        }
+        let _ = windows::Win32::Foundation::FreeLibrary(m);
+        let h = BeginUpdateResourceW(&HSTRING::from(to), false)?;
+        for (k, id, data) in &all {
+            UpdateResourceW(h, kind(*k), kind(*id), 1033, Some(data.as_ptr() as *const _), data.len() as u32)?;
+        }
+        EndUpdateResourceW(h, false)?;
+    }
+    Ok(())
+}
+
 fn collect(name: &str, path: &Path, files: &mut Vec<(String, PathBuf)>) -> anyhow::Result<()> {
     if !path.is_dir() {
         files.push((name.into(), path.into()));

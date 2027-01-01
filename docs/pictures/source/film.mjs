@@ -2,6 +2,7 @@
 //   FAKE_SCENES=file:///<project>/docs/pictures/source/scenes.mjs GHOST_LOG=<HarbourLog.exe> FAKE_DELAY=14
 //   node tests/app.mjs <ghost-app.exe> target/film <project>/docs/pictures/source/film.mjs
 //   python docs/pictures/source/cut.py target/film docs/pictures
+// The first clip, `build`, comes from film-blood.py, so take that one after this.
 // The folder shows in the address bar, so not one with your name in it.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

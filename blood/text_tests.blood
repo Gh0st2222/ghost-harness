@@ -1,0 +1,62 @@
+namespace ghost_ui
+
+fn even() -> Widths { let g = Widths {}; for _ in 0..5 { let l: Vec<f32> = Vec.filled(128, 50.0f32); g.each.push(move l) }; move g }
+fn words_of(p: Pen) -> Vec<str> { let out: Vec<str> = []; for l in p.out { let t = ""; for s in l.segs { if s.kind == .Words { t.push(s.text) } }; if !t.trim().is_empty() { out.push(t.trim().clone()) } }; move out }
+
+test "a change marks only the words that differ" {
+    let a = "const high = 1420;"
+    let b = "const high = 1520;"
+    assert differ(a, b) is .Some(x) && a[x.0..x.1] == "1420" && b[x.2..x.3] == "1520"
+    assert differ("same", "same") is .None
+    assert differ("one thing", "42") is .None
+    // Letters of several bytes stay whole.
+    assert differ("tide in Málaga today", "tide in Mérida today") is .Some(y) && y.0 == 8
+}
+
+test "a patch is taken apart by file" {
+    let p = patches("diff --git a/x.js b/x.js\nindex 1..2\n--- a/x.js\n+++ b/x.js\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/my file.txt b/my file.txt\n+++ b/my file.txt\n@@ -0,0 +1 @@\n+c")
+    assert p.len() == 2
+    assert p[0].0 == "x.js" && p[0].1.contains("+b") && !p[0].1.contains("+c")
+    assert p[1].0 == "my file.txt"
+    assert patches("").is_empty()
+}
+
+test "numbers and names are written for people" {
+    assert money(0.004) == "<$$0.01"
+    assert money(3.5) == "$$3.50"
+    assert dollars(10.0) == "$$10"
+    assert tokens(300000.0) == "300k"
+    assert tokens(1000000.0) == "1M"
+    assert span(4680000) == "1h 18m"
+    assert span(400) == "<1s"
+    assert many(1, "file", "files") == "1 file"
+    assert base("C:\\a\\b.txt") == "b.txt"
+    assert base("src/main.rs") == "main.rs"
+    assert short("Größe der Datei", 6).ends_with("…")
+}
+
+test "long text is cut to fit, and only then" {
+    let g = even()
+    assert g.cut("tide", .Mono, 14.0, 100.0) == "tide"
+    let t = g.cut("a very long name of a session", .Mono, 14.0, 70.0)
+    assert t.ends_with("…") && g.text(t, .Mono, 14.0) <= 71.0
+}
+
+test "an answer becomes lines" {
+    let (g, p) = (even(), Pen { w: 600.0 })
+    p.markdown(mut g, "# Tides\n\nHigh water at **14:20**.\n\n- one\n- two\n\n```js\nconst a = 1;\n```\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n![Logo](logo.png)", 14.0)
+    let w = words_of(p)
+    assert w.contains("Tides")
+    assert w.contains("High water at 14:20.")
+    let pictures: u64 = 0
+    for l in p.out { for s in l.segs { if s.kind == .Picture && s.text == "logo.png" && s.act == "zoom:logo.png" { pictures += 1 } } }
+    assert pictures == 1
+}
+
+test "what an answer leaves unfinished doesn't stop the window" {
+    for t in ["", "```", "```js\n", "| a |\n|", "**", "[a](", "![", "- ", "# ", "`", "> ", "1. ", "| a | b |\n|---|---|", "\n\n\n", "~~~", "😀 **é", "[x](y", "***", "| |\n|-|\n| | | |"] {
+        let (g, p) = (even(), Pen { w: 120.0 })
+        p.markdown(mut g, t, 14.0)
+        assert p.out.len() < 50
+    }
+}

@@ -16,23 +16,26 @@ fn draw(_id: Win, s: State, mut v: ui.View<Msg>) {
         if !s.dialog.is_empty() {
             let veil = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0u32, 0.62)), overlay: true })
             v.col("veil", ui.Box { style: veil, w: .Fill, h: .Fill, align: .Center, justify: if s.dialog == "palette" { .Start } else { .Center }, pad: ui.Insets { top: if s.dialog == "palette" { 90.0 } else { 0.0 } } }) { v =>
+                v.key(.Escape, ui.Mods {}, .Do("escape"))
                 v.on_click(.Do("close"))
                 match s.dialog { "palette" => palette(s, mut v), "settings" => settings(s, mut v), _ => dialogs(s, mut v) }
             }
         }
         if s.over_all == "plans" {
             let veil = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0u32, 0.7)), overlay: true })
-            v.col("over", ui.Box { style: veil, w: .Fill, h: .Fill, align: .Center, justify: .Center }) { v => v.on_click(.Do("close")); plans(s, mut v) }
+            v.col("over", ui.Box { style: veil, w: .Fill, h: .Fill, align: .Center, justify: .Center }) { v => v.key(.Escape, ui.Mods {}, .Do("escape")); v.on_click(.Do("close")); plans(s, mut v) }
         }
         if !s.menu.is_empty() { menu(s, mut v) }
         if !s.zoom.is_empty() {
             let veil = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0u32, 0.86)), overlay: true })
             v.col("zoom", ui.Box { style: veil, w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 12.0 }) { v =>
                 v.on_click(.Do("unzoom"))
-                photo(s, mut v, "p", s.zoom, s.w - 80.0, s.h - 110.0)
+                v.key(.Escape, ui.Mods {}, .Do("escape")); v.key(.Left, ui.Mods {}, .Do("zoom_by:-1")); v.key(.Right, ui.Mods {}, .Do("zoom_by:1"))
+                let sharp = if s.photo("big|${s.zoom}") is .Some(i) { s.photos[i].state == 1u8 } else { false }
+                photo(s, mut v, "p", if sharp { "big|${s.zoom}" } else { s.zoom.clone() }, s.w - 80.0, s.h - 110.0)
                 v.row("b", ui.Box { w: .Hug, gap: 8.0 }) { v =>
-                    if s.zoom_around.len() > 1 && s.zoom_around.contains(s.zoom) { press(mut v, k, "l", "left", "", .Plain, true, .Do("zoom_by:-1")); press(mut v, k, "r", "right", "", .Plain, true, .Do("zoom_by:1")) }
-                    if !s.zoom.starts_with("data:") { button(mut v, k, "o", "Open the file", .Plain, true, "path:${s.zoom}") }
+                    if s.zoom_around.len() > 1 && s.zoom_around.contains(s.zoom) { press(mut v, k, "l", "left", "", .Plain, true, .Do("zoom_by:-1")); let at: u64 = 0; while s.zoom_around[at] != s.zoom { at += 1 }; word(mut v, k, "n", "${at + 1} of ${s.zoom_around.len()}", .Ui, k.small(), .Soft); press(mut v, k, "r", "right", "", .Plain, true, .Do("zoom_by:1")) }
+                    if !s.zoom.starts_with("data:") { button(mut v, k, "o", "Show in folder", .Plain, true, "link:${s.zoom}") }
                     button(mut v, k, "c", "Close", .Plain, true, "unzoom")
                 }
             }
@@ -49,12 +52,12 @@ fn draw(_id: Win, s: State, mut v: ui.View<Msg>) {
 
 fn shortcuts(s: State, mut v: ui.View<Msg>) {
     let ctrl = ui.Mods { cmd: true }
-    for p in [(0x6Bu32, "palette"), (0x2Cu32, "settings"), (0x6Eu32, "new"), (0x62u32, "sidebar"), (0x6Au32, "stage_toggle"), (0x3Du32, "larger"), (0x2Bu32, "larger"), (0x2Du32, "smaller"), (0x30u32, "normal")] { v.key(.Char { ch: p.0 }, ctrl, .Do(p.1.clone())) }
+    for p in [(0x6Bu32, "palette"), (0x2Cu32, "settings"), (0x6Eu32, "new"), (0x62u32, "sidebar"), (0x6Au32, "stage_toggle"), (0x3Du32, "larger"), (0x2Bu32, "larger"), (0x2Du32, "smaller"), (0x30u32, "normal"), (0x76u32, "paste")] { v.key(.Char { ch: p.0 }, ctrl, .Do(p.1.clone())) }
+    v.key(.Char { ch: 0x76u32 }, ui.Mods { cmd: true, shift: true }, .Do("paste_picture"))
     let marked = false
     for p in s.pages { if p.from is .Some(_) { marked = true } }
     if marked { v.key(.Char { ch: 0x63u32 }, ctrl, .Do("copy_marked")) }
     v.key(.Escape, ui.Mods {}, .Do("escape"))
-    if !s.zoom.is_empty() { v.key(.Left, ui.Mods {}, .Do("zoom_by:-1")); v.key(.Right, ui.Mods {}, .Do("zoom_by:1")) }
 }
 
 fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
@@ -68,6 +71,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Edit { name, change } => {
             if s.paper_at(name) is .Some(i) { let _ = s.papers[i].doc.apply_change(change) }
+            s.edited(name)
             if name == "draft" { s.recall = -1; s.look_up(); let id = s.id(); let t = s.written("draft"); s.keep_draft(id, t) }
         }
         .Wheel { page, dy, h } => { s.fit(page, h); s.pages[page].move_by(dy, page == CHAT); if page == CHAT && s.pages[CHAT].scroll < 800.0 { s.older() } }
@@ -154,6 +158,8 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Process, 
         let host = r.window_handle(.Main)
         if r.window(.Main) is .Some(info) {
             if info.w != s.w || info.h != s.h { s.w = info.w; s.h = info.h; s.again(); fresh = true }
+            // Notices are taken back as soon as somebody looks.
+            if info.focused != s.looked { s.looked = info.focused; if info.focused && s.ready { s.tell("focused", NIL) } }
             if !ready && s.ready { ready = true; s.again(); s.focus = "draft"; fresh = true }
         }
         // What the engine has said since the last look.
@@ -161,7 +167,7 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Process, 
             let (heard, over) = listen(mut c, mut rest, mut s)
             if heard { fresh = true }
             if !s.out.is_empty() { let t = std.mem.take(mut s.out); c.write_all(std.bytes.of_str(t).view_of()) ?? {} }
-            if over || s.quit { if !s.quit { s.trouble = "Ghost’s engine has ended."; s.ready = false; s.say("Ghost’s engine has ended. Start Ghost again.", true); fresh = true }; finish(move c) } else { put(mut child, .Some(move c)) }
+            if over { if !s.quit { s.trouble = "Ghost’s engine has ended."; s.ready = false; s.say("Ghost’s engine has ended. Start Ghost again.", true); fresh = true }; finish(move c) } else { put(mut child, .Some(move c)) }
         }
         if s.quit { r.request_quit() }
         for i in 0..s.polls.len() { if i < s.polls.len() && s.polls[i].0 <= s.now { let p = s.polls.remove(i) ?? (0, ""); let _ = r.send(mut s, .Main, .Do(p.1), on) } }
@@ -176,7 +182,8 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Process, 
         }
         for n in [CHAT, PANE] { let h = s.space(n); if h != s.pages[n].h { s.pages[n].h = h; s.pages[n].settle(); fresh = true } }
         s.beat()
-        if s.paste { s.paste = false; let t = std.text.from_utf8_lossy(read_clip(host).view_of()); s.pasted(t); fresh = true }
+        // A test gives a picture of its own, so nobody's clipboard is read.
+        if s.paste { s.paste = false; let t = if std.sys.Env.var("GHOST_COPIED") is .Some(_) { "" } else { std.text.from_utf8_lossy(read_clip(host).view_of()) }; s.pasted(t); fresh = true }
         for n in [CHAT, PANE] { for p in move s.pages[n].pictures() { s.need(p, 700) } }
         if s.copy is .Some(t) {
             // A test takes the text in a file, so it leaves the real clipboard alone.
@@ -202,7 +209,7 @@ fn put(mut child: Option<std.sys.IoChild>, move next: Option<std.sys.IoChild>) n
 /// Lets the engine end by itself, and ends it if it takes too long.
 fn finish(move c: std.sys.IoChild) needs { std.sys.Process, std.sys.Clock } {
     c.close_stdin()
-    for _ in 0..40 { if (c.try_wait() ?? .None) is .Some(_) { break }; std.time.sleep(std.time.millis(50)) }
+    for _ in 0..160 { if (c.try_wait() ?? .None) is .Some(_) { break }; std.time.sleep(std.time.millis(50)) }
     c.abort()
 }
 

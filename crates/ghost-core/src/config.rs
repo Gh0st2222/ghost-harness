@@ -49,6 +49,8 @@ pub struct Settings {
     pub theme: String,
     /// Which looks these settings know. Blood came with the first.
     pub looks: u32,
+    /// Which window opens: "blood", or "web" for the earlier one. Empty until somebody chooses, which means Blood.
+    pub window: String,
     pub text_size: u8,
     pub notify: bool,
     /// Tell the user when the agent's score stands still, or its commits lead nowhere, although it was told so.
@@ -104,6 +106,7 @@ impl Default for Settings {
             mode: Mode::Auto,
             theme: "blood".into(),
             looks: 0,
+            window: String::new(),
             text_size: 14,
             notify: true,
             score_notice: true,

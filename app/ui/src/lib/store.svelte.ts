@@ -97,6 +97,8 @@ class Store {
   job = $state('');
   /** False when another program holds Ctrl+Alt+Esc. */
   stopKey = $state(true);
+  /** Whether the window written in Blood is installed beside this one. */
+  two = $state(false);
   toast = $state<{ text: string; bad: boolean } | null>(null);
   /** Text and pictures for the message box, from a taken back message or a suggestion. */
   draft = $state.raw<{ text: string; images?: Shot[] } | null>(null);
@@ -168,6 +170,7 @@ class Store {
     this.home = b.home;
     this.version = b.version;
     this.stopKey = b.stop_key;
+    this.two = b.two_windows;
     this.project = b.settings.recent_projects[0] ?? '';
     this.look();
     this.ready = true;

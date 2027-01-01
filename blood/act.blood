@@ -62,7 +62,7 @@ fn State.set_setting(mut s: State, key: str, v: std.json.Value) { put_in(mut s.s
 /// Something was chosen in a dialog of Windows.
 pub fn State.act_with(mut s: State, what: str, path: str) {
     match what {
-        "spare" => { s.call("set_spare", obj([("folder", text(path))]), "boot_after", ""); s.call("boot", NIL, "boot", "settings") }
+        "spare" => s.want("settings_now", "set_spare", obj([("folder", text(path))]))
         "apart" => { s.project = path.clone(); s.extras() }
         _ => {}
     }
@@ -87,6 +87,7 @@ pub fn act(mut s: State, what: str, mut cmds: ui.Cmds<Msg>) {
         "stage_on" => { let x = a.clone(); s.show_stage(x, "") }
         "flag" => s.ticks_flip(a)
         "choose_folder" => s.call("choose", obj([("what", text("folder")), ("title", text("Choose a folder to work in")), ("name", text(""))]), "folder", "")
+        // Beside each other there is no room for both in a narrow window.
         "sidebar" => { s.sidebar = !s.sidebar; s.keep("sidebar", flag(s.sidebar)); s.again() }
         "stage" => { let x = if s.stage == a { "" } else { a.clone() }; s.show_stage(x, "") }
         "stage_toggle" => { let x = if s.stage.is_empty() { "changes" } else { "" }; s.show_stage(x, "") }
@@ -170,13 +171,13 @@ pub fn act(mut s: State, what: str, mut cmds: ui.Cmds<Msg>) {
         "undo_note" => s.call("undo_note", obj([("id", text(id)), ("entry", text(a))]), "undone", a)
         "job" => { s.job = a.clone(); s.show_stage("jobs", "") }
         "down" => { s.pages[CHAT].follow = true; s.pages[CHAT].settle() }
-        "zoom" => { s.zoom = a.clone(); s.need(a, 2400) }
+        "zoom" => { s.zoom = a.clone(); s.need(a, 700); s.need_big(a) }
         "unzoom" => s.zoom = ""
         "zoom_by" => if s.zoom_around.len() > 0 {
             let at: i64 = -1
             for i in 0..s.zoom_around.len() { if s.zoom_around[i] == s.zoom { at = i.to_i64() } }
             let to = at + if a == "1" { 1 } else { 0 - 1 }
-            if at >= 0 && to >= 0 && to < s.zoom_around.len().to_i64() { s.zoom = s.zoom_around[to.to_u64()].clone(); let z = s.zoom.clone(); s.need(z, 2400) }
+            if at >= 0 && to >= 0 && to < s.zoom_around.len().to_i64() { s.zoom = s.zoom_around[to.to_u64()].clone(); let z = s.zoom.clone(); s.need(z, 700); s.need_big(z) }
         }
         // Questions.
         "answer" => if s.live().asks.len() > 0 {
@@ -196,7 +197,7 @@ pub fn act(mut s: State, what: str, mut cmds: ui.Cmds<Msg>) {
         "pin" => { let on = false; for m in s.sessions { if js(m, "id") == a { on = jb(m, "pinned") } }; s.change(a, obj([("pinned", flag(!on))])) }
         "archive" => { let on = false; for m in s.sessions { if js(m, "id") == a { on = jb(m, "archived") } }; s.change(a, obj([("archived", flag(!on))])); if !on && id == a { s.go_home() } }
         "archived" => s.ticks_flip("archived")
-        "rename" => { s.tab = "rename:$a"; for m in s.sessions { if js(m, "id") == a { s.fill("rename", js(m, "title")) } }; s.focus = "rename" }
+        "rename" => { s.tab = "rename:$a"; for m in s.sessions { if js(m, "id") == a { s.fill("rename", js(m, "title")) } }; if s.field_at("rename") is .Some(i) { s.inputs[i].f.select_all() }; s.focus = "rename" }
         "renamed" => { let t = s.val("rename").trim().clone(); if !t.is_empty() { s.change(a, obj([("title", text(t))])) }; s.tab = "" }
         "unrename" => s.tab = ""
         "export" => { let t = "conversation"; for m in s.sessions { if js(m, "id") == a { t = js(m, "title") } }; for c in ["\\", "/", ":", "*", "?", "\"", "<", ">", "|"] { t = t.replace(c, " ") }; s.call("choose", obj([("what", text("save")), ("title", text("Save the conversation")), ("name", text("${t.trim()}.md"))]), "save_as", a) }
@@ -207,8 +208,8 @@ pub fn act(mut s: State, what: str, mut cmds: ui.Cmds<Msg>) {
         "palette" => { s.dialog = "palette"; s.fill("palette", ""); s.pick = 0; s.focus = "palette" }
         "settings" => { s.dialog = "settings"; if !a.is_empty() { s.section = a.clone() }; s.opened_dialog() }
         "section" => { s.section = a.clone(); s.tab = ""; s.opened_dialog() }
-        "plans" => { s.over_all = "plans"; s.want("plans", "pro_plans", NIL); s.load_account(true) }
-        "release" => { s.dialog = "update"; s.pane_stale = true }
+        "plans" => { if s.over_all.is_empty() { let _ = s.data.remove("plan_note") }; s.over_all = "plans"; s.want("plans", "pro_plans", NIL); s.load_account(true) }
+        "release" => { s.dialog = "update"; s.opened_dialog() }
         "close" => s.close_top()
         "escape" => s.escape()
         "larger" | "smaller" | "normal" => {
@@ -220,11 +221,12 @@ pub fn act(mut s: State, what: str, mut cmds: ui.Cmds<Msg>) {
             s.set_setting("text_size", num(all[to].to_i64()))
         }
         // Settings.
-        "flip" => { let on = s.yes(a); s.set_setting(a, flag(!on)); if a == "web_search" || a == "paid_search" { s.section = s.section.clone() } }
+        "flip" => { let on = s.yes(a); s.set_setting(a, flag(!on));  }
         "set" => { let n = a.find("=") ?? a.len(); if n < a.len() { s.set_setting(a[0..n], text(a[n + 1..a.len()].clone())) } }
         "setn" => { let n = a.find("=") ?? a.len(); if n < a.len() { s.set_setting(a[0..n], num(std.num.parse_i64(a[n + 1..a.len()]) ?? 0)) } }
         "copy_marked" => { for p in s.pages { let t = p.marked(); if !t.is_empty() { s.copy = .Some(move t) } } }
         "paste" => s.paste = true
+        "paste_picture" => s.call("copied_picture", NIL, "pasted", "")
         "quit" => s.call("busy", NIL, "close", "")
         "quit_now" => { s.tell("quit", NIL); s.quit = true }
         "freshen" => s.freshen()

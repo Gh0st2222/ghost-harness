@@ -43,7 +43,9 @@ pub fn State.menu_items(s: State) -> Vec<Item> {
                     if from != last {
                         let title = from.clone()
                         for x in s.services { if js(x, "id") == from { title = js(x, "name") } }
-                        out.push(Item { name: move title, head: true })
+                        let more = false
+                        if group == 1 { for x in s.models { if js(x, "id").starts_with("$from:") && (js(x, "id").starts_with("ghostpro:") || jb(x, "featured")) { more = true } } }
+                        out.push(Item { name: if more { "More from $title" } else { move title }, head: true })
                         last = move from
                     }
                     out.push(it(js(m, "name"), about_model(m), "", id == now, "$verb$id"))

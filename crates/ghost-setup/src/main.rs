@@ -6,6 +6,7 @@
 //! --update <process>     waits for Ghost to close, updates it and starts it again
 //! --remove <folder>      removes Ghost; with --quiet without asking, with --data also sessions, settings and keys
 //! --pack <out> <name>=<path>...   builds the installer
+//! --dress <program> <other>       gives a program the icon and the version of another one, and no console
 //! ```
 #![windows_subsystem = "windows"]
 
@@ -37,6 +38,11 @@ fn run() -> anyhow::Result<i32> {
     if let Some(out) = after("--pack") {
         let parts: Vec<_> = args.iter().skip(2).filter_map(|a| a.split_once('=')).map(|(n, p)| (n.to_string(), PathBuf::from(p))).collect();
         pack::build(&me, Path::new(out), &parts)?;
+        return Ok(0);
+    }
+
+    if let (Some(to), Some(from)) = (after("--dress"), args.get(2)) {
+        pack::dress(Path::new(to), Path::new(from))?;
         return Ok(0);
     }
 

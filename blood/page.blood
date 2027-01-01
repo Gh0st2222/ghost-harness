@@ -121,7 +121,7 @@ pub fn photo(s: State, mut v: ui.View<Msg>, key: str, src: str, w: f32, h: f32) 
     let bad = if s.photo(src) is .Some(i) { s.photos[i].state == 2 } else { false }
     v.col(key, ui.Box { style: st, w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center, gap: 6.0 }) { v =>
         icon(mut v, k, "i", "image", 18.0, .Faint)
-        if bad { word(mut v, k, "t", "Can’t be shown", .Ui, k.small(), .Faint) }
+        if bad { word(mut v, k, "t", if src.starts_with("data:") { "Can’t be shown" } else { "Can’t be shown: ${short(base(src), 40)}" }, .Ui, k.small(), .Faint) }
     }
 }
 

@@ -6,6 +6,7 @@
   import Storage from './Storage.svelte';
   import type { ProMe } from '../lib/types';
   const s = $derived(app.settings);
+  const working = $derived(app.sessions.some((x) => x.running));
   const u = $derived(app.update);
   /** What belongs together stands together. */
   const parts = [
@@ -174,6 +175,10 @@
         {@render toggle('Notifications', 'When it finishes or needs you and the window is in the background. Short questions can be answered right there', s.notify, (v) => (s.notify = v))}
         {#if s.notify}<div class="opt sub"><span class="grow"><small>See one, to check that Windows lets them through</small></span><button class="btn small" onclick={() => app.do('try_notice')}>Show one</button></div>
         {@render toggle('Tell me when it goes in circles', 'When its score stands still for hours, or many commits finish nothing. Ghost is told first and decides what to do. You hear of it when that didn’t help', s.score_notice, (v) => (s.score_notice = v))}{/if}
+        {#if app.two}
+          <h2>Window</h2>
+          <div class="opt"><span class="grow"><b>The new window</b><small>Written in Blood. It opens faster and needs less memory. Your sessions are the same in both. {#if working}Ghost restarts for this, so it has to be done with its work first{/if}</small></span><button class="btn small" disabled={working} onclick={() => app.do('switch_window', { to: 'blood' })}>Use the new one</button></div>
+        {/if}
       {:else if app.section === 'rights'}
         <h2>Commands it may run without asking</h2>
         {#each rules as r}<div class="opt"><span class="grow"><span class="mono">{r.c}</span><small>{r.p === '*' ? 'everywhere' : base(r.p)}</small></span><button class="btn small quiet" onclick={() => dropRule(r.p, r.c)}>Remove</button></div>{:else}<p>None beyond what the chosen mode allows.</p>{/each}

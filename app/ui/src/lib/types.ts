@@ -1,6 +1,6 @@
 export type Mode = 'plan' | 'ask' | 'auto' | 'full';
 export interface Settings {
-  provider: string; connected: string[]; own: Omit<Service, 'connected' | 'own'>[]; model: string; effort: string; mode: Mode; theme: string; text_size: number; notify: boolean; score_notice: boolean; updates: boolean; copy_to: string; auto_push: string[]; copy_id: string; web_search: boolean; paid_search: boolean;
+  provider: string; connected: string[]; own: Omit<Service, 'connected' | 'own'>[]; model: string; effort: string; mode: Mode; theme: string; window: string; text_size: number; notify: boolean; score_notice: boolean; updates: boolean; copy_to: string; auto_push: string[]; copy_id: string; web_search: boolean; paid_search: boolean;
   final_check: boolean; code_check: boolean; keep_awake: boolean; real_input: boolean; hidden_screen: boolean; compact_at: number; shell_timeout: number; allowed_apps: string[]; allowed_commands: Record<string, string[]>;
   mcp: Record<string, unknown>; allowed_tools: Record<string, string[]>; undo_days: number; tidy: boolean; your_browser: boolean; push_review: boolean; recent_projects: string[];
 }

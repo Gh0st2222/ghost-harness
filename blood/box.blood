@@ -92,7 +92,7 @@ fn tools(s: State, mut v: ui.View<Msg>, empty: bool) {
         chooser(mut v, k, "mode", "", mode_name(s.mode_id()), "mode", if s.mode_id() == "full" { .Warn } else { .Soft })
         let m = s.model_of(s.model_id())
         if !m.is_object() || jn(m, "efforts") > 1 { chooser(mut v, k, "effort", "", effort_name(s.effort_id()), "effort", .Soft) }
-        if s.models.len() > 1 { chooser(mut v, k, "model", "", s.g.cut(s.model_name(s.model_id()), .Ui, k.small() + 0.5, if wide { 240.0 } else { std.num.max(s.column() - 364.0, 50.0) }), "model", .Soft) }
+        if s.models.len() > 1 { chooser(mut v, k, "model", "", s.g.cut(s.model_name(s.model_id()), .Ui, k.small() + 0.5, std.num.max(std.num.min(s.column() - if wide { 472.0 } else { 364.0 } - if l.running && !l.winding { if s.column() > 755.0 { 150.0 } else { 34.0 } } else { 0.0 }, 240.0), 50.0)), "model", .Soft) }
         let away = if s.on() { jv(s.meta, "away") } else { s.asleep.clone() }
         if !away.is_object() { chooser(mut v, k, "sleep", "moon", if wide { "I’m sleeping" } else { "" }, "sleep", .Soft) }
         air(mut v, "a")
@@ -163,7 +163,7 @@ fn ask(s: State, mut v: ui.View<Msg>) {
         if !why.is_empty() || l.asks.len() > 1 { note(mut v, k, "r", "${if why.is_empty() { "" } else { "$why." }}${if l.asks.len() > 1 { " ${l.asks.len() - 1} more waiting." } else { "" }}") }
         if s.pages[CARD].lines.len() > 0 {
             let st = framed(mut v, k, .Raise, .Line)
-            v.col("d", ui.Box { style: st, pad: ui.Insets.xy(0.0, 6.0) }) { v => paper(s, mut v, CARD, "p", w - 30.0, s.pages[CARD].h) }
+            v.col("d", ui.Box { style: st, h: .Fixed(s.pages[CARD].h + 12.0), pad: ui.Insets.xy(0.0, 6.0) }) { v => paper(s, mut v, CARD, "p", w - 30.0, s.pages[CARD].h) }
         }
         if js(a, "kind") == "question" {
             let options = jl(view_, "options")
