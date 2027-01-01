@@ -1,0 +1,21 @@
+/// What a session is doing right now. Kept for every session, so switching back shows it.
+namespace ghost_ui
+
+pub struct Active { pub call: str, pub name: str, pub args: std.json.Value, pub at: i64 }
+pub struct Live {
+    pub id: str = ""
+    pub running: bool = false, pub winding: bool = false, pub since: i64 = 0
+    pub reasoning: str = "", pub text: str = "", pub notice: str = ""
+    pub writing: str = "", pub writing_size: i64 = 0
+    /// When the last step was written down, and when the open question came.
+    pub at: i64 = 0, pub asked: i64 = 0
+    pub active: Vec<Active> = []
+    pub output: Map<str, str> = Map.new()
+    pub helpers: Map<str, str> = Map.new()
+    pub asks: Vec<std.json.Value> = [], pub queue: Vec<std.json.Value> = [], pub jobs: Vec<std.json.Value> = []
+    // The window the agent uses, and what is open on Ghost's own screen.
+    pub app: str = "", pub title: str = "", pub window: i64 = 0, pub hidden: bool = false, pub windows: Vec<std.json.Value> = []
+    // The page.
+    pub url: str = "", pub page: str = "", pub pw: f32 = 1280.0, pub ph: f32 = 820.0, pub px: f32 = -1.0, pub py: f32 = -1.0, pub press: i64 = 0
+}
+pub fn Live.clear(mut l: Live) { l.reasoning = ""; l.text = ""; l.writing = ""; l.writing_size = 0 }

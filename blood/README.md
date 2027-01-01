@@ -1,19 +1,27 @@
-# Ghost's window in Blood, a trial
+# Ghost's window in Blood
 
-The sessions, the chat and the message box, written in [Blood](https://blood-lang.org) and talking to the real engine through `ghost.exe --json`. Tried on Windows 11 with Blood 0.0.29 and LLVM 23.1.7 on 1 January 2027. It is not part of any release.
+Ghost's whole window, written again in [Blood](https://blood-lang.org). It isn't finished, and Ghost still opens with today's window.
 
+The engine runs beside it as `ghost-bridge.exe` (`crates/ghost-bridge`), which offers every function that today's window uses.
+
+## What works
+
+- Sessions, the full conversation, questions and permissions, the message box, menus and Ctrl+K
+- Side pane: changes with comments and undo, committing and pushing, GitHub, browser, windows, terminals, background commands, gallery
+
+## What is missing
+
+- Settings, accounts, sign-in and plans. `more.blood` holds empty places for them.
+- The dialogs for deleting, closing and updating
+- The engine's `live_picture` call, for putting a picture of the page or a window into the message
+- Tests for everything but `json.blood`
+
+## Build
+
+```powershell
+cargo build -p ghost-bridge
+node blood/fonts.mjs
+cd blood; blood build -o ghost-ui.exe
 ```
-blood pkg lock
-blood test
-blood build -o ghost-ui.exe
-```
 
-It is started with `GHOST_EXE` (the engine), `GHOST_HOME` (where the sessions are) and `GHOST_PLACE` (the project folder).
-
-Works: reading saved sessions, answers as they are written, steps that open, tables, code, bold, marking and copying text, messages of several lines, stopping, very long chats.
-
-Not there in Blood's window on Windows yet: emoji in colour, Arabic and other text from right to left, files dropped on the window, notifications.
-
-Still to do here: Ghost's own fonts, the real width of letters outside ASCII, links, pictures, and everything else the window of `app/ui` can do.
-
-The built program opens a console window beside its own, until the subsystem in its header is set to 2.
+The program looks for `fonts` and `ghost-bridge.exe` beside itself. `GHOST_UI` (the folder with `fonts`) and `GHOST_BRIDGE` (the path of the program) say otherwise.

@@ -1,0 +1,135 @@
+/// Draws lines of text that scroll, and finds what the pointer is at.
+namespace ghost_ui
+
+/// What a click at a place would do.
+pub fn Page.act_at(p: Page, g: Widths, x: f32, y: f32) -> str {
+    if p.lines.is_empty() || y + p.scroll > p.total || y + p.scroll < 0.0 { return "" }
+    let i = p.line_at(y + p.scroll)
+    for s in p.lines[i].segs {
+        if s.act.is_empty() { continue }
+        let w = if s.w > 0.0 { s.w } else { g.text(s.text, s.face, s.size) }
+        if x >= s.x - 4.0 && x <= s.x + w + 4.0 { return s.act.clone() }
+    }
+    p.lines[i].act.clone()
+}
+
+fn pointer(move e: ui.InputEvent, page: u64, keys: bool) -> ui.Reply<Msg> {
+    let (x, y, h, mods) = (e.x, e.y, e.rect.h, e.mods)
+    match move e.kind {
+        .Wheel { dy, .. } => .Send(.Wheel { page, dy, h })
+        .Down { button, clicks } => if button is .Left { .Send(.Press { page, x, y, h, clicks }) } else { .Pass }
+        .Move => .Send(.Over { page, x, y, h })
+        .Up { .. } => .Send(.Release { page, x, y, h })
+        .Leave => .Send(.Leave(page))
+        // A terminal takes every key, except those that go around in the window.
+        .Key { key, .. } => if !keys || mods.cmd && key is .Char { ch } && (ch == 0x6B || ch == 0x2C || ch == 0x6A || ch == 0x62 || ch == 0x6E) { .Pass } else { .Send(.Key { key, mods }) }
+        .Text { text: t } => if keys { .Send(.Typed(t)) } else { .Pass }
+        _ => .Pass
+    }
+}
+
+/// The page as it is seen. Only the lines in view are drawn.
+pub fn paper(s: State, mut v: ui.View<Msg>, n: u64, key: str, w: f32, h: f32) {
+    let clip = v.style(ui.Style { clip_children: true })
+    let p = s.pages[n]
+    let first = if p.lines.is_empty() { 0 } else { p.line_at(p.scroll) }
+    let end = first
+    // The space may be higher than reckoned, so there are always a few lines more.
+    while end < p.lines.len() && p.tops[end] < p.scroll + h + 300.0 { end += 1 }
+    if p.follow && p.total > h { first = p.line_at(std.num.max(p.total - h - 300.0, 0.0)); end = p.lines.len() }
+    let top = if p.lines.is_empty() { 0.0 } else { p.tops[first] - p.scroll }
+    let tall = if end > first { p.tops[end - 1] + p.lines[end - 1].h - p.tops[first] } else { 0.0 }
+    v.stack(key, ui.Box { style: clip, w: .Fixed(w), h: .Fill }) { v =>
+        // A page that follows what is written stands on its last line.
+        v.col("sheet", ui.Box { h: .Fill, justify: if p.follow && p.total > h { .End } else { .Start } }) { v =>
+            v.list("lines", ui.Box { w: .Fixed(w), h: .Fixed(if p.follow && p.total > h { tall } else { s.h }) }, ui.ListAt { first, end, anchor: first, top: if p.follow && p.total > h { 0.0 } else { top }, sticky: .None, count: p.lines.len() }) { v =>
+                for i in first..end { line(s, n, i, mut v) }
+            }
+        }
+        if p.total > h + 1.0 {
+            // Where one is in the text.
+            let size = std.num.max(h * h / p.total, 28.0)
+            let at = p.scroll / p.most() * (h - size)
+            let st = v.style(ui.Style { bg: .Some(color(s.k, .Strong)), opacity: if p.over < 1_000_000 { 0.8 } else { 0.35 } })
+            v.col("bar", ui.Box { h: .Fill, align: .End, pad: ui.Insets { top: at } }) { v => v.rect("r", ui.Box { style: st, w: .Fixed(4.0), h: .Fixed(size) }) }
+        }
+    }
+    v.on_input(|move e| pointer(move e, n, n == PANE && s.stage == "terminal"))
+    v.cursor(if p.hot { .Pointer } else { .Text })
+}
+
+fn band(mut v: ui.View<Msg>, k: Look, key: str, i: Ink, x: f32, w: f32, h: ui.Sizing, low: bool) {
+    let st = ground(mut v, k, i)
+    v.col(key, ui.Box { h: .Fill, justify: if low { .End } else { .Start }, pad: ui.Insets { left: x } }) { v => v.rect("r", ui.Box { style: st, w: .Fixed(std.num.max(w, 0.0)), h }) }
+}
+
+fn line(s: State, n: u64, i: u64, mut v: ui.View<Msg>) {
+    let p = s.pages[n]
+    let l = p.lines[i]
+    let k = s.k
+    v.stack_ix(i, ui.Box { h: .Fixed(l.h) }) { v =>
+        if l.ground != .Clear { band(mut v, k, "g", l.ground, l.left, l.right - l.left, .Fill, false) }
+        if p.over == i && !l.act.is_empty() && !p.dragging { band(mut v, k, "o", .Hover, l.left - if l.left > 0.0 || l.ground != .Clear { 0.0 } else { 6.0 }, if l.right > 0.0 { l.right - l.left } else { p.w + 12.0 }, .Fill, false) }
+        if l.rule != .Clear { band(mut v, k, "u", l.rule, l.left, l.right - l.left, .Fixed(1.0), true) }
+        if l.bar != .Clear { band(mut v, k, "b", l.bar, 2.0, 2.0, .Fill, false) }
+        if p.from is .Some(a) {
+            let b = p.to
+            let (lo, hi) = if b.line < a.line || b.line == a.line && b.at < a.at { (b, a) } else { (a, b) }
+            if i >= lo.line && i <= hi.line && l.segs.len() > 0 && l.join != .Skip {
+                let x0 = if i == lo.line { x_of(s.g, l, lo.at) } else { x_of(s.g, l, 0) }
+                let x1 = if i == hi.line { x_of(s.g, l, hi.at) } else { x_of(s.g, l, 1_000_000) + 4.0 }
+                if x1 > x0 { band(mut v, k, "s", .Select, x0, x1 - x0, .Fill, false) }
+            }
+        }
+        for m in 0..l.segs.len() {
+            let g = l.segs[m]
+            let hot = p.over == i && !g.act.is_empty() && p.over_seg == m
+            match g.kind {
+                .Words | .Mute => {
+                    let wide = s.g.text(g.text, g.face, g.size)
+                    if g.bg != .Clear {
+                        let st = ground(mut v, k, g.bg)
+                        v.row_ix(1000 + m, ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: std.num.max(g.x - 3.0, 0.0) } }) { v => v.rect("c", ui.Box { style: st, w: .Fixed(wide + 6.0), h: .Fixed(std.f32.round(g.size * 1.45)) }) }
+                    }
+                    let st = if g.rgb > 0 { v.style(ui.Style { font: font(k, g.face, g.size), color: .Some(ui.Color.from_rgb(g.rgb & 0xFFFFFFu32, 1.0)) }) } else { ink_style(mut v, k, g.face, g.size, if hot { .Text } else { g.ink }) }
+                    v.row_ix(m, ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: g.x } }) { v => v.text_box("t", g.text, .Fixed(wide + 24.0), .Hug, st) }
+                }
+                .Block => { let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(g.rgb & 0xFFFFFFu32, 1.0)) }); v.row_ix(m, ui.Box { h: .Fill, pad: ui.Insets { left: g.x } }) { v => v.rect("r", ui.Box { style: st, w: .Fixed(g.w), h: .Fill }) } }
+                .Icon => v.row_ix(m, ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: g.x } }) { v => icon(mut v, k, "i", g.text, g.w, if hot { .Text } else { g.ink }) }
+                .Button => {
+                    let st = framed(mut v, k, if hot { .Press } else { .Raise }, .Strong)
+                    v.row_ix(m, ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: g.x } }) { v =>
+                        v.row("b", ui.Box { style: st, w: .Fixed(g.w), h: .Fixed(g.h), align: .Center, justify: .Center }) { v => word(mut v, k, "t", g.text, g.face, g.size, .Text) }
+                    }
+                }
+                .Picture => v.row_ix(m, ui.Box { h: .Fill, align: .Start, pad: ui.Insets { left: g.x } }) { v => photo(s, mut v, "p", g.text, g.w, g.h) }
+            }
+        }
+    }
+}
+
+/// A picture that fits into a space, or its place until it is there.
+pub fn photo(s: State, mut v: ui.View<Msg>, key: str, src: str, w: f32, h: f32) {
+    let k = s.k
+    if s.photo(src) is .Some(i) && s.photos[i].state == 1 && s.photos[i].w > 0.0 {
+        let p = s.photos[i]
+        let m = std.num.min(std.num.min(w / p.w, h / p.h), 1.0)
+        v.image(key, ui.Size { w: std.f32.floor(p.w * m), h: std.f32.floor(p.h * m) }, ui.ImageId { raw: p.id })
+        return
+    }
+    let st = framed(mut v, k, .Raise, .Line)
+    let bad = if s.photo(src) is .Some(i) { s.photos[i].state == 2 } else { false }
+    v.col(key, ui.Box { style: st, w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center, gap: 6.0 }) { v =>
+        icon(mut v, k, "i", "image", 18.0, .Faint)
+        if bad { word(mut v, k, "t", "Can’t be shown", .Ui, k.small(), .Faint) }
+    }
+}
+
+/// The pictures a page shows now, so they can be asked for.
+pub fn Page.pictures(p: Page) -> Vec<str> {
+    let out: Vec<str> = []
+    if p.lines.is_empty() { return move out }
+    let i = p.line_at(p.scroll)
+    while i < p.lines.len() && p.tops[i] < p.scroll + p.h { for s in p.lines[i].segs { if s.kind == .Picture { out.push(s.text.clone()) } }; i += 1 }
+    move out
+}

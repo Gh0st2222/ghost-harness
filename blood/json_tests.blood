@@ -1,0 +1,14 @@
+namespace ghost_ui
+
+test "values are read, changed and left out" {
+    let v = std.json.Value.parse(r#"{"a": "x", "n": 3, "f": 1.5, "l": ["p", "q"], "o": {"b": true}}"#) ?? NIL
+    assert js(v, "a") == "x"
+    assert js(v, "nope") == ""
+    assert ji(v, "n") == 3
+    assert jb(jv(v, "o"), "b")
+    assert jt(v, "l").len() == 2
+    put_in(mut v, "a", num(7))
+    put_in(mut v, "z", texts(["k"]))
+    drop_in(mut v, "o")
+    assert v.encode() == r#"{"a":7,"n":3,"f":1.5,"l":["p","q"],"z":["k"]}"#
+}

@@ -1,0 +1,552 @@
+/// The conversation as lines: messages, answers, steps, and what happens right now.
+namespace ghost_ui
+
+/// A step, or what it thought before one.
+struct Done { id: str, call: std.json.Value, result: Option<u64>, seen: str, thought: str, ms: i64 }
+fn Done.is_call(d: Done) -> bool { d.call.is_object() }
+
+pub fn State.opened(s: State, id: str) -> bool { s.open.contains_str(id) }
+
+/// Lays out what changed. `stale`: 1 for the newest turn, 2 for everything.
+pub fn State.lay_chat(mut s: State) {
+    let g = std.mem.replace(mut s.g, Widths { k: s.k })
+    let w = s.column()
+    if s.pages[CHAT].w != w { s.stale = 2u8 }
+    let p = Pen { w }
+    if s.stale == 2 {
+        // Where each turn begins: an entry, and the line it starts at.
+        s.turns.clear()
+        let ended = false
+        for i in 0..s.entries.len() {
+            let t = js(s.entries[i], "type")
+            let own = t == "user" && !jb(s.entries[i], "auto")
+            let night = t == "user" && ended && sends_on(js(s.entries[i], "text"))
+            if s.turns.is_empty() || own || night { s.turns.push((i, 0)); ended = false }
+            if t == "turn" { ended = true }
+        }
+    }
+    let from: u64 = if s.stale == 2 || s.turns.is_empty() { 0 } else { s.turns.len() - 1 }
+    let keep: u64 = if s.stale == 2 || s.turns.is_empty() { 0 } else { s.turns[from].1 }
+    if s.stale > 0 {
+        if keep == 0 && ji(s.early, "count") > 0 { p.put(Line { h: 30.0, join: .Skip, segs: [Seg { x: 0.0, text: "Earlier messages are loading", face: .Ui, size: s.k.small(), ink: .Faint }] }) }
+        for t in from..s.turns.len() {
+            s.turns[t].1 = keep + p.out.len()
+            p.row = t
+            let to = if t + 1 < s.turns.len() { s.turns[t + 1].0 } else { s.entries.len() }
+            lay_turn(s, mut g, mut p, s.turns[t].0, to, t + 1 == s.turns.len())
+        }
+        s.tail = keep + p.out.len()
+        s.pages[CHAT].set(keep, std.mem.take(mut p.out))
+    }
+    // What happens right now comes after it.
+    p.row = s.turns.len().saturating_sub(1)
+    if s.live().running { lay_live(s, mut g, mut p) }
+    p.gap(18.0)
+    s.pages[CHAT].w = w
+    s.pages[CHAT].set(s.tail, move p.out)
+    s.stale = 0u8
+    s.g = move g
+}
+
+fn sends_on(t: str) -> bool { t.contains("The user is asleep") || t.starts_with("<ghost>\nThe app ") || t.starts_with("<ghost>\nThe update ") }
+
+/// A line for what Ghost told the model by itself.
+fn said(t: str) -> (str, str) {
+    let jobs: Vec<str> = []
+    for l in t.lines() {
+        if !l.starts_with("Background command \"") { continue }
+        let end = l.find("\" (sh_") ?? l.len()
+        if end == l.len() { continue }
+        let rest = l[end..l.len()]
+        let code = rest.find("exit code ") ?? rest.len()
+        let what = if code < rest.len() { let c = rest[code + 10..rest.len()].trim(); let n: u64 = 0; while n < c.len() && (c.byte(n) == 0x2D || c.byte(n) >= 0x30 && c.byte(n) <= 0x39) { n += 1 }; if c[0..n] == "0" { "finished" } else { "ended with exit code ${c[0..n]}" } } else { "was stopped" }
+        jobs.push("“${l[20..end]}” $what")
+    }
+    if jobs.len() > 0 { let o = ""; for i in 0..jobs.len() { if i > 0 { o.push(", ") }; o.push(jobs[i]) }; return ("terminal", move o) }
+    if t.contains("The app was updated to") { return ("check", "Ghost was updated and carries on") }
+    if t.contains("The app started again, but") || t.contains("The update didn") { return ("check", "There was no update, so Ghost carries on") }
+    let at = t.find("Ghost stopped working by itself: ") ?? t.len()
+    if at < t.len() { return ("moon", t[at..t.len()].clone().replace("</ghost>", "").trim().clone()) }
+    if t.contains("The user is asleep") { return ("moon", "You’re asleep, so Ghost went on by itself") }
+    if t.contains("decide where this leads") { return ("check", "Ghost asked it where its many commits lead") }
+    ("check", if t.contains("Automatic check") { "Ghost asked for a last check against your request" } else { "Ghost asked it to continue" })
+}
+
+fn Pen.note(mut p: Pen, mut g: Widths, k: Look, sign: str, t: str, ink: Ink) {
+    let n = p.out.len()
+    p.write(mut g, [Span { text: t.clone(), face: .Ui, size: k.small(), ink }], 22.0, p.w - 22.0, 24.0, .Clear, 0.0, 0.0)
+    if n < p.out.len() { p.out[n].segs.insert(0, Seg { x: 0.0, text: sign.clone(), kind: .Icon, w: 14.0, ink }) ?? {} }
+}
+
+fn lay_turn(s: State, mut g: Widths, mut p: Pen, from: u64, to: u64, last: bool) {
+    let k = s.k
+    let group: Vec<Done> = []
+    let (seen_page, seen_window): (str, str) = ("", "")
+    let (stopped, answer) = (false, "")
+    let running = last && s.live().running
+    for i in from..to {
+        let e = s.entries[i]
+        match js(e, "type") {
+            "user" => if jb(e, "auto") {
+                lay_steps(s, mut g, mut p, mut group, true)
+                let (sign, t) = said(js(e, "text"))
+                p.note(mut g, k, sign, t, .Faint)
+                p.gap(4.0)
+            } else {
+                p.gap(if p.out.is_empty() && from == 0 { 8.0 } else { 26.0 })
+                lay_said(s, mut g, mut p, e, running)
+            }
+            "assistant" => {
+                if jb(e, "stopped") { stopped = true }
+                let calls = jl(e, "calls")
+                let (why, t) = (js(e, "reasoning"), js(e, "text"))
+                if !why.trim().is_empty() && (ji(e, "think_ms") > 1500 || t.is_empty() && calls.is_empty()) { group.push(Done { id: "${js(e, "id")}r", call: NIL, result: .None, seen: "", thought: move why, ms: ji(e, "think_ms") }) }
+                if !t.trim().is_empty() {
+                    lay_steps(s, mut g, mut p, mut group, true)
+                    p.gap(4.0)
+                    p.markdown(mut g, t, k.prose())
+                    p.gap(8.0)
+                    if !answer.is_empty() { answer.push("\n\n") }
+                    answer.push(t)
+                }
+                for c in calls {
+                    let id = js(c, "id")
+                    let name = js(c, "name")
+                    let result: Option<u64> = if s.results.get_view_str(id) is .Some(n) { .Some(n) } else { .None }
+                    // The road map shows the plan already. Only what Ghost wants to be measured by is a step of its own.
+                    if name == "plan" { let view_ = if result is .Some(n) && n < s.entries.len() { jv(s.entries[n], "view") } else { NIL }; if view_ is .Null { continue } }
+                    let seen = if name == "browser" { seen_page.clone() } else if name == "screen" { seen_window.clone() } else { "" }
+                    if result is .Some(n) && n < s.entries.len() && jb(s.entries[n], "ok") { if name == "browser" { seen_page = js(s.entries[n], "output") } else if name == "screen" { seen_window = js(s.entries[n], "output") } }
+                    group.push(Done { id: move id, call: c.clone(), result, seen: move seen, thought: "", ms: 0 })
+                }
+            }
+            "summary" => {
+                lay_steps(s, mut g, mut p, mut group, true)
+                let files = jt(e, "kept")
+                let t = "Condensed the conversation so far to make room"
+                if files.len() > 0 { t.push(". Still open: "); for n in 0..std.num.min(files.len(), 3) { if n > 0 { t.push(", ") }; t.push(base(files[n])) }; if files.len() > 3 { t.push(" and ${files.len() - 3} more") } }
+                p.note(mut g, k, "book", t, .Faint)
+            }
+            "error" => {
+                lay_steps(s, mut g, mut p, mut group, true)
+                p.gap(4.0)
+                let w = p.w
+                p.fill(8.0, .DelWash, 0.0, w)
+                let at = p.out.len()
+                p.write(mut g, [Span { text: js(e, "text").replace("\n", " "), face: .Ui, size: k.ui(), ink: .Danger }], 36.0, w - 160.0, 21.0, .DelWash, 0.0, w)
+                if at < p.out.len() {
+                    p.out[at].segs.insert(0, Seg { x: 12.0, text: "warn", kind: .Icon, w: 15.0, ink: .Danger }) ?? {}
+                    if last && !running { p.out[at].segs.push(Seg { x: w - 92.0, text: "Try again", kind: .Button, w: 82.0, h: 22.0, face: .Ui, size: k.small(), act: "send:Continue from where you stopped." }) }
+                }
+                p.fill(8.0, .DelWash, 0.0, w)
+            }
+            "turn" => { lay_steps(s, mut g, mut p, mut group, true); lay_foot(s, mut g, mut p, e, stopped, answer, last && !running) }
+            _ => {}
+        }
+    }
+    lay_steps(s, mut g, mut p, mut group, !running)
+}
+
+/// What the person wrote.
+fn lay_said(s: State, mut g: Widths, mut p: Pen, e: std.json.Value, running: bool) {
+    let k = s.k
+    let (id, t, pics) = (js(e, "id"), js(e, "text"), jt(e, "images"))
+    if pics.len() > 0 {
+        let l = Line { h: 118.0, join: .Skip }
+        let x = std.num.max(p.w - 158.0 * std.num.min(pics.len(), 4).to_f32() + 8.0, 0.0)
+        for n in 0..std.num.min(pics.len(), 4) { l.segs.push(Seg { x: x + n.to_f32() * 158.0, text: pics[n].clone(), kind: .Picture, w: 150.0, h: 110.0, act: "zoom:${pics[n]}" }) }
+        p.put(move l)
+    }
+    let size = k.prose()
+    let most = std.f32.round(p.w * 0.86)
+    let all: Vec<(bool, Vec<Seg>)> = []
+    let wide: f32 = 0.0
+    for l in t.lines() {
+        let first = true
+        for segs in move flow([Span { text: l.replace("\t", "    "), size }], mut g, 0.0, most - 28.0) { for x in segs { wide = std.num.max(wide, x.x + g.text(x.text, x.face, x.size)) }; all.push((first, move segs)); first = false }
+    }
+    let right = p.w
+    let left = right - std.f32.ceil(wide) - 28.0
+    p.fill(9.0, .Hover, left, right)
+    let at = p.out.len()
+    for pair in move all {
+        let (first, segs) = pair
+        for x in mut segs { x.x += left + 14.0 }
+        p.put(Line { h: std.f32.round(size * 1.52), ground: .Hover, left, right, join: if first { .Line } else { .Space }, segs: move segs })
+    }
+    if !running && s.back != id && at < p.out.len() { p.out[at].segs.insert(0, Seg { x: left - 26.0, text: "undo", kind: .Icon, w: 15.0, ink: .Faint, act: "back:$id" }) ?? {} }
+    p.fill(9.0, .Hover, left, right)
+    if s.back == id && !running { lay_back(s, mut g, mut p) }
+    p.gap(10.0)
+}
+
+fn lay_back(s: State, mut g: Widths, mut p: Pen) {
+    let k = s.k
+    let w = p.w
+    let c = s.got("back")
+    p.gap(8.0)
+    p.fill(10.0, .Raise, 0.0, w)
+    p.write(mut g, [Span { text: "Go back to before this message?", face: .UiBold, size: k.ui() }], 14.0, w - 28.0, 22.0, .Raise, 0.0, w)
+    let (clean, mixed): (u64, u64) = (0, 0)
+    for f in jl(c, "files") { if jv(f, "mixed") is .Null { clean += 1 } else { mixed += 1 } }
+    if mixed > 0 {
+        p.write(mut g, [Span { text: "${if mixed == 1 { "This file holds" } else { "These files hold" }} other work too, so ${if mixed == 1 { "it stays as it is unless you tick it" } else { "they stay as they are unless you tick them" }}.", face: .Ui, size: k.small(), ink: .Soft }], 14.0, w - 28.0, 20.0, .Raise, 0.0, w)
+        for f in jl(c, "files") {
+            if jv(f, "mixed") is .Null { continue }
+            let on = s.ticks.contains_str(js(f, "path"))
+            p.put(Line { h: 22.0, ground: .Raise, left: 0.0, right: w, act: "tick:${js(f, "path")}", join: .Skip, segs: [Seg { x: 14.0, text: if on { "✓" } else { "▢" }, size: k.ui(), ink: if on { .LightText } else { .Soft } }, Seg { x: 34.0, text: g.cut("${js(f, "path")}   ${js(f, "mixed")}", .Mono, k.small(), w - 50.0), face: .Mono, size: k.small(), ink: .Soft }] })
+        }
+    }
+    for n in gaps(c) { p.write(mut g, [Span { text: n.clone(), face: .Ui, size: k.small(), ink: .Warn }], 14.0, w - 28.0, 20.0, .Raise, 0.0, w) }
+    p.fill(6.0, .Raise, 0.0, w)
+    let l = Line { h: 28.0, ground: .Raise, left: 0.0, right: w, join: .Skip }
+    let x: f32 = 14.0
+    let some = clean + s.ticks.len()
+    if c is .Null { l.segs.push(Seg { x, text: "Checking which files changed", face: .Ui, size: k.small(), ink: .Faint }); x += 210.0 }
+    else if some > 0 { put_button(g, k, mut l, mut x, "Restore ${many(some, "file", "files")} too", "rewind:files") }
+    put_button(g, k, mut l, mut x, "Conversation only", "rewind:talk")
+    put_button(g, k, mut l, mut x, "Cancel", "back:")
+    p.put(move l)
+    p.fill(10.0, .Raise, 0.0, w)
+}
+pub fn put_button(g: Widths, k: Look, mut l: Line, mut x: f32, t: str, act: str) {
+    let w = std.f32.ceil(g.text(t, .Ui, k.small())) + 22.0
+    l.segs.push(Seg { x, text: t.clone(), kind: .Button, w, h: 24.0, face: .Ui, size: k.small(), act: act.clone() })
+    x += w + 8.0
+}
+
+/// What the list of changes can't show or take back.
+pub fn gaps(c: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if !c.is_object() { return move out }
+    let why = js(c, "why")
+    if !why.is_empty() { let lost = jt(c, "lost"); out.push("${if jn(c, "files") > 0 { "Some changes" } else { "Changes" }} can’t be shown or undone here, because ${if why.starts_with("G") { why.clone() } else { "${why[0..1].clone().lower()}${why[1..why.len()]}" }}.${if lost.is_empty() { "" } else { " This affects ${some_of(lost)}." }}") }
+    let un = jt(c, "unrecorded")
+    if !un.is_empty() { out.push("Changed, but not covered by undo: ${some_of(un)}.") }
+    move out
+}
+fn some_of(l: Vec<str>) -> str { let o = ""; for i in 0..std.num.min(l.len(), 3) { if i > 0 { o.push(", ") }; o.push(l[i]) }; if l.len() > 3 { o.push(" and ${l.len() - 3} more") }; move o }
+
+fn lay_foot(s: State, mut g: Widths, mut p: Pen, e: std.json.Value, stopped: bool, answer: str, last: bool) {
+    let k = s.k
+    let size = k.small()
+    let l = Line { h: 28.0, join: .Skip }
+    let x: f32 = 0.0
+    let add = jl(e, "files")
+    if add.len() > 0 {
+        let (a, r): (i64, i64) = (0, 0)
+        for f in add { a += ji(f, "added"); r += ji(f, "removed") }
+        let t = "${many(add.len(), "file", "files")} changed"
+        let act = "turn:${js(e, "id")}"
+        l.segs.push(Seg { x, text: t.clone(), face: .Ui, size, ink: .LightText, act: act.clone() })
+        x += g.text(t, .Ui, size) + 8.0
+        if a + r > 0 {
+            l.segs.push(Seg { x, text: "+$a", face: .Mono, size, ink: .Add, act: act.clone() })
+            x += g.text("+$a", .Mono, size) + 6.0
+            l.segs.push(Seg { x, text: "−$r", face: .Mono, size, ink: .Del, act: move act })
+            g.learn("−")
+            x += g.text("−$r", .Mono, size)
+        }
+        x += 16.0
+    }
+    let t = "${if stopped { "Stopped after" } else { "Took" }} ${span(ji(e, "ms"))}"
+    l.segs.push(Seg { x, text: t.clone(), face: .Ui, size, ink: .Faint, act: if last { "hours" } else { "" } })
+    x += g.text(t, .Ui, size) + 16.0
+    let cost = if jv(e, "pro").is_object() { "Included in Ghost Pro" } else if jf(e, "cost") > 0.0 { money(jf(e, "cost")) } else { "" }
+    if !cost.is_empty() { l.segs.push(Seg { x, text: cost.clone(), face: .Ui, size, ink: .Faint }); x += g.text(cost, .Ui, size) + 16.0 }
+    if !answer.is_empty() { l.segs.push(Seg { x, text: "copy", kind: .Icon, w: 14.0, ink: .Faint, act: "copy_text:$answer" }); x += 26.0 }
+    if !jv(s.meta, "copy").is_object() && !s.live().running { l.segs.push(Seg { x, text: "split", kind: .Icon, w: 14.0, ink: .Faint, act: "fork:${js(e, "id")}" }) }
+    p.gap(4.0)
+    p.put(move l)
+    let no = js(e, "no_undo")
+    if !no.is_empty() { p.write(mut g, [Span { text: "This turn can’t be undone: $no.", face: .Ui, size, ink: .Faint }], 0.0, p.w, 20.0, .Clear, 0.0, 0.0) }
+}
+
+/// The result of a step, or nothing.
+fn State.result_of(s: State, d: Done) -> std.json.Value { if d.result is .Some(n) && n < s.entries.len() { s.entries[n].clone() } else { NIL } }
+
+fn lay_steps(s: State, mut g: Widths, mut p: Pen, mut group: Vec<Done>, done: bool) {
+    let l = std.mem.take(mut group)
+    if l.is_empty() { return }
+    let k = s.k
+    let fold = "all:${l[0].id}"
+    let all = s.opened(fold)
+    let long = if done { l.len() > 2 } else { l.len() > 4 }
+    if long {
+        let t = if done { sum_of(s, l) } else if all { "All steps so far" } else { "${l.len() - 3} earlier steps" }
+        let (failed, ms): (u64, i64) = (0, 0)
+        for d in l { let r = s.result_of(d); ms += if d.is_call() { ji(r, "ms") } else { d.ms }; if r.is_object() && !jb(r, "ok") && !jb(jv(r, "view"), "skipped") && !jb(jv(r, "view"), "refused") && js(d.call, "name") != "finish" { failed += 1 } }
+        let line = Line { h: 28.0, act: "open:$fold", join: .Skip }
+        let room = p.w - 20.0
+        if done && ms > 2000 { let m = span(ms); let w = g.text(m, .Ui, k.small()); line.segs.push(Seg { x: p.w - w, text: move m, face: .Ui, size: k.small(), ink: .Faint }); room = room - w - 14.0 }
+        if done && failed > 0 { let m = "$failed failed"; let w = g.text(m, .Ui, k.small()); line.segs.push(Seg { x: room - w, text: move m, face: .Ui, size: k.small(), ink: .Faint }); room = room - w - 14.0 }
+        let c = g.cut(t, .Ui, k.ui(), room - 16.0)
+        line.segs.push(Seg { x: 18.0, text: move c, face: .Ui, size: k.ui(), ink: .Soft })
+        line.segs.push(Seg { x: 0.0, text: if all { "down" } else { "right" }, kind: .Icon, w: 12.0, ink: .Faint })
+        p.put(move line)
+    }
+    for i in 0..l.len() {
+        if long && !all {
+            if done {
+                // Finished work folds to one line, except for what Ghost noted and what it wants to be measured by.
+                let name = js(l[i].call, "name")
+                let r = s.result_of(l[i])
+                if !((name == "remember" || name == "plan" && jv(r, "view").is_object()) && jb(r, "ok")) { continue }
+            } else if i + 3 < l.len() { continue }
+        }
+        if l[i].is_call() { lay_step(s, mut g, mut p, l[i]) } else { lay_thought(s, mut g, mut p, l[i]) }
+    }
+    p.gap(4.0)
+}
+
+fn names(l: Vec<Done>, a: str, b: str) -> u64 { let n: u64 = 0; for d in l { let x = js(d.call, "name"); if x == a || !b.is_empty() && x == b { n += 1 } }; n }
+
+fn sum_of(s: State, l: Vec<Done>) -> str {
+    let (files, looks): (Vec<str>, Vec<str>) = ([], [])
+    let (calls, left, ms): (u64, u64, i64) = (0, 0, 0)
+    for d in l {
+        if !d.is_call() { ms += d.ms; continue }
+        calls += 1
+        let name = js(d.call, "name")
+        let r = s.result_of(d)
+        if (name == "edit" || name == "write") && jb(r, "ok") { let f = js(jv(r, "view"), "path"); if !files.contains(f) { files.push(move f) } }
+        if name == "read" { let a = js(d.call, "args"); if !looks.contains(a) { looks.push(move a) } }
+        if jb(jv(r, "view"), "absent") { left += 1 }
+    }
+    let bits: Vec<str> = []
+    let all: [(u64, str, str)] = [
+        (files.len(), "edited a file", "edited # files"), (names(l, "shell", ""), "ran a command", "ran # commands"), (looks.len(), "read a file", "read # files"), (names(l, "grep", "glob"), "searched the files", "searched the files # times"),
+        (names(l, "search", "fetch"), "looked on the web", "looked on the web # times"), (names(l, "browser", ""), "used the browser", "took # steps in the browser"), (names(l, "screen", ""), "used a window", "took # steps in a window"), (names(l, "agent", ""), "asked a helper", "asked # helpers"),
+    ]
+    for x in all { if x.0 == 1 { bits.push(x.1.clone()) } else if x.0 > 1 { bits.push(x.2.replace("#", "${x.0}")) } }
+    let t = ""
+    for i in 0..std.num.min(bits.len(), 4) { if i > 0 { t.push(", ") }; t.push(bits[i]) }
+    if t.is_empty() { return if calls > 0 { "Took $calls steps" } else { "Thought for ${span(ms)}" } }
+    if left > 0 { t.push(", ${if left == 1 { "one step" } else { "$left steps" }} needed you") }
+    upper(t)
+}
+
+fn lay_thought(s: State, mut g: Widths, mut p: Pen, d: Done) {
+    let k = s.k
+    let open = s.opened(d.id)
+    p.put(Line { h: 26.0, act: "open:${d.id}", join: .Skip, segs: [Seg { x: 0.0, text: "brain", kind: .Icon, w: 15.0, ink: .Faint }, Seg { x: 24.0, text: if d.ms > 1500 { "Thought for ${span(d.ms)}" } else { "Thought briefly" }, face: .Ui, size: k.ui(), ink: .Faint }] })
+    if open { lay_plain(mut g, mut p, d.thought.trim(), .Prose, k.fs, .Soft, 24.0, .Clear); p.gap(8.0) }
+}
+
+/// Text that keeps its lines, such as the output of a command.
+fn lay_plain(mut g: Widths, mut p: Pen, t: str, face: Face, size: f32, ink: Ink, left: f32, ground: Ink) {
+    let w = p.w
+    let pad: f32 = if ground == .Clear { 0.0 } else { 12.0 }
+    let lines = [x.clone() for x in t.lines()]
+    let from = lines.len().saturating_sub(600)
+    if from > 0 { p.write(mut g, [Span { text: "… $from lines before this", face: .Ui, size: size * 0.95, ink: .Faint }], left + pad, w - left - pad * 2.0, 20.0, ground, left, w) }
+    for i in from..lines.len() {
+        let first = true
+        for segs in move flow([Span { text: clean(lines[i]), face, size, ink }], mut g, left + pad, w - left - pad * 2.0) { p.put(Line { h: std.f32.round(size * 1.5), ground, left, right: w, join: if first { .Line } else { .Nothing }, segs: move segs }); first = false }
+    }
+}
+/// Without the codes that colour a terminal.
+pub fn clean(l: str) -> str {
+    if !l.contains("\t") && !l.contains("\u{1b}") && !l.contains("\r") { return l.clone() }
+    let o = ""
+    let i: u64 = 0
+    while i < l.len() {
+        let c = l.byte(i)
+        if c == 0x1B { i += 2; while i < l.len() && !(l.byte(i) >= 0x40 && l.byte(i) <= 0x7E) { i += 1 }; i += 1; continue }
+        let (_c, n) = scalar(l, i)
+        let to = std.num.min(i + n, l.len())
+        if c == 0x09 { o.push("    ") } else if c >= 0x20 { o.push(l[i..to]) }
+        i = to
+    }
+    move o
+}
+
+fn lay_step(s: State, mut g: Widths, mut p: Pen, d: Done) {
+    let k = s.k
+    let name = js(d.call, "name")
+    let a = args_of(d.call)
+    let r = s.result_of(d)
+    let has = r.is_object()
+    let v = jv(r, "view")
+    let live = s.live()
+    let running = !has && live.running && { let on = false; for x in live.active { if x.call == d.id { on = true } }; on }
+    let l = label(name, a, r, if has { jb(v, "skipped") } else { live.running }, d.seen)
+    let what = if name == "read" || name == "edit" || name == "write" { near(l.what, js(s.meta, "project")) } else { l.what.clone() }
+    let bad = has && !jb(r, "ok") && !jb(v, "skipped") && name != "finish"
+    let small = k.small()
+    let line = Line { h: 26.0, act: "open:${d.id}", join: .Skip }
+    line.segs.push(Seg { x: 0.0, text: l.icon.clone(), kind: .Icon, w: 15.0, ink: if bad { .Danger } else if running { .LightText } else { .Faint } })
+    line.segs.push(Seg { x: 24.0, text: l.verb.clone(), face: .Ui, size: k.ui(), ink: if running { .Text } else { .Soft } })
+    g.learn(l.verb)
+    let x = 24.0 + g.text(l.verb, .Ui, k.ui()) + 8.0
+    // What belongs to the right end, from the right on.
+    let notes: Vec<(str, Ink, str)> = []
+    if jb(r, "ok") && js(v, "patch").len() > 0 { notes.push(("+${ji(v, "added")}", .Add, "")); notes.push(("−${ji(v, "removed")}", .Del, "")) }
+    if name == "search" && ji(v, "read") > 0 { notes.push(("${many(ji(v, "read").to_u64(), "page", "pages")} read", .Faint, "")) }
+    if jn(v, "errors") > 0 { notes.push((many(jn(v, "errors"), "new error", "new errors"), .Danger, "")) }
+    if jb(v, "refused") { notes.push((if jb(v, "absent") { "needed you" } else { "you refused" }, .Danger, "")) }
+    else if jb(v, "skipped") { notes.push(("skipped", .Faint, "")) }
+    else if bad { notes.push((if name == "shell" && !(jv(v, "exit") is .Null) { "exit code ${ji(v, "exit")}" } else { "failed" }, .Danger, "")) }
+    let bg = any(v, "background")
+    if !bg.is_empty() && bg != "false" {
+        let job = NIL
+        for j in live.jobs { if js(j, "id") == bg { job = j.clone() } }
+        let on = job is .Null || jb(job, "running")
+        notes.push((if on { "in the background" } else if jb(job, "stopped") { "stopped" } else if ji(job, "exit") == 0 { "finished in the background" } else { "exit code ${ji(job, "exit")}" }, if on || jb(job, "stopped") || ji(job, "exit") == 0 { .Faint } else { .Danger }, ""))
+        if job.is_object() { notes.push(("Show", .LightText, "job:$bg")) }
+    }
+    if ji(r, "ms") > 2000 { notes.push((span(ji(r, "ms")), .Faint, "")) }
+    if running && name == "shell" && !jb(a, "background") { notes.push(("Move to background", .LightText, "aside:${d.id}")) }
+    if name == "remember" && jb(r, "ok") && js(v, "note").len() > 0 { if s.undone.contains_str(js(r, "id")) { notes.push(("undone", .Faint, "")) } else { notes.push(("Undo", .LightText, "undo_note:${js(r, "id")}")) } }
+    let sum: f32 = 0.0
+    for n in notes { g.learn(n.0); sum += g.text(n.0, .Ui, small) + 12.0 }
+    if !what.is_empty() {
+        let face: Face = if l.code { .Mono } else { .Ui }
+        g.learn(what)
+        let c = g.cut(what, face, if l.code { small } else { k.ui() }, std.num.max(p.w - x - sum - 6.0, 60.0))
+        let w = g.text(c, face, if l.code { small } else { k.ui() })
+        line.segs.push(Seg { x, text: move c, face, size: if l.code { small } else { k.ui() }, ink: .Faint })
+        x += w + 12.0
+    }
+    for n in notes { let w = g.text(n.0, .Ui, small); line.segs.push(Seg { x, text: n.0.clone(), face: .Ui, size: small, ink: n.1, act: n.2.clone() }); x += w + 12.0 }
+    p.put(move line)
+    let output = if has { js(r, "output") } else if live.output.get_view_str(d.id) is .Some(o) { o.to_owned() } else { "" }
+    let help = if live.helpers.get_view_str(d.id) is .Some(o) { o.to_owned() } else { "" }
+    if !s.opened(d.id) {
+        if running && (!output.trim().is_empty() || !help.is_empty()) {
+            let t = if help.is_empty() { move output } else { move help }
+            let all = [x.clone() for x in t.trim_end().lines()]
+            let tail = ""
+            for i in all.len().saturating_sub(6)..all.len() { if !tail.is_empty() { tail.push("\n") }; tail.push(short(all[i], 400)) }
+            p.fill(5.0, .Raise, 24.0, p.w)
+            lay_plain(mut g, mut p, tail, .Mono, k.fs * 0.84, .Faint, 24.0, .Raise)
+            p.fill(5.0, .Raise, 24.0, p.w)
+            p.gap(4.0)
+        }
+        return
+    }
+    let mono = k.fs * 0.86
+    let w = p.w
+    let pics = jt(r, "images")
+    let box_ = 24.0
+    if name == "shell" || name == "process" {
+        p.fill(7.0, .Raise, box_, w)
+        if js(a, "command").len() > 0 { p.code(mut g, js(a, "command"), "powershell", mono, box_, w, .Raise); if !output.is_empty() { p.put(Line { h: 9.0, ground: .Raise, left: box_, right: w, rule: .Line, join: .Skip }); p.fill(6.0, .Raise, box_, w) } }
+        if !output.is_empty() { lay_plain(mut g, mut p, output.trim_end(), .Mono, mono, .Soft, box_, .Raise) }
+        p.fill(7.0, .Raise, box_, w)
+    } else if js(v, "patch").len() > 0 && jb(r, "ok") {
+        for e in jl(v, "errors") { p.write(mut g, [Span { text: "${ji(e, "line")}  ", face: .Mono, size: mono, ink: .Danger }, Span { text: js(e, "text"), face: .Ui, size: small, ink: .Soft }], box_, w - box_, 20.0, .Clear, 0.0, 0.0) }
+        lay_diff(s, mut g, mut p, js(v, "patch"), box_, 400, false)
+    } else if name == "agent" {
+        lay_plain(mut g, mut p, js(a, "prompt"), .Prose, k.fs, .Faint, box_, .Clear)
+        p.gap(6.0)
+        if has { let n = p.out.len(); p.w = w - box_; p.markdown(mut g, output, k.fs); p.w = w; for i in n..p.out.len() { for x in mut p.out[i].segs { x.x += box_ }; if p.out[i].right > 0.0 { p.out[i].left += box_; p.out[i].right += box_ } } } else { lay_plain(mut g, mut p, help, .Mono, mono, .Soft, box_, .Clear) }
+    } else if name == "search" && jn(v, "results") > 0 {
+        for x in jl(v, "results") {
+            let t = if js(x, "title").is_empty() { js(x, "url") } else { js(x, "title") }
+            g.learn(t)
+            p.put(Line { h: 21.0, segs: [Seg { x: box_, text: g.cut(t, .Ui, k.ui(), w - box_), face: .Ui, size: k.ui(), ink: .LightText, act: "link:${js(x, "url")}" }] })
+            let about = "${host_of(js(x, "url"))}${if js(x, "date").is_empty() { "" } else { ", ${js(x, "date")}" }}${if jv(x, "read") is .Bool { .. } && !jb(x, "read") { ", not opened" } else { "" }}"
+            p.put(Line { h: 22.0, segs: [Seg { x: box_, text: g.cut(about, .Ui, small, w - box_), face: .Ui, size: small, ink: .Faint }] })
+        }
+    } else if name == "remember" && jb(r, "ok") && js(v, "note").len() > 0 {
+        let (b, e) = (js(v, "before"), js(v, "after"))
+        if !b.is_empty() { lay_fact(mut g, mut p, k, "Before", b.strip_prefix("- ") ?? b.clone()) }
+        if !e.is_empty() { lay_fact(mut g, mut p, k, if b.is_empty() { "Note" } else { "Now" }, e.strip_prefix("- ") ?? e.clone()) } else { lay_fact(mut g, mut p, k, "Why", js(v, "why")) }
+        lay_fact(mut g, mut p, k, "For", if js(v, "list") == "user" { "every project" } else { "this project" })
+        p.put(Line { h: 22.0, join: .Skip, segs: [Seg { x: 110.0, text: "See all notes", face: .Ui, size: small, ink: .LightText, act: "settings:memory" }] })
+    } else if name == "plan" && v.is_object() {
+        for x in jl(v, "lines") {
+            lay_fact(mut g, mut p, k, "Stage", js(x, "stage"))
+            if js(x, "before").len() > 0 { lay_fact(mut g, mut p, k, "Before", "Done when ${js(x, "before")}") }
+            if js(x, "after").len() > 0 { lay_fact(mut g, mut p, k, if js(x, "before").is_empty() { "Finish line" } else { "Now" }, "Done when ${js(x, "after")}") }
+        }
+        let sc = jv(v, "score")
+        if jv(sc, "before").is_object() { lay_fact(mut g, mut p, k, "Before", says(jv(sc, "before"))) }
+        if jv(sc, "after").is_object() { lay_fact(mut g, mut p, k, if jv(sc, "before").is_object() { "Now" } else { "Score" }, says(jv(sc, "after"))) }
+        if js(v, "why").len() > 0 { lay_fact(mut g, mut p, k, "Why", js(v, "why")) }
+        p.write(mut g, [Span { text: "These only help Ghost to judge its work. To change them, just tell it.", face: .Ui, size: small, ink: .Faint }], 110.0, w - 110.0, 20.0, .Clear, 0.0, 0.0)
+    } else {
+        if pics.len() > 0 {
+            let line = Line { h: 228.0, join: .Skip }
+            for n in 0..std.num.min(pics.len(), 2) { line.segs.push(Seg { x: box_ + n.to_f32() * 336.0, text: pics[n].clone(), kind: .Picture, w: 328.0, h: 220.0, act: "zoom:${pics[n]}" }) }
+            p.put(move line)
+        }
+        let t = if has { move output } else if output.is_empty() { a.encode() } else { move output }
+        if !t.trim().is_empty() { p.fill(7.0, .Raise, box_, w); lay_plain(mut g, mut p, t.trim_end(), .Mono, mono, .Soft, box_, .Raise); p.fill(7.0, .Raise, box_, w) }
+    }
+    p.gap(8.0)
+}
+fn says(x: std.json.Value) -> str { "${js(x, "name")}${if jv(x, "value") is .Null { "" } else { ", now ${any(x, "value")}" }}${if jv(x, "target") is .Null { "" } else { ", should reach ${any(x, "target")}" }}   ${js(x, "command")}" }
+fn lay_fact(mut g: Widths, mut p: Pen, k: Look, name: str, t: str) {
+    let n = p.out.len()
+    p.write(mut g, [Span { text: t.replace("\n", " "), size: k.fs, ink: .Soft }], 110.0, p.w - 110.0, 22.0, .Clear, 0.0, 0.0)
+    if n < p.out.len() { p.out[n].segs.insert(0, Seg { x: 24.0, text: name.clone(), face: .Ui, size: k.small(), ink: .Faint }) ?? {} }
+}
+
+/// What is there before it is an entry.
+fn lay_live(s: State, mut g: Widths, mut p: Pen) {
+    let k = s.k
+    let l = s.live()
+    if !l.reasoning.is_empty() && l.text.is_empty() {
+        let open = s.opened("thinking")
+        p.put(Line { h: 26.0, act: "open:thinking", join: .Skip, segs: [Seg { x: 0.0, text: "brain", kind: .Icon, w: 15.0, ink: .LightText }, Seg { x: 24.0, text: "Thinking", face: .Ui, size: k.ui(), ink: .Text }] })
+        let t = l.reasoning.trim()
+        let from = if open { 0 } else { t.floor_char_boundary(t.len().saturating_sub(420)) }
+        lay_plain(mut g, mut p, t[from..t.len()].trim(), .Prose, k.fs, .Faint, 24.0, .Clear)
+    }
+    if !l.text.is_empty() { p.gap(4.0); p.markdown(mut g, l.text, k.prose()) }
+    if !l.notice.is_empty() { p.note(mut g, k, "reload", l.notice, .Faint) }
+    let t = if l.active.len() > 0 { "" } else if !l.writing.is_empty() { "${label(l.writing, NIL, NIL, true, "").verb}${if l.writing_size > 400 { ", ${fixed(l.writing_size.to_f64() / 1000.0, 1)}k characters so far" } else { "" }}" }
+        else if l.text.is_empty() && l.reasoning.is_empty() && l.asks.is_empty() && l.notice.is_empty() && ji(jv(s.meta, "away"), "rest") == 0 { if s.now - l.since < 4000 { "Starting" } else { "Waiting for the model" } } else { "" }
+    if !t.is_empty() { p.gap(2.0); p.put(Line { h: 24.0, join: .Skip, segs: [Seg { x: 0.0, text: move t, face: .Ui, size: k.ui(), ink: .Faint }] }) }
+}
+
+/// Changes in files. With `notes`, every line can be clicked to comment on it.
+pub fn lay_diff(s: State, mut g: Widths, mut p: Pen, patch: str, left: f32, most: u64, notes: bool) {
+    let k = s.k
+    let size = k.fs * 0.86
+    let h = std.f32.round(size * 1.5)
+    let w = p.w
+    let num_w = g.of(0x30u32, .Mono, size) * 4.0 + 14.0
+    let lexer = syntax.start("")
+    let (old, new, count): (i64, i64, u64) = (0, 0, 0)
+    let file = ""
+    for l in patch.lines() {
+        if l.starts_with("diff --git") || l.starts_with("index ") || l.starts_with("--- ") || l.starts_with("new file") || l.starts_with("deleted file") || l.starts_with("similarity") || l.starts_with("rename") || l.starts_with("old mode") || l.starts_with("new mode") || l.starts_with("\\") { continue }
+        if l.starts_with("+++ ") { file = l[4..l.len()].clone(); file = file.strip_prefix("b/") ?? file.clone(); lexer = syntax.start(language_of(file)); continue }
+        if l.starts_with("Binary files") { p.put(Line { h: 24.0, segs: [Seg { x: left + 12.0, text: "This file isn’t text, so its changes can’t be shown.", face: .Ui, size: k.small(), ink: .Faint }] }); continue }
+        if l.starts_with("@@") {
+            let a = l.find("-") ?? 0
+            let b = l.find("+") ?? 0
+            old = leading(l[a + 1..l.len()]); new = leading(l[b + 1..l.len()])
+            if count > 0 { p.put(Line { h: 12.0, ground: .Raise, left, right: w, join: .Skip }) }
+            continue
+        }
+        count += 1
+        if count > most { continue }
+        let c: u8 = if l.is_empty() { 0x20u8 } else { l.byte(0) }
+        let t = if l.is_empty() { "" } else { l[1..l.len()].clone().replace("\t", "    ") }
+        let ground: Ink = if c == 0x2B { .AddWash } else if c == 0x2D { .DelWash } else { .Clear }
+        let at = if c == 0x2D { old } else { new }
+        let first = true
+        for segs in move flow(coloured(mut lexer, t, size), mut g, left + num_w + 16.0, std.num.max(w - left - num_w - 22.0, 60.0)) {
+            if first {
+                segs.insert(0, Seg { x: left + 4.0, text: "$at", kind: .Mute, face: .Mono, size: size * 0.92, ink: .Faint }) ?? {}
+                if c != 0x20 { segs.insert(1, Seg { x: left + num_w, text: if c == 0x2B { "+" } else { "−" }, kind: .Mute, face: .Mono, size, ink: if c == 0x2B { .Add } else { .Del } }) ?? {} }
+            }
+            p.put(Line { h, ground, left, right: w, join: if first { .Line } else { .Nothing }, act: if notes { "comment:$at:${if c == 0x2D { "old" } else { "new" }}:$file:$t" } else { "" }, segs: move segs })
+            first = false
+        }
+        if c != 0x2D { new += 1 }
+        if c != 0x2B { old += 1 }
+    }
+    if count > most { p.put(Line { h: 24.0, join: .Skip, segs: [Seg { x: left + 12.0, text: "${count - most} more lines", face: .Ui, size: k.small(), ink: .Faint }] }) }
+}
+fn leading(t: str) -> i64 { let n: u64 = 0; while n < t.len() && t.byte(n) >= 0x30 && t.byte(n) <= 0x39 { n += 1 }; std.num.parse_i64(t[0..n]) ?? 0 }
+pub fn language_of(file: str) -> str {
+    let f = base(file)
+    let n = f.rfind(".") ?? f.len()
+    let e = if n < f.len() { f[n + 1..f.len()].clone().lower() } else { f.lower() }
+    match e { "rs" => "rust", "js" | "mjs" | "cjs" | "jsx" => "javascript", "ts" | "tsx" | "svelte" | "vue" => "typescript", "py" => "python", "ps1" => "powershell", "sh" => "bash", "md" => "markdown", "yml" => "yaml", "h" | "c" => "c", "cc" | "hpp" | "cxx" => "cpp", "cs" => "csharp", "rb" => "ruby", "kt" => "kotlin", _ => move e }
+}

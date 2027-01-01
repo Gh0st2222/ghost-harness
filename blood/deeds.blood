@@ -1,0 +1,349 @@
+/// What the buttons of the side panes do, and what these ask for while they are open.
+namespace ghost_ui
+
+/// Something that takes a moment, such as a commit or a push. Only one runs at a time.
+fn State.git(mut s: State, what: str, name: str, args: std.json.Value) { s.doing = what.clone(); s.data.insert("git", flag(true)); s.want("git", name, args) }
+fn State.with(s: State, l: Vec<(str, std.json.Value)>) -> std.json.Value { let a = s.mine(); for x in l { put_in(mut a, x.0, x.1.clone()) }; move a }
+/// Puts text into the message box, below what is there.
+fn State.draft_more(mut s: State, t: str) { let now = s.written("draft"); s.write("draft", if now.trim().is_empty() { t.clone() } else { "${now.trim_end()}\n\n$t" }); s.focus = "draft"; let id = s.id(); let all = s.written("draft"); s.keep_draft(id, all) }
+fn tail_of(t: str, lines: u64) -> str { let l = t.trim().split("\n").map { x => x.clone() }; let from = l.len().saturating_sub(lines); let out = ""; for i in from..l.len() { if i > from { out.push("\n") }; out.push(l[i]) }; move out }
+fn State.marked_or(s: State, t: str) -> str { let m = s.pages[PANE].marked(); if m.trim().is_empty() { t.clone() } else { m.trim().clone() } }
+fn take(mut a: str) -> str { let (x, rest) = cut_at(a); a = move rest; move x }
+/// What a command in the background was heard to serve.
+fn served(t: str) -> str {
+    for p in ["http://localhost", "http://127.0.0.1", "https://localhost", "https://127.0.0.1", "http://[::1]"] {
+        if t.contains(p) { let n = t.find(p) ?? 0; let e = n; while e < t.len() && t.byte(e) > 0x20 && t.byte(e) < 0x7F && t.byte(e) != 0x22 && t.byte(e) != 0x27 && t.byte(e) != 0x3C && t.byte(e) != 0x3E && t.byte(e) != 0x29 { e += 1 }; return t[n..e].clone() }
+    }
+    ""
+}
+fn State.save_note(mut s: State) {
+    let t = s.val("comment").trim().clone()
+    let d = s.got("note_draft")
+    if t.is_empty() || !d.is_object() { return }
+    let l = s.noted()
+    let id = js(d, "id")
+    put_in(mut d, "text", text(t))
+    if id.is_empty() { put_in(mut d, "id", text("n${s.now}")); l.push(move d) } else { for i in 0..l.len() { if js(l[i], "id") == id { l[i] = d.clone() } } }
+    s.keep_notes(l)
+    let _ = s.data.remove("note_draft")
+}
+
+pub fn State.act_more(mut s: State, verb: str, a: str, mut cmds: ui.Cmds<Msg>) {
+    let id = s.id()
+    let rest = a.clone()
+    match verb {
+        // The palette.
+        "go" => {
+            let l = s.places()
+            let at = if a.is_empty() { s.pick } else { std.num.parse_u64(a) ?? 0 }
+            s.dialog = ""
+            if at < l.len() { act(mut s, l[at].act, mut cmds) }
+        }
+        "go_by" => { let n = s.places().len().to_i64(); let by = std.num.parse_i64(a) ?? 0; if n > 0 { s.pick = ((s.pick.to_i64() + by + n) % n).to_u64() } }
+        // Changes.
+        "turn_of" => { s.sure = ""; s.show_stage("changes", a) }
+        "sure" => { s.sure = a.clone(); s.pane_stale = true }
+        "restore" => {
+            let c = s.got("changes")
+            let l: Vec<str> = []
+            for f in jl(c, "files") { if a == "*" { if jv(f, "mixed") is .Null { l.push(js(f, "path")) } } else if js(f, "path") == a { l.push(a.clone()) } }
+            s.sure = ""
+            if l.len() > 0 { s.call("restore", s.with([("from", jv(c, "from")), ("now", jv(c, "now")), ("paths", texts(l))]), "slot", "restored") }
+        }
+        "file_flip" | "view" | "open_all" => {
+            let (files, states) = (jl(s.got("changes"), "files"), s.got("file_states"))
+            let all = s.got("open_files")
+            if !all.is_object() { all = std.json.object().finish() }
+            if verb == "open_all" { let on = !s.any_open(); for f in files { put_in(mut all, js(f, "path"), text(if on { "y" } else { "n" })) } } else {
+                let seen = s.was_seen(a, js(states, a)) == 2u8
+                if verb == "view" {
+                    let viewed = jv(s.prefs, "viewed")
+                    if !viewed.is_object() { viewed = std.json.object().finish() }
+                    let mine = jv(viewed, id)
+                    if !mine.is_object() { mine = std.json.object().finish() }
+                    if seen { drop_in(mut mine, a) } else { put_in(mut mine, a, jv(states, a)) }
+                    put_in(mut viewed, id, mine)
+                    s.keep("viewed", viewed)
+                    put_in(mut all, a, text(if seen { "y" } else { "n" }))
+                } else { put_in(mut all, a, text(if s.file_open(a, files.len(), seen) { "n" } else { "y" })) }
+            }
+            s.data.insert("open_files", all)
+            s.pane_stale = true
+        }
+        "open_in" => s.want("opened", "open_file", s.with([("path", text(a))]))
+        "more_lines" => {
+            let gap = take(mut rest)
+            let hides = std.num.parse_i64(take(mut rest)) ?? 0
+            let g = s.got("gaps:$rest")
+            if !g.is_object() { g = std.json.object().finish() }
+            put_in(mut g, gap, num(ji(g, gap) + if hides >= 0 && hides <= 40 { hides } else { 20 }))
+            s.data.insert("gaps:$rest", g)
+            if s.got("blob:$rest") is .Null {
+                let p = patch_of(patches(js(s.got("changes"), "patch")), rest)
+                let blob = state_of(p)
+                let n = blob.find("..") ?? blob.len()
+                if n < blob.len() && !p.contains("+++ /dev/null") { s.want("blob:$rest", "recorded", s.with([("blob", text(blob[n + 2..blob.len()].clone()))])) }
+            }
+            s.pane_stale = true
+        }
+        "comment" => {
+            let line = std.num.parse_i64(take(mut rest)) ?? 0
+            let old = take(mut rest) == "old"
+            let n = rest.find(":") ?? rest.len()
+            let (file, code) = (rest[0..n].clone(), if n < rest.len() { rest[n + 1..rest.len()].clone() } else { "" })
+            s.data.insert("note_draft", obj([("file", text(file)), ("line", num(line)), ("old", flag(old)), ("code", text(code))]))
+            s.fill("comment", "")
+            s.focus = "comment"
+        }
+        "note_save" => s.save_note()
+        "note_off" => { s.data.remove("note_draft"); s.fill("comment", "") }
+        "note_edit" => for n in s.noted() { if js(n, "id") == a { s.data.insert("note_draft", n.clone()); s.fill("comment", js(n, "text")); s.focus = "comment" } }
+        "note_drop" => { let l = s.noted(); l.retain({ n => js(n, "id") != a }); s.keep_notes(l) }
+        "notes_drop" => s.keep_notes([])
+        "notes_send" => {
+            let t = "My comments on your changes:"
+            let l = s.noted()
+            for i in 0..l.len() {
+                let n = l[i]
+                let code = js(n, "code").trim().clone()
+                t.push("\n\n${i + 1}. ${js(n, "file")}${if ji(n, "line") > 0 { ", ${if jb(n, "old") { "removed line" } else { "line" }} ${ji(n, "line")}" } else { "" }}\n${if code.is_empty() { "" } else { "   > $code\n" }}   ${js(n, "text").replace("\n", "\n   ")}")
+            }
+            s.send_message(t, [])
+            if s.sending { s.keep_notes([]) }
+        }
+        // Commit, push, merge.
+        "card" => {
+            s.card = a.clone()
+            if a == "commit" { s.picks.clear(); let _ = s.open.remove("more_files"); s.write("message", ""); s.want("own", "changes", s.with([("since", NIL), ("turn", NIL)])); s.focus = "message" }
+        }
+        "pick_file" => if s.picks.contains_str(a) { let _ = s.picks.remove(a) } else { let _ = s.picks.insert(a.clone(), true) }
+        "commit" => s.git("commit", "commit", s.with([("paths", texts(s.chosen_files())), ("message", text(s.written("message")))]))
+        "write_commit" => s.want("message", "suggest_commit", s.with([("paths", texts(s.chosen_files()))]))
+        "push" => s.git("push", "push", s.with([("branch", jv(jv(s.got("repo"), "repo"), "branch"))]))
+        "pull" => s.git("pull", "pull", s.mine())
+        "merge" => s.git("merge", "merge_copy", s.mine())
+        "resolve" => { let t = js(jv(s.got("repo"), "copy"), "target"); s.card = ""; s.send_message("Your branch and `$t` changed the same places in ${join(jt(s.got("conflicts"), "list"))}, so it can't be merged yet. Merge `$t` into your branch here in the copy, resolve the conflicts so that both changes keep working, check the result and commit the merge.", []) }
+        "auto_push" => s.call("set_auto_push", s.with([("on", flag(a == "on"))]), "slot", "settings_now")
+        "auto_fix" => { let u = s.upload(); s.card = ""; s.send_message("${if ji(u, "next") > 0 { "The app holds back the commits of this project for now." } else { "The app couldn't push the commits of this project by itself." }} ${js(u, "error")} Put that right without losing any work of others or mine. The app then pushes by itself.", []) }
+        "show_upload" => { for m in s.sessions { if home_of(m).lower() == a.lower() { let x = js(m, "id"); s.visit(x); s.show_stage("changes", ""); s.card = "auto"; return } }; s.say("No session of this project is left. Start one there to see to it.", false) }
+        // GitHub.
+        "hub_again" => { s.data.remove("hub!"); s.want("hub", "github", s.with([("fetch", flag(true))])); s.want("lists", "github_lists", s.mine()) }
+        "hub_list" => { if a == "issues" { let _ = s.open.insert("issues", true) } else { let _ = s.open.remove("issues") } }
+        "hub_ask" => s.hub_ask(a)
+        "hub_take" => {
+            let issues = s.open.contains_str("issues")
+            let l = jl(s.got("lists"), if issues { "issues" } else { "pulls" })
+            let i = std.num.parse_u64(a) ?? 0
+            if i >= l.len() { return }
+            let (n, t) = (ji(l[i], "number"), js(l[i], "title"))
+            s.write("draft", if issues { "Work on the issue #$n, “$t”. Read it with its comments first, and tell me if something in it is unclear before you change code. Don't answer on GitHub." } else { "Review the pull request #$n, “$t”. Read its description and its diff, check the parts of the code it touches, and tell me what is wrong or risky, the most important first. Don't post anything on GitHub." })
+            s.focus = "draft"
+        }
+        "pull_form" => { s.card = "pull"; s.fill("pull_title", ""); s.write("pull_body", ""); s.fill("pull_base", js(s.got("hub"), "base")); s.focus = "pull_title" }
+        "pull_open" => s.git("pull_open", "create_pull", s.with([("title", text(s.val("pull_title"))), ("body", text(s.written("pull_body"))), ("base", text(s.val("pull_base"))), ("draft", flag(s.open.contains_str("pull_draft")))]))
+        "pull_write" => s.want("pull_text", "suggest_pull", s.with([("base", text(s.val("pull_base")))]))
+        "public" => { s.sure = ""; if a == "yes" { let _ = s.open.insert("public", true) } else { let _ = s.open.remove("public") } }
+        "publish" => { s.sure = ""; s.git("publish", "publish", s.with([("name", text(s.val("repo_name").trim().clone())), ("private", flag(!s.open.contains_str("public")))])) }
+        // Puts a command into the terminal. The person starts it.
+        "type" => { s.show_stage("terminal", ""); s.term_typed = a.clone() }
+        // The browser.
+        "web" => s.want("web", "browser_open", s.with([("url", text(a))]))
+        "web_go" => { let u = s.val("address").trim().clone(); if !u.is_empty() { s.want("web", "browser_open", s.with([("url", text(u))])) } }
+        "web_at" => { s.show_stage("browser", ""); s.want("web", "browser_open", s.with([("url", text(a))])) }
+        "web_window" => { s.ticks_flip("web_window"); let on = s.open.contains_str("web_window"); s.tell("browser_window", obj([("on", flag(on))])); s.say(if on { "Ghost’s browser opens in a window of its own from now on." } else { "Ghost’s browser stays in this pane." }, false) }
+        "web_size" => { let l = a.split("x").map { x => std.num.parse_i64(x) ?? 0 }; if l.len() == 2 { s.tell("browser_size", s.with([("width", num(l[0])), ("height", num(l[1])), ("dark", NIL)])) } }
+        "web_dark" => s.tell("browser_size", s.with([("width", num(0)), ("height", num(0)), ("dark", flag(a == "yes"))]))
+        "console" => { s.ticks_flip("console"); s.data.remove("console"); s.beats.remove("console"); s.pane_stale = true }
+        "give_console" => s.draft_more("The console of ${s.live().url}:\n```\n${s.marked_or(tail_of(s.got("console").as_str() ?? "", 60))}\n```")
+        "live_shot" => s.call("live_picture", s.with([("of", text(a))]), "shot", "")
+        // Windows.
+        "watch" => { s.picked = std.num.parse_i64(a) ?? 0 }
+        "close_window" => s.tell("close_hidden", obj([("window", num(std.num.parse_i64(a) ?? 0))]))
+        "release_screen" => s.tell("release_screen", s.mine())
+        // Background commands.
+        "job" => { s.job = a.clone(); s.data.remove("job_out"); s.fill("filter", ""); s.beats.remove("job"); s.pages[PANE].follow = true; if s.stage != "jobs" { s.show_stage("jobs", "") }; s.pane_stale = true }
+        "stop_job" => s.tell("stop_job", s.with([("job", text(a))]))
+        "clear_jobs" => s.tell("clear_jobs", s.mine())
+        "copy_job" => { let t = s.marked_or(s.job_text()); s.copy = .Some(move t); s.say("Copied.", false) }
+        "give_job" => { let j = s.shown_job(); s.draft_more("Output of “${if js(j, "about").is_empty() { js(j, "command") } else { js(j, "about") }}”:\n```\n${s.marked_or(tail_of(s.job_text(), 40))}\n```") }
+        // Terminals.
+        "term" => { s.term = std.num.parse_u64(a) ?? 0; s.pane_stale = true; s.focus = "term" }
+        "term_new" => { s.new_term(); s.pane_stale = true; s.focus = "term" }
+        "term_close" => {
+            let i = std.num.parse_u64(a) ?? 0
+            if i >= s.terms.len() { return }
+            s.tell("close_term", obj([("id", text(s.terms[i].id))]))
+            s.drop_term(i)
+            if s.terms.is_empty() { s.show_stage("", "") }
+        }
+        "term_clear" => if s.term < s.terms.len() { s.terms[s.term].vt.clear_scrollback(); s.term_send("\u{c}"); s.pane_stale = true }
+        "term_again" => if s.term < s.terms.len() { let i = s.term; s.tell("close_term", obj([("id", text(s.terms[i].id))])); s.drop_term(i); s.new_term(); s.pane_stale = true; s.focus = "term" }
+        "give_term" => if s.term < s.terms.len() { let t = s.terms[s.term].vt.format_plain(200); s.draft_more("From my terminal:\n```\n${s.marked_or(tail_of(t, 40))}\n```") }
+        _ => s.act_settings(verb, a, mut cmds)
+    }
+}
+fn State.drop_term(mut s: State, i: u64) { let _ = s.terms.remove(i) ?? Term { id: "", vt: vt.Terminal.new(2, 2), rows: 2u16, cols: 2u16 }; if s.term >= s.terms.len() && s.term > 0 { s.term = s.term - 1 }; s.pane_stale = true }
+fn State.job_text(s: State) -> str {
+    let t = js(s.got("job_out"), "text")
+    let q = s.val("filter").trim().lower()
+    if q.is_empty() { return move t }
+    let out = ""
+    for l in t.split("\n") { if l.lower().contains(q) { out.push(l); out.push("\n") } }
+    move out
+}
+
+fn State.hub_ask(mut s: State, what: str) {
+    let h = s.got("hub")
+    let here = jv(h, "here")
+    let (n, base) = (ji(here, "number"), js(here, "base"))
+    match what {
+        "conflict" => s.send_message("The pull request #$n of this branch conflicts with `$base`. Fetch it, merge `$base` into this branch, resolve the conflicts so that both changes keep working, check the result and commit the merge. Don't push yet.", [])
+        "checks" => {
+            let l = ""
+            for c in jl(here, "checks") { if js(c, "state") == "bad" { l.push("- ${js(c, "name")}${if js(c, "url").is_empty() { "" } else { " (${js(c, "url")})" }}\n") } }
+            s.send_message("These checks fail on the pull request #$n of this branch:\n\n$l\nRead their logs, find the cause and fix it here. Run the same check locally if that's possible, and commit the fix. Don't push yet.", [])
+        }
+        "comments" => { s.write("draft", "Read the reviews and comments on the pull request #$n of this branch, including the ones on single lines. List what they ask for, make the changes you agree with and tell me where you don't. Don't answer on GitHub and don't push yet."); s.focus = "draft" }
+        _ => { let b = js(h, "base"); s.write("draft", "Move my work that isn't on `origin/$b` yet to a new branch with a fitting name, with its uncommitted changes. Leave `$b` as it is on GitHub. Don't push."); s.focus = "draft" }
+    }
+}
+
+/// An answer that one of the panes waited for has come.
+pub fn State.landed(mut s: State, slot: str, v: std.json.Value) {
+    match slot {
+        "changes" => {
+            // Lines between the changes belong to one state of the file.
+            let old: Vec<str> = []
+            for key in s.data.keys() { if key.starts_with("blob:") || key.starts_with("gaps:") { old.push(key.clone()) } }
+            let all = patches(js(v, "patch"))
+            let states = s.got("file_states")
+            for key in old { let f = key[5..key.len()]; if state_of(patch_of(all, f)) != js(states, f) { s.data.remove(key) } }
+        }
+        "own" => { let o = std.json.object(); for f in jl(v, "files") { o.push(js(f, "path"), jv(f, "mixed")) }; let m = o.finish(); s.data.insert("own", m) }
+        "restored" => { s.say("Restored ${count_of(jt(v, "done"))}.${kept_of(jt(v, "kept"))}", false); s.freshen() }
+        "opened" => match v.as_str() ?? "" { "text" => s.say("Opened as text.", false), "show" => s.say("Shown in Explorer. Opening this kind of file could run a program.", false), _ => {} }
+        "message" => { let t = v.as_str() ?? ""; s.write("message", t) }
+        "pull_text" => if v.len() == 2 { let l = items(v); s.fill("pull_title", l[0].as_str() ?? ""); s.write("pull_body", l[1].as_str() ?? "") }
+        "settings_now" => { s.settings = v.clone(); s.call("uploads", NIL, "uploads", ""); s.freshen() }
+        "hub" => if s.val("repo_name").is_empty() && v.is_object() { s.fill("repo_name", base(home_of(s.meta)).replace(" ", "-")) }
+        "local" | "web" => {}
+        "git" => {
+            let repo = jv(s.got("repo"), "repo")
+            let what = s.doing.clone()
+            match what {
+                "commit" => { let n = s.chosen_files().len(); s.say("Committed ${many(n, "file", "files")} as ${v.as_str() ?? ""}.", false); s.card = ""; s.write("message", "") }
+                "push" => { s.card = ""; s.data.insert("push_page", v.clone()); s.say("Pushed to ${if js(repo, "remote").is_empty() { "the remote" } else { js(repo, "remote") }}.", false) }
+                "pull" => s.say("Took over ${many((v.as_i64() ?? 0).to_u64(), "commit", "commits")} from ${if js(repo, "upstream").is_empty() { "the remote" } else { js(repo, "upstream") }}.", false)
+                "merge" => if jn(v, "conflicts") > 0 { s.data.insert("conflicts", obj([("list", jv(v, "conflicts"))])); s.card = "conflict" } else { s.card = ""; s.say("Merged into ${js(v, "into")}.", false) }
+                "pull_open" => { s.card = ""; s.say("The pull request is open.", false) }
+                "publish" => { s.say("Your project is on GitHub.", false); if !s.open.contains_str("no_follow") && !jv(s.meta, "copy").is_object() { s.call("set_auto_push", s.with([("on", flag(true))]), "slot", "settings_now") } }
+                _ => {}
+            }
+            s.freshen()
+        }
+        _ => s.landed_settings(slot, v)
+    }
+}
+
+/// Whether it is time again for something that is asked for every so often.
+fn State.due(mut s: State, what: str, each: i64) -> bool { let at = if s.beats.get_view_str(what) is .Some(x) { x } else { 0 }; if s.now - at < each || s.asking(what) { return false }; s.beats.insert(what.clone(), s.now); true }
+
+/// Called many times a second: asks for what an open pane shows, and only while it is open.
+pub fn State.beat(mut s: State) {
+    if !s.ready { return }
+    // The window in view is watched while the pane is open.
+    let want = if s.on() && s.stage == "screen" && s.shown_window() > 0 { "${s.id()}:${s.shown_window()}" } else { "" }
+    if want != s.watching {
+        if !s.watching.is_empty() { let (old, _w) = cut_at(s.watching); if want.is_empty() || old != s.id() { s.tell("watch_screen", obj([("id", text(old)), ("on", flag(false)), ("window", NIL)])) }; if s.photo("live:screen") is .Some(i) { s.gone.push(s.photos[i].id); let _ = s.photos.remove(i) ?? Photo { src: "", id: 0u32 } } }
+        if !want.is_empty() { s.tell("watch_screen", s.with([("on", flag(true)), ("window", num(s.shown_window()))])) }
+        s.watching = move want
+    }
+    if s.on() && s.stage == "browser" {
+        if s.live().url.is_empty() { if s.due("local", 6000) { s.want("local", "local_pages", NIL) } }
+        else if s.open.contains_str("console") && s.due("console", 1500) { s.want("console", "browser_console", s.mine()) }
+    }
+    if s.on() && s.stage == "jobs" {
+        let j = s.shown_job()
+        let out = s.got("job_out")
+        let busy = jb(j, "running") || jn(j, "left") > 0
+        let same = js(out, "id") == js(j, "id")
+        if j.is_object() && (busy || !same || s.now - s.job_over < 1500) && s.due("job", 700) { s.call("job_output", s.with([("job", jv(j, "id")), ("known", if same { jv(out, "size") } else { NIL })]), "job_text", js(j, "id")) }
+        if busy { s.job_over = s.now }
+    }
+    if s.stage == "terminal" && s.term < s.terms.len() {
+        let (rows, cols) = s.term_size()
+        let i = s.term
+        if rows != s.terms[i].rows || cols != s.terms[i].cols { s.terms[i].rows = rows; s.terms[i].cols = cols; s.terms[i].vt.resize(rows.to_u64(), cols.to_u64()); s.tell("resize_term", obj([("id", text(s.terms[i].id)), ("cols", num(cols.to_i64())), ("rows", num(rows.to_i64()))])); s.pane_stale = true }
+        // A command that was put here waits for the shell to be ready.
+        if !s.term_typed.is_empty() && s.terms[i].vt.format_plain(0).contains(">") { let t = std.mem.take(mut s.term_typed); s.term_send(t); s.focus = "term" }
+    }
+}
+pub fn State.job_came(mut s: State, id: str, v: std.json.Value) {
+    if !v.is_object() { return }
+    let t = js(v, "text")
+    s.data.insert("job_out", obj([("id", text(id)), ("text", text(t)), ("size", jv(v, "size")), ("url", text(served(t)))]))
+    s.pane_stale = true
+}
+
+// ---- The terminal ----
+
+fn State.term_send(mut s: State, t: str) { if s.term < s.terms.len() && !t.is_empty() { s.terms[s.term].vt.scroll(.Bottom); s.tell("write_term", obj([("id", text(s.terms[s.term].id)), ("text", text(t))])) } }
+pub fn State.term_type(mut s: State, t: str) { s.pages[PANE].from = .None; s.term_send(t) }
+pub fn State.term_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
+    if s.term >= s.terms.len() { return }
+    if mods.cmd && key is .Char { ch } {
+        if ch == 0x63 && s.pages[PANE].from is .Some(_) { let t = s.pages[PANE].marked(); s.copy = .Some(move t); s.pages[PANE].from = .None; return }
+        if ch == 0x76 { s.paste = true; return }
+    }
+    let k: vt.Key = match key { .Tab => .Tab, .Enter => .Enter, .Escape => .Escape, .Backspace => .Backspace, .Space => .Char(0x20), .Insert => .Insert, .Delete => .Delete, .Home => .Home, .End => .End, .PageUp => .PageUp, .PageDown => .PageDown, .Left => .Left, .Right => .Right, .Up => .Up, .Down => .Down, .F { n } => .F(n), .Char { ch } => .Char(ch), _ => return }
+    let t = s.terms[s.term].vt.encode_key(vt.KeyEvent { key: k, mods: vt.KeyMods { shift: mods.shift, alt: mods.opt, ctrl: mods.cmd || mods.ctrl } }, .None)
+    let said = std.text.from_utf8_lossy(t.view_of())
+    s.term_type(said)
+}
+/// Text from the clipboard, for where the cursor is.
+pub fn State.pasted(mut s: State, t: str) {
+    if s.stage == "terminal" && s.term < s.terms.len() && !t.is_empty() { let b = s.terms[s.term].vt.encode_paste(t); let said = std.text.from_utf8_lossy(b.view_of()); s.term_type(said) }
+    else if t.is_empty() { s.call("copied_picture", NIL, "pasted", "") }
+}
+
+/// Entries of the menus of the panes.
+pub fn State.more_items(s: State, name: str, a: str, mut out: Vec<Item>) {
+    if name == "page" {
+        for x in [("Phone", "390 × 844", "390x844"), ("Tablet", "820 × 1180", "820x1180"), ("Laptop", "1280 × 800", "1280x800"), ("Large screen", "1920 × 1080", "1920x1080")] { let l = x.2.split("x").map { n => (std.num.parse_i64(n) ?? 0).to_f32() }; out.push(it(x.0, x.1, "window", s.live().pw == l[0], "web_size:${x.2}")) }
+        out.push(it("Light colours", "", "", false, "web_dark:no")); out.push(it("Dark colours", "", "", false, "web_dark:yes"))
+        out.push(it(if s.open.contains_str("console") { "Hide the console" } else { "Show the console" }, "", "terminal", false, "console"))
+        out.push(it("Put a picture into the message", "", "image", false, "live_shot:page"))
+        out.push(it("Open in your own browser", "", "open", false, "link:${s.live().url}"))
+    } else { s.settings_items(name, a, mut out) }
+}
+
+/// How high a page should be by reckoning. The pointer corrects it, see `fit`.
+fn State.guess(s: State, page: u64) -> f32 {
+    if page == CHAT { return s.h - HEAD - s.dock_h() }
+    let h = s.h - HEAD - 1.0
+    match s.stage {
+        "changes" => { let repo = jv(s.got("repo"), "repo"); h - 40.0 - if jn(s.got("changes"), "files") > 8 { 40.0 } else { 0.0 } - if repo.is_object() { 49.0 } else { 0.0 } - if s.noted().len() > 0 { 42.0 } else { 0.0 } - if s.card.is_empty() { 0.0 } else { 170.0 } - if s.got("note_draft").is_object() { 78.0 } else { 0.0 } }
+        "jobs" => h - 42.0 - std.num.min(s.live().jobs.len().to_f32() * 32.0 + 12.0, 170.0) - if js(s.got("job_out"), "url").is_empty() { 0.0 } else { 38.0 }
+        "browser" => 180.0
+        "terminal" => h - 40.0
+        _ => h
+    }
+}
+pub fn State.space(s: State, page: u64) -> f32 { std.num.max(s.guess(page) + s.pages[page].fix, 40.0) }
+pub fn State.fit(mut s: State, page: u64, h: f32) { let g = s.guess(page); s.pages[page].fix = h - g; if s.pages[page].h != h { s.pages[page].h = h; s.pages[page].settle() } }
+pub fn State.waits_len(s: State) -> u64 { s.waits.len() }
+/// About how high everything below the conversation is.
+fn State.dock_h(s: State) -> f32 {
+    let l = s.live()
+    let lines = lines_in(s.written("draft")).to_f32()
+    let h = 104.0 + std.num.min(lines - 1.0, 8.0) * 20.0
+    if l.asks.len() > 0 { h += 190.0 }
+    if jn(s.meta, "plan") > 0 { h += 40.0 }
+    if s.shots.len() > 0 { h += 62.0 }
+    if jv(s.meta, "away").is_object() { h += 40.0 }
+    if l.winding { h += 40.0 }
+    if s.hours { h += 210.0 }
+    if l.running { h += l.queue.len().to_f32() * 34.0 }
+    h + std.num.min(s.pop.len().to_f32() * 32.0, 230.0)
+}
+fn lines_in(t: str) -> u64 { let n: u64 = 1; for i in 0..t.len() { if t.byte(i) == 0x0A { n += 1 } }; n }

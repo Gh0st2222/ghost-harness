@@ -1,0 +1,354 @@
+/// Colours, typefaces, icons and the small pieces everything else is made of.
+namespace ghost_ui
+
+/// What a colour is for. Each theme has its own.
+@derive(Copy, Eq) pub enum Ink {
+    Clear, Bg, Side, Raise, Hover, Press, Float, Line, Strong, Text, Soft, Faint, Light, LightText, Wash, Button, ButtonText
+    Add, AddWash, AddMark, Del, DelWash, DelMark, Warn, Danger, Select, Code, CodeBg, Keyword, Quote, Number, Name
+}
+
+/// `theme`: 0 Blood, 1 Graphite, 2 Paper. `fs` is the text size the person chose, `zone` what their clock is ahead, in milliseconds.
+@derive(Copy, Eq) pub struct Look { pub theme: u8 = 0u8, pub fs: f32 = 14.0, pub zone: i64 = 0 }
+
+pub fn theme_of(name: str) -> u8 { match name { "paper" => 2u8, "blood" => 0u8, _ => 1u8 } }
+
+pub fn hue(k: Look, i: Ink) -> u32 {
+    match i {
+        .Clear => 0u32
+        .Bg => three(k, 0x0a0a0au32, 0x161616u32, 0xfcfcfbu32)
+        .Side => three(k, 0x0a0a0au32, 0x111111u32, 0xf2f2f0u32)
+        .Raise => three(k, 0x141212u32, 0x1e1e1eu32, 0xf4f4f2u32)
+        .Hover => three(k, 0x1a1717u32, 0x262626u32, 0xeaeae7u32)
+        .Press => three(k, 0x252020u32, 0x2e2e2eu32, 0xe1e1ddu32)
+        .Float => three(k, 0x110f0fu32, 0x202020u32, 0xffffffu32)
+        .Line => three(k, 0x262323u32, 0x292929u32, 0xe3e3dfu32)
+        .Strong => three(k, 0x3f3939u32, 0x3d3d3du32, 0xc4c3beu32)
+        .Text => three(k, 0xf2f0f0u32, 0xebeae7u32, 0x1d1d1bu32)
+        .Soft => three(k, 0xaaa5a5u32, 0xb0aea9u32, 0x52514du32)
+        .Faint => three(k, 0x8b8686u32, 0x8b8984u32, 0x6d6b66u32)
+        .Light => three(k, 0xed2b48u32, 0x96eccdu32, 0x1b9a74u32)
+        .LightText => three(k, 0xff5468u32, 0xa9f0d6u32, 0x0d6e51u32)
+        .Wash => three(k, 0x210d10u32, 0x222a27u32, 0xe8f3eeu32)
+        .Button => three(k, 0xed2b48u32, 0xebeae7u32, 0x1d1d1bu32)
+        .ButtonText => three(k, 0x0a0a0au32, 0x161616u32, 0xffffffu32)
+        .Add => three(k, 0x8fce9cu32, 0x86cfa3u32, 0x19714au32)
+        .AddWash => three(k, 0x141b16u32, 0x1f2822u32, 0xe6f1eau32)
+        .AddMark => three(k, 0x263b2bu32, 0x2e4636u32, 0xc7e2d2u32)
+        .Del => three(k, 0xf0989cu32, 0xee9a90u32, 0xb23a2eu32)
+        .DelWash => three(k, 0x1c1414u32, 0x2b1f1du32, 0xf7ebe9u32)
+        .DelMark => three(k, 0x462a2cu32, 0x56302bu32, 0xf1d0ccu32)
+        .Warn => three(k, 0xeebd6au32, 0xe5b96fu32, 0x8a5a00u32)
+        .Danger => three(k, 0xff9466u32, 0xf0877bu32, 0xb23a2eu32)
+        .Select => three(k, 0x6d1a2bu32, 0x2f5447u32, 0xb9dfd0u32)
+        .Code => three(k, 0xffdcd6u32, 0xebeae7u32, 0x1d1d1bu32)
+        .CodeBg => three(k, 0x201b1bu32, 0x292929u32, 0xeaeae7u32)
+        .Keyword => three(k, 0xff5468u32, 0xc4a7e7u32, 0x6b3fa8u32)
+        .Quote => three(k, 0xe6cb9au32, 0xb5cf8eu32, 0x47690fu32)
+        .Number => three(k, 0xffa3b4u32, 0xe8b27au32, 0x97500du32)
+        .Name => three(k, 0xffffffu32, 0x8fc1eau32, 0x17639cu32)
+    }
+}
+fn three(k: Look, blood: u32, graphite: u32, paper: u32) -> u32 { if k.theme == 0 { blood } else if k.theme == 1 { graphite } else { paper } }
+
+pub fn color(k: Look, i: Ink) -> ui.Color { if i == .Clear { ui.Color.clear() } else { ui.Color.from_rgb(hue(k, i), 1.0) } }
+
+/// `Ui` is for labels and buttons, `Prose` for what people read. In Blood, labels look like a terminal.
+@derive(Copy, Eq) pub enum Face { Ui, UiBold, Prose, Bold, Mono, MonoBold, Title }
+
+pub const SANS: u8 = 18u8
+pub const SANS_BOLD: u8 = 19u8
+pub const MONO: u8 = 20u8
+pub const MONO_BOLD: u8 = 17u8
+pub const TITLE: u8 = 16u8
+/// Where a typeface stands in the tables of widths.
+pub fn place_of(slot: u8) -> u64 { match slot { SANS => 0, SANS_BOLD => 1, MONO => 2, MONO_BOLD => 3, _ => 4 } }
+pub fn slot_at(i: u64) -> u8 { match i { 0 => SANS, 1 => SANS_BOLD, 2 => MONO, 3 => MONO_BOLD, _ => TITLE } }
+
+pub fn slot(k: Look, f: Face) -> u8 {
+    match f {
+        .Ui => if k.theme == 0 { MONO } else { SANS }
+        .UiBold => if k.theme == 0 { MONO_BOLD } else { SANS_BOLD }
+        .Prose => SANS
+        .Bold => SANS_BOLD
+        .Mono => MONO
+        .MonoBold => MONO_BOLD
+        .Title => if k.theme == 0 { TITLE } else { SANS_BOLD }
+    }
+}
+pub fn font(k: Look, f: Face, size: f32) -> ui.Font { ui.Font.sized(size, slot(k, f)) }
+/// The size of labels. Smaller ones are for what matters less.
+pub fn Look.ui(k: Look) -> f32 { if k.theme == 0 { k.fs - 1.0 } else { k.fs } }
+pub fn Look.small(k: Look) -> f32 { if k.theme == 0 { k.fs - 2.0 } else { k.fs - 1.5 } }
+pub fn Look.prose(k: Look) -> f32 { k.fs * 1.04 }
+
+pub fn ink_style(mut v: ui.View<Msg>, k: Look, f: Face, size: f32, i: Ink) -> ui.StyleId { v.style(ui.Style { font: font(k, f, size), color: .Some(color(k, i)) }) }
+pub fn ground(mut v: ui.View<Msg>, k: Look, i: Ink) -> ui.StyleId { v.style(ui.Style { bg: .Some(color(k, i)) }) }
+/// A frame around something.
+pub fn framed(mut v: ui.View<Msg>, k: Look, i: Ink, edge: Ink) -> ui.StyleId { v.style(ui.Style { bg: .Some(color(k, i)), border: .Some(color(k, edge)), border_w: 1.0, clip_children: true }) }
+/// Something to click, which shows it when the pointer is there.
+pub fn live(mut v: ui.View<Msg>, k: Look, on: bool) -> ui.StyleId { v.style(ui.Style { bg: .Some(if on { color(k, .Press) } else { ui.Color.clear() }), hover_bg: .Some(color(k, .Hover)), pressed_bg: .Some(color(k, .Press)) }) }
+
+pub fn word(mut v: ui.View<Msg>, k: Look, key: str, t: str, f: Face, size: f32, i: Ink) { let st = ink_style(mut v, k, f, size, i); v.text(key, t, st) }
+/// Text that goes over several lines where it has to.
+pub fn words(mut v: ui.View<Msg>, k: Look, key: str, t: str, f: Face, size: f32, i: Ink) { let st = ink_style(mut v, k, f, size, i); v.text_box(key, t, .Fill, .Hug, st) }
+pub fn caption(mut v: ui.View<Msg>, k: Look, key: str, t: str, i: Ink) { word(mut v, k, key, t, .Ui, k.ui(), i) }
+pub fn note(mut v: ui.View<Msg>, k: Look, key: str, t: str) { words(mut v, k, key, t, .Ui, k.small(), .Faint) }
+pub fn air(mut v: ui.View<Msg>, key: str) { v.spacer(key, .Fill, .Fixed(1.0)) }
+
+@derive(Copy, Eq) pub enum Kind { Main, Plain, Quiet, Danger }
+
+/// A button. `act` is what it does, as in `State.act`.
+pub fn button(mut v: ui.View<Msg>, k: Look, key: str, t: str, kind: Kind, on: bool, act: str) { press(mut v, k, key, "", t, kind, on, .Do(act.clone())) }
+
+pub fn press(mut v: ui.View<Msg>, k: Look, key: str, sign: str, t: str, kind: Kind, on: bool, move msg: Msg) {
+    let (bg, over, edge, ink): (Ink, Ink, Ink, Ink) = match kind { .Main => (.Button, .LightText, .Button, .ButtonText), .Plain => (.Raise, .Hover, .Strong, .Text), .Quiet => (.Clear, .Hover, .Clear, .Soft), .Danger => (.Raise, .Hover, .Danger, .Danger) }
+    let st = v.style(ui.Style { bg: .Some(color(k, bg)), hover_bg: .Some(if on { color(k, over) } else { color(k, bg) }), border: .Some(color(k, edge)), border_w: if kind == .Quiet { 0.0 } else { 1.0 }, opacity: if on { 1.0 } else { 0.45 }, radius: if k.theme == 0 { 0.0 } else { 6.0 } })
+    v.row(key, ui.Box { style: st, w: .Hug, h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(if t.is_empty() { 6.0 } else { 11.0 }, 0.0) }) { v =>
+        if on { v.on_click(move msg) }
+        if !sign.is_empty() { icon(mut v, k, "i", sign, 14.0, ink) }
+        if !t.is_empty() { word(mut v, k, "t", t, if kind == .Main { .UiBold } else { .Ui }, k.small() + 0.5, ink) }
+    }
+    if on { v.cursor(.Pointer) }
+}
+
+/// An icon to click.
+pub fn sign(mut v: ui.View<Msg>, k: Look, key: str, name: str, on: bool, act: str) {
+    let st = live(mut v, k, on)
+    v.row(key, ui.Box { style: st, w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center }) { v =>
+        v.on_click(.Do(act.clone()))
+        icon(mut v, k, "i", name, 16.0, if on { .Text } else { .Soft })
+    }
+    v.cursor(.Pointer)
+}
+
+/// Opens a menu at the button it is called for.
+pub fn opens(move e: ui.InputEvent, name: str) -> ui.Reply<Msg> {
+    match move e.kind { .Down { button, .. } => if button is .Left { .Send(.Menu { name: name.clone(), at: e.rect }) } else { .Pass }, _ => .Pass }
+}
+
+/// A button that opens a menu.
+pub fn chooser(mut v: ui.View<Msg>, k: Look, key: str, sign: str, t: str, menu: str, ink: Ink) {
+    let st = live(mut v, k, false)
+    v.row(key, ui.Box { style: st, w: .Hug, h: .Fixed(28.0), align: .Center, gap: 5.0, pad: ui.Insets.xy(7.0, 0.0) }) { v =>
+        if !sign.is_empty() { icon(mut v, k, "i", sign, 14.0, ink) }
+        if !t.is_empty() { word(mut v, k, "t", t, .Ui, k.small() + 0.5, ink) }
+        icon(mut v, k, "d", "down", 11.0, .Faint)
+    }
+    v.on_input(|move e| opens(move e, menu))
+    v.cursor(.Pointer)
+}
+
+/// On or off.
+pub fn switch(mut v: ui.View<Msg>, k: Look, key: str, on: bool, act: str) {
+    let st = v.style(ui.Style { bg: .Some(color(k, if on { .Wash } else { .Raise })), border: .Some(color(k, if on { .Light } else { .Strong })), border_w: 1.0, hover_bg: .Some(color(k, .Hover)), radius: if k.theme == 0 { 0.0 } else { 10.0 } })
+    let knob = v.style(ui.Style { bg: .Some(color(k, if on { .Light } else { .Faint })), radius: if k.theme == 0 { 0.0 } else { 7.0 } })
+    v.row(key, ui.Box { style: st, w: .Fixed(38.0), h: .Fixed(21.0), align: .Center, justify: if on { .End } else { .Start }, pad: ui.Insets.xy(4.0, 0.0) }) { v =>
+        v.on_click(.Do(act.clone()))
+        v.rect("k", ui.Box { style: knob, w: .Fixed(13.0), h: .Fixed(13.0) })
+    }
+    v.cursor(.Pointer)
+}
+
+/// A few choices beside each other.
+pub fn choices(mut v: ui.View<Msg>, k: Look, key: str, l: Vec<(str, str)>, now: str, verb: str) {
+    let box_ = framed(mut v, k, .Raise, .Strong)
+    v.row(key, ui.Box { style: box_, w: .Hug, h: .Fixed(28.0), pad: ui.Insets.all(1.0) }) { v =>
+        for i in 0..l.len() {
+            let here = l[i].0 == now
+            let st = live(mut v, k, here)
+            v.col_ix(i, ui.Box { style: st, w: .Hug, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { v =>
+                v.on_click(.Do("$verb:${l[i].0}"))
+                word(mut v, k, "t", l[i].1, .Ui, k.small() + 0.5, if here { .Text } else { .Soft })
+            }
+            v.cursor(.Pointer)
+        }
+    }
+}
+
+/// A line of text to click, such as a web address.
+pub fn link(mut v: ui.View<Msg>, k: Look, key: str, t: str, act: str) {
+    let st = v.style(ui.Style { font: font(k, .Ui, k.small() + 0.5), color: .Some(color(k, .LightText)), hover_color: .Some(color(k, .Text)) })
+    v.row(key, ui.Box { w: .Hug, h: .Hug }) { v => v.on_click(.Do(act.clone())); v.text("t", t, st) }
+    v.cursor(.Pointer)
+}
+
+struct P { x: f32, y: f32 }
+
+/// Ghost's icons: strokes on a grid of 16 by 16.
+pub fn path_of(name: str) -> str {
+    match name {
+        "plus" => "M8 3v10M3 8h10"
+        "open" => "M9.5 2.5h4v4M13.5 2.5l-6 6M6.5 4h-4v9.5H12v-4"
+        "archive" => "M2.5 3.5h11v3h-11zM3.5 6.5v6.5h9V6.5M6.5 9h3"
+        "close" => "M4 4l8 8M12 4l-8 8"
+        "min" => "M3.5 8.5h9"
+        "max" => "M4 4h8v8H4z"
+        "restore" => "M6 4.5V3.5h6.5V10h-1M3.5 6H10v6.5H3.5z"
+        "side" => "M2.5 3.5h11v9h-11zM6 3.5v9"
+        "stage" => "M2.5 3.5h11v9h-11zM10 3.5v9"
+        "search" => "M7 11.5a4.5 4.5 0 100-9 4.5 4.5 0 000 9zM10.3 10.3l3.2 3.2"
+        "gear" => "M2.5 5h6M11.5 5h2M2.5 11h2M7.5 11h6M10 6.5a1.5 1.5 0 100-3 1.5 1.5 0 000 3zM6 12.5a1.5 1.5 0 100-3 1.5 1.5 0 000 3z"
+        "moon" => "M13.3 9.8A5.6 5.6 0 016.2 2.7a5.6 5.6 0 107.1 7.1z"
+        "folder" => "M2.5 12.5v-9h4l1.5 2h5.5v7z"
+        "file" => "M4 2.5h5l3 3v8H4zM9 2.5v3h3"
+        "pencil" => "M3 13l.7-2.8 7-7 2.1 2.1-7 7zM9.3 4.6l2.1 2.1"
+        "terminal" => "M2.5 3.5h11v9h-11zM5 6.5L7 8l-2 1.5M8.5 10H11"
+        "list" => "M6.5 4h7M6.5 8h7M6.5 12h7M2.5 4h1M2.5 8h1M2.5 12h1"
+        "question" => "M8 13.5a5.5 5.5 0 100-11 5.5 5.5 0 000 11zM6.4 6.5a1.6 1.6 0 113 .8c-.4.7-1.4.8-1.4 1.7M8 11v.1"
+        "split" => "M4 2.5v4a2 2 0 002 2h4a2 2 0 012 2v3M4 8.5v5M12 2.5v3M10.5 12l1.5 1.5 1.5-1.5M2.5 12L4 13.5 5.5 12"
+        "book" => "M8 4.2C6.5 3 4.5 3 2.5 3.3v9c2-.3 4-.2 5.5.9 1.5-1.1 3.5-1.2 5.5-.9v-9c-2-.3-4-.3-5.5.9zM8 4.2v9"
+        "globe" => "M8 13.5a5.5 5.5 0 100-11 5.5 5.5 0 000 11zM2.5 8h11M8 2.5c2 1.8 2.3 3.6 2.3 5.5S10 11.7 8 13.5C6 11.7 5.7 9.9 5.7 8S6 4.3 8 2.5z"
+        "bookmark" => "M4.5 2.5h7v11L8 10.8l-3.5 2.7z"
+        "cursor" => "M3 3l9.5 3.6-4 1.9-1.9 4z"
+        "plug" => "M5.5 2.5v3M10.5 2.5v3M3.5 5.5h9V8a4 4 0 01-4 4h-1a4 4 0 01-4-4zM8 12v1.5"
+        "wrap" => "M2.5 4h11M2.5 8h9a2 2 0 010 4H8M9.5 10.5L8 12l1.5 1.5M2.5 12h2.5"
+        "flag" => "M4 14V2.5M4 3h8l-2 2.8 2 2.7H4"
+        "down" => "M4 6l4 4 4-4"
+        "right" => "M6 4l4 4-4 4"
+        "left" => "M10 4L6 8l4 4"
+        "up" => "M8 13V3.5M4 7.2l4-4 4 4"
+        "stop" => "M4.5 4.5h7v7h-7z"
+        "check" => "M3.5 8.5l3 3 6-7"
+        "copy" => "M6 6h7v7H6zM10 6V3H3v7h3"
+        "undo" => "M3 6.5h6.5a3.5 3.5 0 010 7H6M5.5 4L3 6.5 5.5 9"
+        "eye" => "M1.5 8C3 5 5.3 3.5 8 3.5S13 5 14.5 8C13 11 10.7 12.5 8 12.5S3 11 1.5 8zM8 10a2 2 0 100-4 2 2 0 000 4z"
+        "image" => "M2.5 3h11v10h-11zM5.5 7a1 1 0 100-2 1 1 0 000 2zM3 12l3.5-3.5 2 2 2.5-2.5L13.5 11"
+        "branch" => "M4.5 5.5v5M4.5 5.5a1.5 1.5 0 100-3 1.5 1.5 0 000 3zM4.5 13.5a1.5 1.5 0 100-3 1.5 1.5 0 000 3zM11.5 5.5a1.5 1.5 0 100-3 1.5 1.5 0 000 3zM11.5 5.5c0 3.5-7 1.5-7 5"
+        "comment" => "M2.5 3h11v8H8l-3 2.5V11H2.5z"
+        "pin" => "M6 2.5h4l-.5 4 2 2v1h-7v-1l2-2zM8 9.5v4"
+        "exit" => "M6 3H3.5v10H6M10 5.2L12.8 8 10 10.8M12.8 8H6.5"
+        "person" => "M8 8a2.5 2.5 0 100-5 2.5 2.5 0 000 5zM3.5 13.5c.3-2.5 2.2-3.7 4.5-3.7s4.2 1.2 4.5 3.7"
+        "trash" => "M3 4.5h10M6.5 4.5v-2h3v2M4.2 4.5l.6 9h6.4l.6-9"
+        "dots" => "M3.5 8h.1M8 8h.1M12.5 8h.1"
+        "reload" => "M13 8a5 5 0 11-1.5-3.6L13 6M13 2.5V6H9.5"
+        "window" => "M2.5 3.5h11v9h-11zM2.5 6h11"
+        "warn" => "M8 2.5l6 10.5H2zM8 6.5v3M8 11.2v.1"
+        "diff" => "M8 2.5v6M5 5.5h6M5 12.5h6"
+        "bolt" => "M9 2L4 9h3.5L7 14l5-7H8.5z"
+        "brain" => "M8 3.5v9M8 3.5c-1-1.3-3.5-.8-3.5 1-1.8.4-2 2.7-.7 3.5-1.2 1-.6 3 1 3.2.2 1.7 2.5 2 3.2 1.3M8 3.5c1-1.3 3.5-.8 3.5 1 1.8.4 2 2.7.7 3.5 1.2 1 .6 3-1 3.2-.2 1.7-2.5 2-3.2 1.3"
+        _ => "M4 2.5h5l3 3v8H4zM9 2.5v3h3"
+    }
+}
+
+/// Reads a path of an icon into lines. Curves become short ones.
+pub fn strokes(d: str) -> Vec<(P, P)> {
+    let out: Vec<(P, P)> = []
+    let (x, y, sx, sy, cx, cy): (f32, f32, f32, f32, f32, f32) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    let i: u64 = 0
+    let cmd: u8 = 0u8
+    while i < d.len() {
+        let c = d.byte(i)
+        if c == 0x20 || c == 0x2C { i += 1; continue }
+        if c >= 0x41 { cmd = c; i += 1; if c == 0x7A || c == 0x5A { out.push((P { x, y }, P { x: sx, y: sy })); x = sx; y = sy }; continue }
+        let low = cmd >= 0x61
+        let (ox, oy): (f32, f32) = if low { (x, y) } else { (0.0, 0.0) }
+        match if low { cmd - 0x20 } else { cmd } {
+            0x4D => { x = ox + number(d, mut i, false); y = oy + number(d, mut i, false); sx = x; sy = y; cmd = if low { 0x6Cu8 } else { 0x4Cu8 } }
+            0x4C => { let (a, b) = (x, y); x = ox + number(d, mut i, false); y = oy + number(d, mut i, false); out.push((P { x: a, y: b }, P { x, y })) }
+            0x48 => { let a = x; x = ox + number(d, mut i, false); out.push((P { x: a, y }, P { x, y })) }
+            0x56 => { let b = y; y = oy + number(d, mut i, false); out.push((P { x, y: b }, P { x, y })) }
+            0x43 | 0x53 => {
+                let smooth = cmd == 0x73 || cmd == 0x53
+                let (ax, ay): (f32, f32) = if smooth { (2.0 * x - cx, 2.0 * y - cy) } else { (ox + number(d, mut i, false), oy + number(d, mut i, false)) }
+                let bx = ox + number(d, mut i, false)
+                let by = oy + number(d, mut i, false)
+                let ex = ox + number(d, mut i, false)
+                let ey = oy + number(d, mut i, false)
+                let last = P { x, y }
+                for n in 1..9 {
+                    let t = n.to_f32() / 8.0
+                    let u = 1.0 - t
+                    let p = P { x: u * u * u * x + 3.0 * u * u * t * ax + 3.0 * u * t * t * bx + t * t * t * ex, y: u * u * u * y + 3.0 * u * u * t * ay + 3.0 * u * t * t * by + t * t * t * ey }
+                    out.push((P { x: last.x, y: last.y }, P { x: p.x, y: p.y }))
+                    last = move p
+                }
+                x = ex; y = ey; cx = bx; cy = by
+                continue
+            }
+            0x41 => {
+                let r0 = number(d, mut i, false)
+                let _r1 = number(d, mut i, false)
+                let _turn = number(d, mut i, false)
+                let large = number(d, mut i, true) > 0.5
+                let sweep = number(d, mut i, true) > 0.5
+                let ex = ox + number(d, mut i, false)
+                let ey = oy + number(d, mut i, false)
+                let (hx, hy) = ((x - ex) / 2.0, (y - ey) / 2.0)
+                let far = std.f32.sqrt(hx * hx + hy * hy)
+                let r = std.num.max(r0, far)
+                let m = if far > 0.0 { std.f32.sqrt(std.num.max(r * r - far * far, 0.0)) / far } else { 0.0 }
+                let s: f32 = if large == sweep { -1.0 } else { 1.0 }
+                let (mx, my) = ((x + ex) / 2.0 + s * m * hy, (y + ey) / 2.0 - s * m * hx)
+                let a0 = std.f32.atan2(y - my, x - mx)
+                let by = std.f32.atan2(ey - my, ex - mx) - a0
+                if sweep && by <= 0.0 { by += 6.2831855 }
+                if !sweep && by >= 0.0 { by -= 6.2831855 }
+                let last = P { x, y }
+                for n in 1..13 {
+                    let a = a0 + by * n.to_f32() / 12.0
+                    let p = P { x: mx + r * std.f32.cos(a), y: my + r * std.f32.sin(a) }
+                    out.push((P { x: last.x, y: last.y }, P { x: p.x, y: p.y }))
+                    last = move p
+                }
+                x = ex; y = ey
+            }
+            _ => { i += 1 }
+        }
+        cx = x; cy = y
+    }
+    move out
+}
+
+/// The next number of a path. A flag is one digit, also without a space after it.
+fn number(d: str, mut i: u64, one: bool) -> f32 {
+    while i < d.len() && (d.byte(i) == 0x20 || d.byte(i) == 0x2C) { i += 1 }
+    let from = i
+    if one { i += 1; return if d.byte(from) == 0x31 { 1.0 } else { 0.0 } }
+    if i < d.len() && d.byte(i) == 0x2D { i += 1 }
+    let dot = false
+    while i < d.len() {
+        let c = d.byte(i)
+        if c == 0x2E { if dot { break }; dot = true } else if c < 0x30 || c > 0x39 { break }
+        i += 1
+    }
+    if i == from { i += 1; return 0.0 }
+    (std.num.parse_f64(d[from..i]) ?? 0.0).to_f32()
+}
+
+pub fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
+
+pub fn icon(mut v: ui.View<Msg>, k: Look, key: str, name: str, size: f32, i: Ink) {
+    let ink = color(k, i)
+    let all = strokes(path_of(name))
+    let (dots, full) = (name == "dots", name == "stop")
+    v.canvas(key, ui.Size { w: size, h: size }) { mut c, _t =>
+        let (x, y, m) = (c.bounds.x, c.bounds.y, size / 16.0)
+        if full {
+            c.tri_solid(pt(x + 4.5 * m, y + 4.5 * m), pt(x + 11.5 * m, y + 4.5 * m), pt(x + 11.5 * m, y + 11.5 * m), ink, 0u32)
+            c.tri_solid(pt(x + 4.5 * m, y + 4.5 * m), pt(x + 11.5 * m, y + 11.5 * m), pt(x + 4.5 * m, y + 11.5 * m), ink, 0u32)
+        } else {
+            let st = ui.canvas.StrokeStyle { width: if dots { 2.2 } else { 1.3 } * std.num.max(m, 0.85), ink }
+            for s in all {
+                let more: f32 = if dots { 1.4 } else { 0.0 }
+                c.line(pt(x + (s.0.x - more / 2.0) * m, y + s.0.y * m), pt(x + (s.1.x + more / 2.0) * m, y + s.1.y * m), st)
+            }
+        }
+    }
+}
+
+/// Ghost's mark, the same as its cursor: a flag with two eyes.
+pub fn mark(mut v: ui.View<Msg>, k: Look, size: f32) {
+    let red = color(k, .Light)
+    let dark = color(k, .Bg)
+    v.canvas("mark", ui.Size { w: size, h: size * 0.95 }) { mut c, _t =>
+        let (x, y, m) = (c.bounds.x, c.bounds.y, size / 610.0)
+        let l = [P { x: 250.0, y: 296.0 }, P { x: 249.0, y: 270.0 }, P { x: 268.0, y: 249.0 }, P { x: 302.0, y: 248.0 }, P { x: 724.0, y: 402.0 }, P { x: 778.0, y: 430.0 }, P { x: 812.0, y: 476.0 }, P { x: 822.0, y: 534.0 }, P { x: 812.0, y: 590.0 }, P { x: 790.0, y: 609.0 }, P { x: 754.0, y: 604.0 }, P { x: 712.0, y: 600.0 }, P { x: 688.0, y: 636.0 }, P { x: 666.0, y: 676.0 }, P { x: 624.0, y: 684.0 }, P { x: 582.0, y: 692.0 }, P { x: 566.0, y: 730.0 }, P { x: 548.0, y: 766.0 }, P { x: 512.0, y: 772.0 }, P { x: 440.0, y: 734.0 }, P { x: 392.0, y: 664.0 }]
+        for n in 1..l.len() - 1 { c.tri_solid(pt(x + 240.0 * m, y + 280.0 * m), pt(x + (l[n].x - 230.0) * m, y + (l[n].y - 220.0) * m), pt(x + (l[n + 1].x - 230.0) * m, y + (l[n + 1].y - 220.0) * m), red, 0u32) }
+        c.tri_solid(pt(x + 240.0 * m, y + 280.0 * m), pt(x + 20.0 * m, y + 76.0 * m), pt(x + 19.0 * m, y + 50.0 * m), red, 0u32)
+        c.tri_solid(pt(x + 240.0 * m, y + 280.0 * m), pt(x + 162.0 * m, y + 444.0 * m), pt(x + 20.0 * m, y + 76.0 * m), red, 0u32)
+        for e in [P { x: 462.0, y: 452.0 }, P { x: 582.0, y: 478.0 }] {
+            let st = ui.canvas.StrokeStyle { width: 62.0 * m, ink: dark }
+            c.line(pt(x + (e.x - 238.0) * m, y + (e.y - 233.0) * m), pt(x + (e.x - 222.0) * m, y + (e.y - 207.0) * m), st)
+        }
+    }
+}

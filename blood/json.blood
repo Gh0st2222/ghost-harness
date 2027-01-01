@@ -1,0 +1,65 @@
+/// Reading and changing what the helper sends. Missing things read as empty, so no screen breaks on an older helper.
+namespace ghost_ui
+
+pub const NIL: std.json.Value = .Null
+
+/// A copy of the value under a name, or nothing.
+pub fn jv(v: std.json.Value, key: str) -> std.json.Value { if v.get_view(key) is .Some(x) { x.to_owned() } else { .Null } }
+/// Text under a name. Empty when it isn't there.
+pub fn js(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
+pub fn ji(v: std.json.Value, key: str) -> i64 { if v.get_view(key) is .Some(x) { x.as_i64() ?? (x.as_f64() ?? 0.0).to_i64() } else { 0 } }
+pub fn jf(v: std.json.Value, key: str) -> f64 { if v.get_view(key) is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 } }
+pub fn jb(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() ?? false } else { false } }
+pub fn jn(v: std.json.Value, key: str) -> u64 { if v.get_view(key) is .Some(x) { if x.is_array() || x.is_object() { x.len() } else { 0 } } else { 0 } }
+
+/// The members of a list, as copies.
+pub fn jl(v: std.json.Value, key: str) -> Vec<std.json.Value> { items(jv(v, key)) }
+pub fn items(v: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v.is_array() { for i in 0..v.len() { if v.at_view(i) is .Some(x) { out.push(x.to_owned()) } } }
+    move out
+}
+/// A list of texts.
+pub fn jt(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let l = jv(v, key)
+    if l.is_array() { for i in 0..l.len() { if l.at_view(i) is .Some(x) { out.push(x.as_str() ?? "") } } }
+    move out
+}
+pub fn keys(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if v is .Object { keys, .. } { for i in 0..keys.len() { out.push(keys[i].clone()) } }
+    move out
+}
+
+pub fn text(s: str) -> std.json.Value { .Str(s.clone()) }
+pub fn num(n: i64) -> std.json.Value { std.json.Value.from_i64(n) }
+pub fn real(n: f64) -> std.json.Value { std.json.Value.from_f64(n) }
+pub fn flag(b: bool) -> std.json.Value { .Bool(b) }
+pub fn list(l: Vec<std.json.Value>) -> std.json.Value {
+    let s = "["
+    for i in 0..l.len() { if i > 0 { s.push(",") }; s.push(l[i].encode()) }
+    s.push("]")
+    std.json.Value.parse(s) ?? NIL
+}
+pub fn texts(l: Vec<str>) -> std.json.Value { list(l.map { x => text(x) }) }
+pub fn obj(l: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let o = std.json.object()
+    for p in l { o.push(p.0, p.1) }
+    o.finish()
+}
+/// Puts a value under a name, in place of the one that was there.
+pub fn put_in(mut v: std.json.Value, key: str, value: std.json.Value) {
+    let o = std.json.object()
+    let had = false
+    for k in keys(v) {
+        if k == key { o.push(k, value); had = true } else { o.push(k, jv(v, k)) }
+    }
+    if !had { o.push(key, value) }
+    v = o.finish()
+}
+pub fn drop_in(mut v: std.json.Value, key: str) {
+    let o = std.json.object()
+    for k in keys(v) { if k != key { o.push(k, jv(v, k)) } }
+    v = o.finish()
+}

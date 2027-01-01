@@ -1,0 +1,252 @@
+/// What every button, menu and shortcut does: "verb:rest".
+namespace ghost_ui
+
+/// An entry of a menu. `head` is a heading above it, `words` is what else finds it.
+pub struct Item { pub name: str, pub about: str = "", pub icon: str = "", pub on: bool = false, pub danger: bool = false, pub act: str = "", pub head: bool = false }
+
+fn cut_at(a: str) -> (str, str) { let n = a.find(":") ?? a.len(); if n == a.len() { (a.clone(), "") } else { (a[0..n].clone(), a[n + 1..a.len()].clone()) } }
+
+/// The part of the message that looks for a file or a command.
+pub fn State.pop_query(s: State) -> str {
+    let t = s.written("draft")
+    let n = t.len()
+    while n > 0 && t.byte(n - 1) > 0x20 && t.byte(n - 1) != 0x40 { n = n - 1 }
+    if n > 0 && t.byte(n - 1) == 0x40 && (n == 1 || t.byte(n - 2) <= 0x20) { "@${t[n..t.len()]}" } else if t.starts_with("/") && !t.contains(" ") && !t.contains("\n") { t } else { "" }
+}
+
+/// After every change of the message.
+pub fn State.look_up(mut s: State) {
+    let q = s.pop_query()
+    if q.is_empty() { s.pop.clear(); return }
+    let word = q[1..q.len()].clone()
+    if q.starts_with("@") {
+        let project = if s.on() { js(s.meta, "project") } else { s.project.clone() }
+        if !project.is_empty() { s.call("files", obj([("project", text(project)), ("query", text(word))]), "files", q) }
+        return
+    }
+    let all: Vec<Item> = []
+    if s.on() {
+        all.push(Item { name: "compact", about: "Condense the conversation to free up room", act: "compact" })
+        all.push(Item { name: "undo", about: "Go back to before your last message", act: "undo_last" })
+        all.push(Item { name: "time", about: "Show where the time went", act: "hours" })
+    }
+    let known = s.commands.map { c => js(c, "name") }
+    if !known.contains("init") { all.push(Item { name: "init", about: "Write an AGENTS.md that explains this project to the agent", act: "put:Look through this project and write an AGENTS.md for it: what it is, how to build, run and test it, where things are, and the conventions the code follows. Try each command before you write it down. If there already is an AGENTS.md, correct and improve that one. Keep it short. " }) }
+    if !known.contains("review") { all.push(Item { name: "review", about: "Look for mistakes in your uncommitted changes", act: "put:Review the uncommitted changes in this project. Look for real bugs and risks first, name the file and line, and say how sure you are. Don’t change anything yet. " }) }
+    for c in s.commands { all.push(Item { name: js(c, "name"), about: js(c, "description"), act: "put:${js(c, "body")}" }) }
+    for c in s.skills { all.push(Item { name: js(c, "name"), about: js(c, "description"), act: "put:Use the ${js(c, "name")} guide. " }) }
+    let out: Vec<Item> = []
+    let w = word.lower()
+    for x in all { if out.len() < 40 && x.name.starts_with(w) { out.push(Item { name: "/${x.name}", about: x.about.clone(), act: x.act.clone() }) } }
+    for x in all { if out.len() < 40 && !x.name.starts_with(w) && x.name.contains(w) { out.push(Item { name: "/${x.name}", about: x.about.clone(), act: x.act.clone() }) } }
+    s.pop = move out
+    s.pick = 0
+}
+
+pub fn State.send_message(mut s: State, t: str, shots: Vec<std.json.Value>) {
+    if t.is_empty() && shots.is_empty() || s.sending { return }
+    if !jb(s.boot, "has_key") { s.section = "account"; s.dialog = "settings"; s.opened_dialog(); return }
+    if !s.on() && s.project.is_empty() { s.say("Choose a folder to work in first.", true); return }
+    let pics = list(shots.map { x => { let src = js(x, "src"); obj([("data", text(src[(src.find(",") ?? 0) + 1..src.len()].clone())), ("path", jv(x, "path"))]) } })
+    let message = if t.is_empty() { "Look at this." } else { t.clone() }
+    s.sending = true
+    s.kept_closed = false
+    s.pages[CHAT].follow = true
+    let keep = obj([("text", text(message)), ("images", pics.clone()), ("shots", list(shots)), ("mode", text(s.mode_id())), ("effort", text(s.effort_id())), ("model", text(s.model_id())), ("away", s.asleep.clone())])
+    if s.on() { s.call("send", obj([("id", text(s.id())), ("text", text(message)), ("images", pics)]), "sent", keep.encode()) }
+    else { s.call("create_session", obj([("project", text(s.project)), ("mode", text(s.mode_id())), ("copy", if s.apart { text(message) } else { NIL })]), "created", keep.encode()) }
+}
+
+fn State.set_setting(mut s: State, key: str, v: std.json.Value) { put_in(mut s.settings, key, v); s.save() }
+
+/// Something was chosen in a dialog of Windows.
+pub fn State.act_with(mut s: State, what: str, path: str) {
+    match what {
+        "spare" => { s.call("set_spare", obj([("folder", text(path))]), "boot_after", ""); s.call("boot", NIL, "boot", "settings") }
+        "apart" => { s.project = path.clone(); s.extras() }
+        _ => {}
+    }
+}
+
+pub fn act(mut s: State, what: str, mut cmds: ui.Cmds<Msg>) {
+    let (verb, a) = cut_at(what)
+    let menu = s.menu.clone()
+    s.menu = ""
+    let id = s.id()
+    match verb {
+        "" | "close_menu" => {}
+        "open" => { if s.opened(a) { s.open.remove(a) } else { s.open.insert(a.clone(), true) }; s.stale = 2u8; s.pages[CHAT].follow = false; s.pane_stale = true }
+        "session" => { s.dialog = ""; s.visit(a) }
+        "new" => { s.dialog = ""; if !a.is_empty() { s.project = a.clone() }; s.go_home(); s.extras() }
+        "new_apart" => { s.project = a.clone(); s.apart = true; s.go_home(); s.extras() }
+        "project" => { s.project = a.clone(); s.extras(); s.focus = "draft" }
+        "focus" => s.focus = a.clone()
+        "idea" => { s.write("draft", a); s.focus = "draft" }
+        "where" => s.apart = a == "copy"
+        "hours_at" => s.keep("hours", num(std.num.parse_i64(a) ?? 0))
+        "stage_on" => { let x = a.clone(); s.show_stage(x, "") }
+        "flag" => s.ticks_flip(a)
+        "choose_folder" => s.call("choose", obj([("what", text("folder")), ("title", text("Choose a folder to work in")), ("name", text(""))]), "folder", "")
+        "sidebar" => { s.sidebar = !s.sidebar; s.keep("sidebar", flag(s.sidebar)); s.again() }
+        "stage" => { let x = if s.stage == a { "" } else { a.clone() }; s.show_stage(x, "") }
+        "stage_toggle" => { let x = if s.stage.is_empty() { "changes" } else { "" }; s.show_stage(x, "") }
+        "turn" => s.show_stage("changes", a)
+        "hours" => { s.hours = !s.hours; if s.hours { s.want("hours", "hours", obj([("id", text(id))])) } }
+        "plan" => { s.plan_open = !s.plan_open; s.keep("plan_open", flag(s.plan_open)) }
+        "copy_text" => { s.copy = .Some(a.clone()); s.say("Copied.", false) }
+        "link" => if a.starts_with("http") || a.starts_with("mailto:") { s.tell("open_link", obj([("url", text(a))])) } else if s.on() {
+            let p = a.replace("%20", " ").replace("/", "\\")
+            s.tell("open_path", obj([("path", text(if p.len() > 1 && p.byte(1) == 0x3A || p.starts_with("\\\\") { move p } else { "${js(s.meta, "project")}\\$p" }))]))
+        }
+        "path" => s.tell("open_path", obj([("path", text(a))]))
+        "file" => s.tell("open_file", obj([("path", text(a))]))
+        // The message box.
+        "send" => if !a.is_empty() { s.send_message(a, []) } else {
+            if s.pop.len() > 0 { let x = s.pop[s.pick].act.clone(); act(mut s, x, mut cmds); return }
+            let t = s.written("draft").trim().clone()
+            if t.is_empty() && s.shots.is_empty() || s.sending { return }
+            let shots = s.shots.clone()
+            let can = jb(s.boot, "has_key") && (s.on() || !s.project.is_empty())
+            if can { s.write("draft", ""); s.shots.clear(); s.keep_draft(id, ""); s.focus = "draft" }
+            s.send_message(t, shots)
+        }
+        "put" => {
+            let q = s.pop_query()
+            let t = s.written("draft")
+            let n = if q.starts_with("@") { t.len() - q.len() + 1 } else { 0 }
+            s.pop.clear()
+            s.write("draft", "${t[0..n]}$a")
+            s.focus = "draft"
+        }
+        "pop" => if s.pop.len() > 0 { let n = s.pop.len(); s.pick = if a == "down" { (s.pick + 1) % n } else { (s.pick + n - 1) % n } }
+        "recall" => {
+            let t = s.written("draft")
+            let mine: Vec<str> = []
+            for x in jl(s.early, "said") { if x.at_view(1) is .Some(y) { mine.push(y.as_str() ?? "") } }
+            for e in s.entries { if js(e, "type") == "user" && !jb(e, "auto") { mine.push(js(e, "text")) } }
+            if (t.is_empty() || s.recall >= 0) && s.recall + 1 < mine.len().to_i64() { s.recall += 1; s.write("draft", mine[mine.len() - 1 - s.recall.to_u64()]); s.focus = "draft" }
+        }
+        "attach" => s.call("choose", obj([("what", text("pictures")), ("title", text("Add pictures or files")), ("name", text(""))]), "add", "")
+        "unshot" => { let n = std.num.parse_u64(a) ?? 0; if n < s.shots.len() { let _ = s.shots.remove(n) ?? NIL } }
+        "take_back" => s.call("take_back", obj([("id", text(id)), ("at", num(std.num.parse_i64(a) ?? 0))]), "back_text", "")
+        "discard" => s.tell("take_back", obj([("id", text(id)), ("at", num(std.num.parse_i64(a) ?? 0))]))
+        "stop" => s.tell("stop", s.mine())
+        "wind" => s.tell("wind_down", obj([("id", text(id)), ("on", flag(a == "on"))]))
+        "compact" => { s.write("draft", ""); s.pop.clear(); s.tell("compact", s.mine()) }
+        "undo_last" => {
+            s.write("draft", ""); s.pop.clear()
+            let last = ""
+            for e in s.entries { if js(e, "type") == "user" && !jb(e, "auto") { last = js(e, "id") } }
+            if !last.is_empty() && !s.live().running { act(mut s, "back:$last", mut cmds); s.pages[CHAT].follow = true }
+        }
+        "mode" => if s.on() { s.change(id, obj([("mode", text(a))])) } else { s.mode = a.clone() }
+        "effort" => if s.on() { s.change(id, obj([("effort", text(a))])) } else { s.effort = a.clone() }
+        "model" => if s.on() { s.change(id, obj([("model", text(a))])) } else { s.model = a.clone() }
+        "next_mode" => { let m = s.mode_id(); let to = match m { "plan" => "ask", "ask" => "auto", _ => "plan" }; act(mut s, "mode:$to", mut cmds) }
+        "sleep" => {
+            if a == "off" { if s.on() { s.tell("set_away", obj([("id", text(id)), ("limit", NIL), ("goal", text(""))])) } else { s.asleep = NIL }; return }
+            let typed = s.val("amount").replace("$$", "").replace(",", ".").trim().clone()
+            let limit = if a == "own" { std.num.parse_f64(typed) ?? 0.0 } else { std.num.parse_f64(a) ?? 0.0 }
+            if a == "own" { if limit <= 0.0 { s.menu = move menu; return }; s.keep("amount", text(typed)) }
+            let goal = s.val("goal").trim().clone()
+            goal = goal.strip_prefix("until ") ?? goal.clone()
+            if s.on() { s.tell("set_away", obj([("id", text(id)), ("limit", real(limit)), ("goal", text(goal))])) } else { s.asleep = obj([("limit", real(limit)), ("goal", text(goal))]) }
+            s.fill("goal", "")
+            s.focus = "draft"
+        }
+        "slept" => s.tell("read_night", s.mine())
+        // The chat.
+        "back" => { s.back = a.clone(); s.ticks.clear(); s.data.remove("back"); s.stale = 2u8; if !a.is_empty() { s.want("back", "changes", obj([("id", text(id)), ("since", text(a)), ("turn", NIL)])) } }
+        "tick" => { if s.ticks.contains_str(a) { s.ticks.remove(a) } else { s.ticks.insert(a.clone(), true) }; s.stale = 2u8 }
+        "rewind" => {
+            let c = s.got("back")
+            let p: Vec<str> = []
+            for f in jl(c, "files") { if jv(f, "mixed") is .Null || s.ticks.contains_str(js(f, "path")) { p.push(js(f, "path")) } }
+            let files = a == "files"
+            s.call("rewind", obj([("id", text(id)), ("entry", text(s.back)), ("from", text(if files { js(c, "from") } else { "" })), ("now", text(if files { js(c, "now") } else { "" })), ("paths", if files { texts(p) } else { NIL })]), "rewound", obj([("entry", text(s.back)), ("files", flag(files))]).encode())
+        }
+        "fork" => s.call("fork_session", obj([("id", text(id)), ("turn", text(a))]), "forked", "")
+        "aside" => s.tell("set_aside", obj([("id", text(id)), ("call", text(a))]))
+        "undo_note" => s.call("undo_note", obj([("id", text(id)), ("entry", text(a))]), "undone", a)
+        "job" => { s.job = a.clone(); s.show_stage("jobs", "") }
+        "down" => { s.pages[CHAT].follow = true; s.pages[CHAT].settle() }
+        "zoom" => { s.zoom = a.clone(); s.need(a, 2400) }
+        "unzoom" => s.zoom = ""
+        "zoom_by" => if s.zoom_around.len() > 0 {
+            let at: i64 = -1
+            for i in 0..s.zoom_around.len() { if s.zoom_around[i] == s.zoom { at = i.to_i64() } }
+            let to = at + if a == "1" { 1 } else { 0 - 1 }
+            if at >= 0 && to >= 0 && to < s.zoom_around.len().to_i64() { s.zoom = s.zoom_around[to.to_u64()].clone(); let z = s.zoom.clone(); s.need(z, 2400) }
+        }
+        // Questions.
+        "answer" => if s.live().asks.len() > 0 {
+            let ask = js(s.live().asks[0], "id")
+            let note = s.val("note").trim().clone()
+            let allow = a != "no"
+            if a == "own" { let t = ""; for c in s.chosen { if !t.is_empty() { t.push(", ") }; t.push(c) }; if !t.is_empty() && !note.is_empty() { t.push(". ") }; t.push(note); note = move t }
+            s.tell("answer", obj([("id", text(id)), ("ask", text(ask)), ("answer", obj([("allow", flag(allow)), ("always", flag(a == "always")), ("note", text(note))]))]))
+            s.focus = "draft"
+        }
+        "choose" => if s.live().asks.len() > 0 {
+            let many = jb(jv(s.live().asks[0], "view"), "multiple")
+            if many { if s.chosen.contains(a) { s.chosen.retain({ x => x != a }) } else { s.chosen.push(a.clone()) } } else { s.chosen = [a.clone()]; act(mut s, "answer:own", mut cmds) }
+        }
+        "refuse" => { s.refusing = a != "off"; if s.refusing { s.focus = "note" } }
+        // Sessions.
+        "pin" => { let on = false; for m in s.sessions { if js(m, "id") == a { on = jb(m, "pinned") } }; s.change(a, obj([("pinned", flag(!on))])) }
+        "archive" => { let on = false; for m in s.sessions { if js(m, "id") == a { on = jb(m, "archived") } }; s.change(a, obj([("archived", flag(!on))])); if !on && id == a { s.go_home() } }
+        "archived" => s.ticks_flip("archived")
+        "rename" => { s.tab = "rename:$a"; for m in s.sessions { if js(m, "id") == a { s.fill("rename", js(m, "title")) } }; s.focus = "rename" }
+        "renamed" => { let t = s.val("rename").trim().clone(); if !t.is_empty() { s.change(a, obj([("title", text(t))])) }; s.tab = "" }
+        "unrename" => s.tab = ""
+        "export" => { let t = "conversation"; for m in s.sessions { if js(m, "id") == a { t = js(m, "title") } }; for c in ["\\", "/", ":", "*", "?", "\"", "<", ">", "|"] { t = t.replace(c, " ") }; s.call("choose", obj([("what", text("save")), ("title", text("Save the conversation")), ("name", text("${t.trim()}.md"))]), "save_as", a) }
+        "delete" => { s.data.insert("deleting", text(a)); s.data.remove("deleting_copy"); s.dialog = "delete"; for m in s.sessions { if js(m, "id") == a && jv(m, "copy").is_object() { s.want("deleting_copy", "copy_state", obj([("id", text(a))])) } } }
+        "delete_now" => { let gone = s.got("deleting").as_str() ?? ""; s.dialog = ""; s.call("delete_session", obj([("id", text(gone)), ("withCopy", flag(a == "copy"))]), "deleted", gone) }
+        "find_sessions" => s.fill("find", "")
+        // Dialogs.
+        "palette" => { s.dialog = "palette"; s.fill("palette", ""); s.pick = 0; s.focus = "palette" }
+        "settings" => { s.dialog = "settings"; if !a.is_empty() { s.section = a.clone() }; s.opened_dialog() }
+        "section" => { s.section = a.clone(); s.tab = ""; s.opened_dialog() }
+        "plans" => { s.over_all = "plans"; s.want("plans", "pro_plans", NIL); s.load_account(true) }
+        "release" => { s.dialog = "update"; s.pane_stale = true }
+        "close" => s.close_top()
+        "escape" => s.escape()
+        "larger" | "smaller" | "normal" => {
+            let all = [13.0f64, 14.0, 15.0, 17.0]
+            let now = jf(s.settings, "text_size")
+            let at: u64 = 1
+            for i in 0..4 { if all[i] == now { at = i } }
+            let to = if verb == "larger" { std.num.min(at + 1, 3) } else if verb == "smaller" { at.saturating_sub(1) } else { 1 }
+            s.set_setting("text_size", num(all[to].to_i64()))
+        }
+        // Settings.
+        "flip" => { let on = s.yes(a); s.set_setting(a, flag(!on)); if a == "web_search" || a == "paid_search" { s.section = s.section.clone() } }
+        "set" => { let n = a.find("=") ?? a.len(); if n < a.len() { s.set_setting(a[0..n], text(a[n + 1..a.len()].clone())) } }
+        "setn" => { let n = a.find("=") ?? a.len(); if n < a.len() { s.set_setting(a[0..n], num(std.num.parse_i64(a[n + 1..a.len()]) ?? 0)) } }
+        "copy_marked" => { for p in s.pages { let t = p.marked(); if !t.is_empty() { s.copy = .Some(move t) } } }
+        "paste" => s.paste = true
+        "quit" => s.call("busy", NIL, "close", "")
+        "quit_now" => { s.tell("quit", NIL); s.quit = true }
+        "freshen" => s.freshen()
+        "fetch" => { s.want(a, a, s.mine()) }
+        _ => s.act_more(verb, a, mut cmds)
+    }
+}
+
+pub fn State.ticks_flip(mut s: State, key: str) { if s.open.contains_str(key) { let _ = s.open.remove(key) } else { let _ = s.open.insert(key.clone(), true) } }
+
+pub fn State.close_top(mut s: State) {
+    if !s.zoom.is_empty() { s.zoom = "" } else if !s.over_all.is_empty() { s.over_all = "" } else { s.dialog = ""; s.focus = "draft" }
+}
+
+pub fn State.escape(mut s: State) {
+    if !s.menu.is_empty() { s.menu = ""; return }
+    if !s.zoom.is_empty() || !s.over_all.is_empty() || !s.dialog.is_empty() { s.close_top(); return }
+    if s.pop.len() > 0 { s.pop.clear(); return }
+    if s.refusing { s.refusing = false; return }
+    if s.tab.starts_with("rename:") { s.tab = ""; return }
+    if s.live().running {
+        if s.now - s.esc < 900 { s.tell("stop", s.mine()) } else { s.say("Press Esc again to stop the agent.", false) }
+        s.esc = s.now
+    }
+}

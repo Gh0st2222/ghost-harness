@@ -1,0 +1,903 @@
+/// The pane beside the chat: changes, GitHub, the browser, windows, terminals, background commands and pictures.
+namespace ghost_ui
+
+pub struct Tab { id: str, name: str, lit: bool, n: u64 }
+
+fn State.tabs(s: State) -> Vec<Tab> {
+    let l = s.live()
+    let files: Map<str, bool> = Map.new()
+    for f in jt(s.early, "files") { files.insert(f.clone(), true) }
+    let seen = jn(s.early, "pictures") > 0
+    for e in s.entries { if js(e, "type") == "turn" { for f in jl(e, "files") { files.insert(js(f, "path"), true) } } else if jn(e, "images") > 0 { seen = true } }
+    let web = l.active.any({ a => a.name == "browser" })
+    let git = jv(s.got("repo"), "repo").is_object()
+    let busy = l.jobs.any({ j => jb(j, "running") || jn(j, "left") > 0 })
+    let out: Vec<Tab> = [Tab { id: "changes", name: "Changes", lit: false, n: files.len() }]
+    if git || s.stage == "github" { out.push(Tab { id: "github", name: "GitHub", lit: false, n: 0 }) }
+    out.push(Tab { id: "browser", name: "Browser", lit: web, n: 0 })
+    out.push(Tab { id: "screen", name: "Window", lit: !l.app.is_empty() && l.running || l.windows.len() > 0, n: 0 })
+    out.push(Tab { id: "terminal", name: "Terminal", lit: false, n: 0 })
+    if seen || s.stage == "gallery" { out.push(Tab { id: "gallery", name: "Gallery", lit: false, n: 0 }) }
+    if l.jobs.len() > 0 || s.stage == "jobs" { out.push(Tab { id: "jobs", name: "Background", lit: busy, n: 0 }) }
+    move out
+}
+
+pub fn stage(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let (w, tabs) = (s.stage_px(), s.tabs())
+    let edge = v.style(ui.Style { bg: .Some(color(k, .Line)), hover_bg: .Some(color(k, .Light)) })
+    if s.w >= 1000.0 {
+        v.rect("grip", ui.Box { style: edge, w: .Fixed(3.0), h: .Fill })
+        v.on_input(|move e| match move e.kind { .Down { .. } => .Take, .Move => .Send(.Size { what: "stage", x: e.rect.x + e.x, ends: false }), .Up { .. } => .Send(.Size { what: "stage", x: e.rect.x + e.x, ends: true }), _ => .Pass })
+        v.cursor(.ResizeEW)
+    }
+    let st = ground(mut v, k, .Side)
+    v.col("stage", ui.Box { style: st, w: .Fixed(w - if s.w >= 1000.0 { 3.0 } else { 0.0 }), h: .Fill }) { v =>
+        v.row("tabs", ui.Box { h: .Fixed(HEAD), align: .Center, gap: 1.0, pad: ui.Insets { left: 8.0, right: 8.0 } }) { v =>
+            let tight = w < 92.0 * tabs.len().to_f32() + 40.0
+            for t in tabs {
+                let on = s.stage == t.id
+                let st = live(mut v, k, on)
+                v.row(t.id, ui.Box { style: st, w: .Hug, h: .Fixed(30.0), align: .Center, gap: 5.0, pad: ui.Insets.xy(if tight { 6.0 } else { 9.0 }, 0.0) }) { v =>
+                    v.on_click(.Do("stage_on:${t.id}"))
+                    word(mut v, k, "n", if tight && !on && t.id == "jobs" { "Jobs" } else { t.name }, .Ui, if tight { k.small() - 0.5 } else { k.small() + 0.5 }, if on { .Text } else { .Soft })
+                    if t.n > 0 && !tight { word(mut v, k, "c", "${t.n}", .Ui, k.small() - 0.5, .Faint) }
+                    if t.lit { dot(mut v, k, "l", .Light) }
+                }
+                v.cursor(.Pointer)
+            }
+            air(mut v, "a")
+            sign(mut v, k, "x", "close", false, "stage:${s.stage}")
+        }
+        rule(mut v, k, "line")
+        match s.stage {
+            "changes" => changes(s, mut v, w)
+            "github" => hub(s, mut v)
+            "browser" => browser(s, mut v, w)
+            "screen" => screen(s, mut v, w)
+            "terminal" => terminal(s, mut v, w)
+            "jobs" => jobs(s, mut v, w)
+            _ => sheet(s, mut v, w)
+        }
+    }
+}
+
+/// The page of the pane: it takes what is left of the height.
+fn sheet(s: State, mut v: ui.View<Msg>, w: f32) {
+    v.col("sheet", ui.Box { h: .Fill, pad: ui.Insets { left: 10.0 } }) { v => paper(s, mut v, PANE, "page", w - 16.0, s.pages[PANE].h) }
+}
+fn nothing(mut v: ui.View<Msg>, k: Look, head: str, t: str) {
+    v.col("nothing", ui.Box { h: .Hug, gap: 7.0, align: .Center, pad: ui.Insets { left: 34.0, right: 34.0, top: 70.0 } }) { v =>
+        if !head.is_empty() { word(mut v, k, "h", head, .UiBold, k.ui(), .Text) }
+        let st = v.style(ui.Style { font: ui.Font.aligned(k.small() + 0.5, slot(k, .Ui), .Center), color: .Some(color(k, .Faint)) })
+        v.text_box("t", t, .Fill, .Hug, st)
+    }
+}
+
+// ---- Changes ----
+
+/// The part of the patch for each file.
+pub fn patches(patch: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let (name, now) = ("", "")
+    for l in patch.split("\n") {
+        if l.starts_with("diff --git ") { if !name.is_empty() { out.push((move name, move now)) }; now = ""; let n = l.find(" b/") ?? 0; name = l[std.num.min(n + 3, l.len())..l.len()].trim().clone() }
+        if l.starts_with("+++ b/") { name = l[6..l.len()].trim().clone() }
+        now.push(l); now.push("\n")
+    }
+    if !name.is_empty() { out.push((move name, move now)) }
+    move out
+}
+fn patch_of(all: Vec<(str, str)>, file: str) -> str { for p in all { if p.0 == file { return p.1.clone() } }; "" }
+/// The state of a file after its changes, by which a look at it is remembered.
+fn state_of(patch: str) -> str { for l in patch.split("\n") { if l.starts_with("index ") { return first_word(l[6..l.len()].clone()) } }; "-${patch.len()}" }
+fn State.noted(s: State) -> Vec<std.json.Value> { jl(jv(s.prefs, "notes"), s.id()) }
+fn State.keep_notes(mut s: State, l: Vec<std.json.Value>) { let all = jv(s.prefs, "notes"); if !all.is_object() { all = std.json.object().finish() }; if l.is_empty() { drop_in(mut all, s.id()) } else { put_in(mut all, s.id(), list(l)) }; s.keep("notes", all); s.pane_stale = true }
+fn State.was_seen(s: State, file: str, state: str) -> u8 { let x = js(jv(jv(s.prefs, "viewed"), s.id()), file); if x.is_empty() { 0u8 } else if x == state { 2u8 } else { 1u8 } }
+fn State.file_open(s: State, file: str, many: u64, seen: bool) -> bool { let x = js(s.got("open_files"), file); if x.is_empty() { many <= 6 && !seen } else { x == "y" } }
+pub fn pictured(f: str) -> bool { let n = f.lower(); n.ends_with(".png") || n.ends_with(".jpg") || n.ends_with(".jpeg") || n.ends_with(".gif") || n.ends_with(".webp") || n.ends_with(".bmp") }
+
+fn changes(s: State, mut v: ui.View<Msg>, w: f32) {
+    let k = s.k
+    let c = s.got("changes")
+    let files = jl(c, "files")
+    let last = s.last_turn()
+    if last.is_empty() { last = "none" }
+    v.row("top", ui.Box { h: .Fixed(40.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(10.0, 0.0) }) { v =>
+        choices(mut v, k, "which", [("", "Whole session"), (if s.stage_turn.is_empty() { last.clone() } else { s.stage_turn.clone() }, if !s.stage_turn.is_empty() && s.stage_turn != last { "Earlier turn" } else { "Last turn" })], s.stage_turn, "turn_of")
+        air(mut v, "a")
+        let (added, removed): (i64, i64) = (0, 0)
+        for f in files { added += ji(f, "added"); removed += ji(f, "removed") }
+        if s.sure == "*" {
+            let clean: u64 = 0
+            for f in files { if jv(f, "mixed") is .Null { clean += 1 } }
+            button(mut v, k, "yes", if clean < files.len() { "Undo $clean, keep ${files.len() - clean} with other work" } else { "Undo $clean" }, .Danger, true, "restore:*")
+            button(mut v, k, "no", "Keep", .Quiet, true, "sure")
+        } else if files.len() > 0 {
+            word(mut v, k, "p", "+$added", .Mono, k.small(), .Add); word(mut v, k, "m", "−$removed", .Mono, k.small(), .Del)
+            button(mut v, k, "all", if s.any_open() { "Close all" } else { "Open all" }, .Quiet, true, "open_all")
+            if !s.live().running { press(mut v, k, "undo", "undo", if w > 560.0 { "Undo all" } else { "" }, .Quiet, true, .Do("sure:*")) }
+        }
+    }
+    if files.len() > 8 { v.col("find", ui.Box { h: .Hug, pad: ui.Insets { left: 10.0, right: 10.0, bottom: 6.0 } }) { v => field(s, mut v, "find_file", "find_file", "Find a file", .Fill, "") } }
+    if c is .Null { nothing(mut v, k, "", if s.got("changes!") is .Str { value } { value.clone() } else { "Looking at the files" }) } else { sheet(s, mut v, w) }
+    let draft = s.got("note_draft")
+    if draft.is_object() {
+        v.col("comment", ui.Box { gap: 7.0, pad: ui.Insets.all(10.0) }) { v =>
+            note(mut v, k, "on", "${js(draft, "file")}${if ji(draft, "line") > 0 { ", ${if jb(draft, "old") { "removed line" } else { "line" }} ${ji(draft, "line")}" } else { "" }}")
+            v.row("r", ui.Box { gap: 8.0 }) { v => field(s, mut v, "comment", "comment", "What should change here?", .Fill, "note_save"); button(mut v, k, "ok", "Add comment", .Main, s.val("comment").trim().len() > 0, "note_save"); button(mut v, k, "no", "Cancel", .Quiet, true, "note_off") }
+        }
+    }
+    let notes = s.noted()
+    if notes.len() > 0 {
+        v.row("notes", ui.Box { h: .Fixed(42.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0) }) { v => caption(mut v, k, "n", many(notes.len(), "comment", "comments"), .Text); air(mut v, "a"); button(mut v, k, "d", "Discard", .Quiet, true, "notes_drop"); button(mut v, k, "s", "Send to Ghost", .Main, !s.sending, "notes_send") }
+    }
+    commit(s, mut v)
+}
+fn State.last_turn(s: State) -> str { let t = js(s.early, "turn"); for e in s.entries { if js(e, "type") == "turn" && jn(e, "files") > 0 { t = js(e, "id") } }; move t }
+fn State.any_open(s: State) -> bool {
+    let c = s.got("changes")
+    let files = jl(c, "files")
+    for f in files { let p = js(f, "path"); let st = js(s.got("file_states"), p); if s.file_open(p, files.len(), s.was_seen(p, st) == 2u8) { return true } }
+    false
+}
+
+fn lay_changes(mut s: State, mut g: Widths, mut p: Pen) {
+    let k = s.k
+    let c = s.got("changes")
+    let all = patches(js(c, "patch"))
+    let files = jl(c, "files")
+    let notes = s.noted()
+    let states = std.json.object()
+    for f in files { let n = js(f, "path"); states.push(n, text(state_of(patch_of(all, n)))) }
+    s.data.insert("file_states", states.finish())
+    let q = s.val("find_file").trim().lower()
+    for n in gaps(c) { p.gap(6.0); p.write(mut g, [Span { text: n.clone(), face: .Ui, size: k.small(), ink: .Warn }], 2.0, p.w - 8.0, 20.0, .Clear, 0.0, 0.0) }
+    if files.is_empty() {
+        p.gap(60.0)
+        p.write(mut g, [Span { text: "No changes yet", face: .UiBold, size: k.ui() }], 24.0, p.w - 48.0, 24.0, .Clear, 0.0, 0.0)
+        p.write(mut g, [Span { text: "Files that Ghost adds or edits ${if s.stage_turn.is_empty() { "in this session" } else { "in this turn" }} appear here. You can comment on single lines, take changes back and commit them.", face: .Ui, size: k.small() + 0.5, ink: .Faint }], 24.0, p.w - 48.0, 20.0, .Clear, 0.0, 0.0)
+    }
+    // Comments on files that are no longer among the changes.
+    for n in notes { let f = js(n, "file"); if !files.any({ x => js(x, "path") == f }) { lay_note(mut g, mut p, k, n, "$f  ") } }
+    let order: Vec<u64> = []
+    for i in 0..files.len() { order.push(i) }
+    let dirs = files.len() > 8
+    if dirs { order.sort_by({ a, b => (js(files[a], "path")).cmp(js(files[b], "path")) }) }
+    let dir = "?"
+    let shown: u64 = 0
+    for i in order {
+        let f = files[i]
+        let path = js(f, "path")
+        if !q.is_empty() && !path.lower().contains(q) { continue }
+        shown += 1
+        let n = path.rfind("/") ?? 0
+        let (folder, name) = if n > 0 { (path[0..n + 1].clone(), path[n + 1..path.len()].clone()) } else { ("", path.clone()) }
+        if dirs && folder != dir {
+            p.gap(6.0)
+            p.put(Line { h: 24.0, join: .Skip, segs: [Seg { x: 2.0, text: g.cut(if folder.is_empty() { "Project folder" } else { folder }, .Mono, k.small(), p.w - 20.0), face: .Mono, size: k.small(), ink: .Faint }] })
+            dir = folder.clone()
+        }
+        let patch = patch_of(all, path)
+        let seen = s.was_seen(path, state_of(patch))
+        let open = s.file_open(path, files.len(), seen == 2u8)
+        p.gap(4.0)
+        head_of(s, mut g, mut p, f, if dirs { "" } else { folder }, name, open, seen, notes)
+        if s.sure == path {
+            let x = 26.0
+            p.put(Line { h: 36.0, ground: .Raise, right: p.w, join: .Skip, segs: [Seg { x, text: if jv(f, "mixed") is .Null { "Undo its changes" } else { "Undo everything in it" }, face: .Ui, size: k.small(), kind: .Button, w: 170.0, h: 26.0, act: "restore:$path" }, Seg { x: x + 180.0, text: "Keep", face: .Ui, size: k.small(), kind: .Button, w: 60.0, h: 26.0, act: "sure" }] })
+        }
+        let mixed = js(f, "mixed")
+        if !mixed.is_empty() && open { p.write(mut g, [Span { text: "$mixed. Undo takes that back as well.", face: .Ui, size: k.small(), ink: .Warn }], 26.0, p.w - 34.0, 20.0, .Clear, 0.0, 0.0) }
+        if !open { continue }
+        if pictured(path) && js(f, "kind") != "deleted" {
+            let src = "${js(s.meta, "project")}\\${path.replace("/", "\\")}"
+            p.gap(6.0)
+            p.put(Line { h: 190.0, join: .Skip, segs: [Seg { x: 26.0, text: src.clone(), kind: .Picture, w: std.num.min(p.w - 40.0, 420.0), h: 180.0, act: "zoom:$src" }] })
+            continue
+        }
+        for n in notes { if js(n, "file") == path && ji(n, "line") == 0 { lay_note(mut g, mut p, k, n, "") } }
+        if patch.contains("\n@@") { lay_patch(s, mut g, mut p, path, patch, notes) } else { p.put(Line { h: 26.0, join: .Skip, segs: [Seg { x: 26.0, text: if patch.contains("Binary") { "Binary file" } else { "No text to show" }, face: .Ui, size: k.small(), ink: .Faint }] }) }
+    }
+    if files.len() > 0 && shown == 0 { p.gap(20.0); p.say(mut g, "No file has that in its name.", .Ui, k.small(), .Faint) }
+    p.gap(20.0)
+}
+
+fn head_of(s: State, mut g: Widths, mut p: Pen, f: std.json.Value, folder: str, name: str, open: bool, seen: u8, notes: Vec<std.json.Value>) {
+    let k = s.k
+    let path = js(f, "path")
+    let size = k.fs * 0.9
+    let segs: Vec<Seg> = [Seg { x: 5.0, text: if open { "down" } else { "right" }, kind: .Icon, w: 12.0, ink: .Faint }]
+    let right = p.w - 20.0
+    segs.push(Seg { x: right, text: if seen == 2u8 { "check" } else { "eye" }, kind: .Icon, w: 14.0, ink: if seen == 2u8 { .Add } else { .Faint }, act: "view:$path" })
+    right = right - 24.0
+    if js(f, "kind") != "deleted" { segs.push(Seg { x: right, text: "open", kind: .Icon, w: 14.0, ink: .Faint, act: "open_in:$path" }); right = right - 24.0 }
+    if !s.live().running { segs.push(Seg { x: right, text: "undo", kind: .Icon, w: 14.0, ink: .Faint, act: "sure:$path" }); right = right - 24.0 }
+    segs.push(Seg { x: right, text: "comment", kind: .Icon, w: 14.0, ink: .Faint, act: "comment:0:new:$path:" })
+    right = right - 10.0
+    for x in [("−${ji(f, "removed")}", ji(f, "removed"), Ink.Del), ("+${ji(f, "added")}", ji(f, "added"), Ink.Add)] { if x.1 > 0 { let w = g.text(x.0, .Mono, k.small()); right = right - w; segs.push(Seg { x: right, text: x.0.clone(), face: .Mono, size: k.small(), ink: x.2 }); right = right - 8.0 } }
+    let more = ""
+    let kind = js(f, "kind")
+    if kind != "modified" { more.push(if kind == "added" { "new" } else { kind }) }
+    if seen == 1u8 { more.push(if more.is_empty() { "changed since you viewed it" } else { ", changed since you viewed it" }) }
+    let said: u64 = 0
+    for n in notes { if js(n, "file") == path { said += 1 } }
+    if said > 0 { if !more.is_empty() { more.push(", ") }; more.push(many(said, "comment", "comments")) }
+    let x: f32 = 24.0
+    let room = right - x - if more.is_empty() { 8.0 } else { std.num.min(g.text(more, .Ui, k.small()) + 20.0, 190.0) }
+    let fw = g.text(folder, .Mono, size)
+    let nw = g.text(name, .Mono, size)
+    if !folder.is_empty() && fw + nw < room { segs.push(Seg { x, text: folder.clone(), face: .Mono, size, ink: .Faint }); x += fw }
+    let t = g.cut(name, .Mono, size, std.num.max(room, 40.0))
+    segs.push(Seg { x, text: t.clone(), face: .Mono, size, ink: if seen == 2u8 { .Soft } else { .Text } })
+    x += g.text(t, .Mono, size) + 10.0
+    if !more.is_empty() && right - x > 30.0 { segs.push(Seg { x, text: g.cut(more, .Ui, k.small(), right - x), face: .Ui, size: k.small(), ink: .LightText }) }
+    p.put(Line { h: 32.0, ground: .Raise, right: p.w, act: "file_flip:$path", join: .Skip, segs: move segs })
+}
+
+fn lay_note(mut g: Widths, mut p: Pen, k: Look, n: std.json.Value, before: str) {
+    let id = js(n, "id")
+    let first = true
+    for segs in move flow([Span { text: "$before${js(n, "text")}", face: .Ui, size: k.ui() }], mut g, 32.0, p.w - 96.0) {
+        if first { segs.push(Seg { x: p.w - 50.0, text: "pencil", kind: .Icon, w: 13.0, ink: .Faint, act: "note_edit:$id" }); segs.push(Seg { x: p.w - 24.0, text: "close", kind: .Icon, w: 13.0, ink: .Faint, act: "note_drop:$id" }) }
+        p.put(Line { h: 24.0, ground: .Wash, left: 20.0, right: p.w, join: if first { .Line } else { .Space }, segs: move segs })
+        first = false
+    }
+}
+
+/// The words that differ between a removed line and the one that took its place: where the same beginning ends, and the same end begins.
+pub fn differ(a: str, b: str) -> Option<(u64, u64, u64, u64)> {
+    let most = std.num.min(a.len(), b.len())
+    let n: u64 = 0
+    while n < most && a.byte(n) == b.byte(n) { n += 1 }
+    while n > 0 && !(a.is_char_boundary(n) && b.is_char_boundary(n) && (n == a.len() || n == b.len() || ends_word(a.byte(n)) || ends_word(a.byte(n - 1)) || ends_word(b.byte(n)))) { n = n - 1 }
+    let m: u64 = 0
+    while m < most - n && a.byte(a.len() - 1 - m) == b.byte(b.len() - 1 - m) { m += 1 }
+    while m > 0 && !(a.is_char_boundary(a.len() - m) && b.is_char_boundary(b.len() - m) && (ends_word(a.byte(a.len() - m)) || a.len() == m || ends_word(a.byte(a.len() - m - 1)))) { m = m - 1 }
+    // Lines that share little are simply two lines.
+    if (n + m) * 3 < most || n + m == a.len() && n + m == b.len() { return .None }
+    .Some((n, a.len() - m, n, b.len() - m))
+}
+/// The same words, with the letters between two places marked.
+fn marked(l: Vec<Span>, from: u64, to: u64, bg: Ink) -> Vec<Span> {
+    let out: Vec<Span> = []
+    let at: u64 = 0
+    for x in l {
+        let end = at + x.text.len()
+        let (a, b) = (std.num.clamp(from, at, end) - at, std.num.clamp(to, at, end) - at)
+        if a >= b { out.push(twin(x, 0, x.text.len(), x.bg)) } else {
+            if a > 0 { out.push(twin(x, 0, a, x.bg)) }
+            out.push(twin(x, a, b, bg))
+            if b < x.text.len() { out.push(twin(x, b, x.text.len(), x.bg)) }
+        }
+        at = end
+    }
+    move out
+}
+fn twin(a: Span, from: u64, to: u64, bg: Ink) -> Span { Span { text: a.text[from..to].clone(), face: a.face, size: a.size, ink: a.ink, act: a.act.clone(), bg } }
+
+struct Row { kind: u8, a: i64, b: i64, text: str, gap: u64 = 0, hides: i64 = 0 }
+
+/// The lines of a file's changes, with those between that were asked for.
+fn rows_of(patch: str, whole: Option<Vec<str>>, wanted: std.json.Value) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let (a, b, n, calm): (i64, i64, u64, u64) = (0, 0, 0, 0)
+    for l in patch.split("\n") {
+        if l.starts_with("@@ ") {
+            let old = l.find("-") ?? 0
+            let new = l.find(" +") ?? 0
+            let to = leading(l[new + 2..l.len()]) + if l.contains(",0 @@") { 1 } else { 0 }
+            if b == 0 { a = 1; b = 1 }
+            between_rows(mut out, whole, wanted, n, a, b, to)
+            n += 1
+            a = leading(l[old + 1..l.len()]) + if l[old..new].contains(",0") && !l[old..new].contains(",0 ") && l[old..new].ends_with(",0") { 1 } else { 0 }
+            b = to
+        } else if b == 0 || l.is_empty() || l.starts_with("\\") { if l.starts_with("\\") { calm = 0 } } else {
+            let t = l[1..l.len()].clone()
+            match l.byte(0) {
+                0x2B => { out.push(Row { kind: 1u8, a: 0, b, text: move t }); b += 1; calm = 0 }
+                0x2D => { out.push(Row { kind: 2u8, a, b: 0, text: move t }); a += 1; calm = 0 }
+                _ => { out.push(Row { kind: 0u8, a, b, text: move t }); a += 1; b += 1; calm += 1 }
+            }
+        }
+    }
+    // Fewer than three unchanged lines at the end mean that the file ends there.
+    if calm > 2 { let to = if whole is .Some(l) { l.len().to_i64() + 1 } else { -1 }; between_rows(mut out, whole, wanted, n, a, b, to) }
+    move out
+}
+fn between_rows(mut out: Vec<Row>, whole: Option<Vec<str>>, wanted: std.json.Value, n: u64, a: i64, b: i64, to: i64) {
+    if to >= 0 && to <= b { return }
+    let ask = if whole is .Some(_) { ji(wanted, "$n") } else { 0 }
+    let end = if to < 0 { b } else { to }
+    let head = if b == 1 { b } else { std.num.min(end, b + ask) }
+    let tail = if to < 0 { -1 } else { std.num.max(head, end - ask) }
+    if whole is .Some(l) { for i in b..head { out.push(Row { kind: 0u8, a: i + a - b, b: i, text: if i.to_u64() <= l.len() { l[i.to_u64() - 1].clone() } else { "" } }) } }
+    if tail < 0 || tail > head { out.push(Row { kind: 3u8, a: 0, b: 0, text: "", gap: n, hides: if tail < 0 { -1 } else { tail - head } }) }
+    if whole is .Some(l) { if tail >= 0 { for i in tail..end { out.push(Row { kind: 0u8, a: i + a - b, b: i, text: if i.to_u64() <= l.len() { l[i.to_u64() - 1].clone() } else { "" } }) } } }
+}
+
+fn lay_patch(s: State, mut g: Widths, mut p: Pen, file: str, patch: str, notes: Vec<std.json.Value>) {
+    let k = s.k
+    let size = k.fs * 0.86
+    let h = std.f32.round(size * 1.5)
+    let w = p.w
+    let num_w = g.of(0x30u32, .Mono, size) * 4.0 + 14.0
+    let blob = s.got("blob:$file")
+    let whole: Option<Vec<str>> = .None
+    if blob is .Str { value } { let l: Vec<str> = []; for x in value.split("\n") { l.push(x.strip_suffix("\r") ?? x.clone()) }; if l.len() > 0 && l[l.len() - 1].is_empty() { l.truncate(l.len() - 1) }; whole = .Some(move l) }
+    let rows = rows_of(patch, whole, s.got("gaps:$file"))
+    let most: u64 = if s.open.contains_str("all:$file") { 1_000_000 } else { 400 }
+    let was = syntax.start(language_of(file))
+    let now = syntax.start(language_of(file))
+    let i: u64 = 0
+    while i < std.num.min(rows.len(), most) {
+        // A run of removed lines and the added ones after it are compared line by line.
+        let r = rows[i]
+        if r.kind == 3u8 {
+            was = syntax.start(language_of(file)); now = syntax.start(language_of(file))
+            p.put(Line { h: 24.0, ground: .Raise, left: 0.0, right: w, join: .Skip, act: "more_lines:${r.gap}:${r.hides}:$file", segs: [Seg { x: num_w + 16.0, text: if r.hides < 0 { "Show what follows" } else { many(r.hides.to_u64(), "unchanged line", "unchanged lines") }, face: .Ui, size: k.small(), ink: .Faint }] })
+            i += 1
+            continue
+        }
+        let t = tabs(r.text)
+        let long = t.len() > 2400
+        if long { t = t[0..t.floor_char_boundary(600)].clone() }
+        let c = if r.kind == 2u8 { coloured(mut was, t, size) } else { if r.kind == 0u8 { let _ = coloured(mut was, t, size) }; coloured(mut now, t, size) }
+        if r.kind != 0u8 && !long {
+            let (from, mid, end) = run_of(rows, i)
+            let pair = if r.kind == 2u8 { mid + (i - from) } else { from + (i - mid) }
+            if mid > from && end > mid && (if r.kind == 2u8 { pair < end } else { pair < mid }) {
+                let other = tabs(rows[pair].text)
+                if (if r.kind == 2u8 { differ(t, other) } else { differ(other, t) }) is .Some(d) { c = if r.kind == 2u8 { marked(c, d.0, d.1, .DelMark) } else { marked(c, d.2, d.3, .AddMark) } }
+            }
+        }
+        let ground: Ink = if r.kind == 1u8 { .AddWash } else if r.kind == 2u8 { .DelWash } else { .Clear }
+        let at = if r.kind == 2u8 { r.a } else { r.b }
+        let first = true
+        for segs in move flow(c, mut g, num_w + 16.0, std.num.max(w - num_w - 22.0, 60.0)) {
+            if first {
+                segs.insert(0, Seg { x: 4.0, text: "$at", kind: .Mute, face: .Mono, size: size * 0.92, ink: .Faint }) ?? {}
+                if r.kind != 0u8 { segs.insert(1, Seg { x: num_w, text: if r.kind == 1u8 { "+" } else { "−" }, kind: .Mute, face: .Mono, size, ink: if r.kind == 1u8 { .Add } else { .Del } }) ?? {} }
+            }
+            p.put(Line { h, ground, left: 0.0, right: w, join: if first { .Line } else { .Nothing }, act: "comment:$at:${if r.kind == 2u8 { "old" } else { "new" }}:$file:${r.text}", segs: move segs })
+            first = false
+        }
+        if long { p.put(Line { h, ground, right: w, join: .Skip, segs: [Seg { x: num_w + 16.0, text: "${r.text.len() - t.len()} more characters", face: .Ui, size: k.small(), ink: .Faint }] }) }
+        for n in notes { if js(n, "file") == file && ji(n, "line") == at && at > 0 && jb(n, "old") == (r.kind == 2u8) { lay_note(mut g, mut p, k, n, if js(n, "code") == r.text { "" } else { "On a line that has changed since: " }) } }
+        i += 1
+    }
+    if rows.len() > most { p.put(Line { h: 28.0, join: .Skip, act: "flag:all:$file", segs: [Seg { x: num_w + 16.0, text: "Show ${rows.len() - most} more lines", face: .Ui, size: k.small(), ink: .LightText }] }) }
+}
+fn tabs(t: str) -> str { let x = t.strip_suffix("\r") ?? t.clone(); x.replace("\t", "    ") }
+/// The run of removed and added lines a line belongs to: its start, where the added ones begin, its end.
+fn run_of(rows: Vec<Row>, i: u64) -> (u64, u64, u64) {
+    let from = i
+    if rows[i].kind == 1u8 { while from > 0 && rows[from - 1].kind == 1u8 { from = from - 1 } }
+    while from > 0 && rows[from - 1].kind == 2u8 { from = from - 1 }
+    let mid = from
+    while mid < rows.len() && rows[mid].kind == 2u8 { mid += 1 }
+    let end = mid
+    while end < rows.len() && rows[end].kind == 1u8 { end += 1 }
+    (from, mid, end)
+}
+
+// ---- Commit, push, merge ----
+
+fn State.upload(s: State) -> std.json.Value { let h = home_of(s.meta).lower(); for u in s.uploads { if js(u, "project").lower() == h { return u.clone() } }; .Null }
+fn State.chosen_files(s: State) -> Vec<str> {
+    let (out, own): (Vec<str>, std.json.Value) = ([], s.got("own"))
+    for f in jl(jv(s.got("repo"), "repo"), "files") {
+        let p = js(f, "path")
+        // Files of this session are ticked, unless they also hold somebody else's work.
+        let on = own.get_view(p) is .Some(x) && x is .Null
+        if s.picks.contains_str(p) != on { out.push(move p) }
+    }
+    move out
+}
+
+fn commit(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let all = s.got("repo")
+    let (repo, copy) = (jv(all, "repo"), jv(all, "copy"))
+    if !repo.is_object() { return }
+    let running = s.live().running
+    let files = jl(repo, "files")
+    let up = s.upload()
+    let (ahead, behind, remote) = (ji(repo, "ahead"), ji(repo, "behind"), js(repo, "remote"))
+    let target = if js(copy, "target").is_empty() { "the project" } else { js(copy, "target") }
+    let st = v.style(ui.Style { bg: .Some(color(k, .Side)) })
+    rule(mut v, k, "over")
+    v.col("git", ui.Box { style: st, gap: 8.0, pad: ui.Insets.all(10.0) }) { v =>
+        match s.card {
+            "commit" => {
+                let own = s.got("own")
+                let chosen = s.chosen_files()
+                let (rest, more) = (files.len().saturating_sub(own.len()), s.open.contains_str("more_files") || own.len() == 0)
+                v.scroll("files", ui.Box { h: .Hug, max_h: 190.0, gap: 2.0 }) { v =>
+                    for i in 0..files.len() {
+                        let p = js(files[i], "path")
+                        let mine = own.get_view(p) is .Some(_)
+                        if !mine && !more { continue }
+                        let on = chosen.contains(p)
+                        let st = live(mut v, k, false)
+                        v.row_ix(i, ui.Box { style: st, h: .Fixed(25.0), align: .Center, gap: 9.0, pad: ui.Insets.xy(4.0, 0.0) }) { v =>
+                            v.on_click(.Do("pick_file:$p"))
+                            tick(mut v, k, on)
+                            word(mut v, k, "p", s.g.cut(p, .Mono, k.small(), s.stage_px() - 200.0), .Mono, k.small(), if on { .Text } else { .Soft })
+                            let why = js(own, p)
+                            word(mut v, k, "w", s.g.cut(if !why.is_empty() { why } else if !mine { "not from this session" } else if jb(files[i], "new") { "new" } else { "" }, .Ui, k.small(), 150.0), .Ui, k.small(), .Faint)
+                        }
+                        v.cursor(.Pointer)
+                    }
+                    if files.is_empty() { note(mut v, k, "none", "Nothing is left to commit.") }
+                }
+                if rest > 0 && !more { link(mut v, k, "more", "${many(rest, "other changed file stays", "other changed files stay")} uncommitted", "flag:more_files") }
+                v.stack("write", ui.Box { h: .Fixed(74.0) }) { v => area(s, mut v, "message", "Commit message") }
+                v.row("acts", ui.Box { gap: 8.0, align: .Center }) { v =>
+                    button(mut v, k, "ok", if s.asking("git") { "Committing" } else { "Commit ${many(chosen.len(), "file", "files")}" }, .Main, s.written("message").trim().len() > 0 && chosen.len() > 0 && !running && !s.asking("git"), "commit")
+                    button(mut v, k, "w", if s.asking("message") { "Writing" } else { "Write it for me" }, .Plain, chosen.len() > 0 && !s.asking("message"), "write_commit")
+                    air(mut v, "a")
+                    button(mut v, k, "no", "Cancel", .Quiet, true, "card")
+                }
+                wait(s, mut v)
+            }
+            "push" => {
+                words(mut v, k, "q", "Push ${many(ahead.to_u64(), "commit", "commits")} from ${js(repo, "branch")} to ${if js(repo, "upstream").is_empty() { remote.clone() } else { js(repo, "upstream") }}? Others with access to it can see ${if ahead == 1 { "it" } else { "them" }} then.", .Ui, k.ui(), .Text)
+                v.row("acts", ui.Box { gap: 8.0 }) { v => button(mut v, k, "ok", if s.asking("git") { "Pushing" } else { "Push" }, .Main, !s.asking("git"), "push"); button(mut v, k, "no", "Cancel", .Quiet, true, "card") }
+                if !copy.is_object() && !up.is_object() { auto_push(s, mut v, remote, false) }
+            }
+            "auto" => { auto_push(s, mut v, remote, false); v.row("acts", ui.Box { gap: 8.0 }) { v => if ahead > 0 && js(up, "who") == "agent" && ji(up, "next") == 0 { button(mut v, k, "as", "Push $ahead as they are…", .Quiet, true, "card:push") }; air(mut v, "a"); button(mut v, k, "no", "Close", .Quiet, true, "card") } }
+            "merge" => {
+                words(mut v, k, "q", "Merge ${many(ji(copy, "ahead").to_u64(), "commit", "commits")} into $target? This changes the files in ${base(home_of(s.meta))}.", .Ui, k.ui(), .Text)
+                v.row("acts", ui.Box { gap: 8.0 }) { v => button(mut v, k, "ok", if s.asking("git") { "Merging" } else { "Merge" }, .Main, !running && !s.asking("git"), "merge"); button(mut v, k, "no", "Cancel", .Quiet, true, "card") }
+                wait(s, mut v)
+            }
+            "conflict" => {
+                words(mut v, k, "q", "Nothing was merged. This session and $target changed the same places in ${join(jt(s.got("conflicts"), "list"))}.", .Ui, k.ui(), .Text)
+                v.row("acts", ui.Box { gap: 8.0 }) { v => button(mut v, k, "ok", "Let Ghost resolve it", .Main, !running, "resolve"); button(mut v, k, "no", "Close", .Quiet, true, "card") }
+                wait(s, mut v)
+            }
+            _ => {}
+        }
+        v.row("line", ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0 }) { v =>
+            icon(mut v, k, "i", "branch", 14.0, .Faint)
+            word(mut v, k, "b", s.g.cut(if js(repo, "branch").is_empty() { "no branch" } else { js(repo, "branch") }, .Mono, k.small(), 170.0), .Mono, k.small(), .Text)
+            let busy = js(repo, "busy")
+            word(mut v, k, "s", "${if !busy.is_empty() { "A $busy is unfinished" } else if files.len() > 0 { "${files.len()} uncommitted" } else { "all committed" }}${if behind > 0 { ", $behind behind" } else { "" }}", .Ui, k.small(), .Faint)
+            air(mut v, "a")
+            if s.card.is_empty() && busy.is_empty() {
+                let page = s.got("push_page").as_str() ?? ""
+                if !page.is_empty() { button(mut v, k, "pr", "Open a pull request", .Quiet, true, if page.contains("//github.com/") { "stage_on:github" } else { "link:$page" }) }
+                if files.len() > 0 { button(mut v, k, "c", "Commit…", .Plain, true, "card:commit") }
+                if ji(copy, "ahead") > 0 && !js(copy, "target").is_empty() { button(mut v, k, "m", "Merge into $target", .Plain, files.is_empty(), "card:merge") }
+                if behind > 0 && ahead == 0 { button(mut v, k, "pull", if s.asking("git") { "Pulling" } else { "Pull $behind" }, .Quiet, !running && !s.asking("git"), "pull") }
+                if up.is_object() && !remote.is_empty() && !copy.is_object() { button(mut v, k, "auto", if jb(up, "busy") { "Pushing" } else if js(up, "error").len() > 0 { if js(up, "who") == "later" { "Waiting to push" } else { "Not pushed" } } else if ahead > 0 { "$ahead to push" } else { "Auto-push" }, if js(up, "error").len() > 0 && js(up, "who") != "later" { .Danger } else { .Quiet }, true, "card:auto") }
+                else if !remote.is_empty() && !js(repo, "branch").is_empty() && ahead > 0 { button(mut v, k, "push", "Push $ahead", .Quiet, true, "card:push") }
+            }
+        }
+    }
+}
+pub fn join(l: Vec<str>) -> str { let t = ""; for x in l { if !t.is_empty() { t.push(", ") }; t.push(x) }; move t }
+pub fn tick(mut v: ui.View<Msg>, k: Look, on: bool) {
+    let st = v.style(ui.Style { bg: .Some(color(k, if on { .Button } else { .Raise })), border: .Some(color(k, if on { .Button } else { .Strong })), border_w: 1.0 })
+    v.col("tick", ui.Box { style: st, w: .Fixed(15.0), h: .Fixed(15.0), align: .Center, justify: .Center }) { v => if on { icon(mut v, k, "c", "check", 11.0, .ButtonText) } }
+}
+/// Several lines of text to write.
+pub fn area(s: State, mut v: ui.View<Msg>, name: str, hint: str) {
+    let k = s.k
+    let st = v.style(ui.Style { bg: .Some(color(k, .Raise)), hover_bg: .Some(color(k, .Raise)), pressed_bg: .Some(color(k, .Raise)), border: .Some(color(k, .Strong)), border_w: 1.0, pad: ui.Insets.all(8.0), font: font(k, .Ui, k.ui()), color: .Some(color(k, if s.written(name).is_empty() { .Faint } else { .Text })), caret_ink: .Some(color(k, .Light)) })
+    if s.paper_at(name) is .Some(i) { v.editor("area", hint, s.papers[i].doc, s.papers[i].owner, ui.EditorSpec { h: .Fill, style: st }, |move change| .Edit { name: name.clone(), change: move change }) }
+}
+/// Why something has to wait, while Ghost works.
+fn wait(s: State, mut v: ui.View<Msg>) {
+    if !s.live().running { return }
+    v.row("wait", ui.Box { gap: 8.0, align: .Center }) { v => word(mut v, s.k, "t", if s.live().winding { "Ghost is coming to a safe point." } else { "Ghost is working on these files. This waits until it is done." }, .Ui, s.k.small(), .Faint); if !s.live().winding { link(mut v, s.k, "l", "Stop when safe", "wind:on") } }
+}
+
+fn auto_push(s: State, mut v: ui.View<Msg>, remote: str, everyone: bool) {
+    let k = s.k
+    let u = s.upload()
+    v.col("auto", ui.Box { gap: 7.0 }) { v =>
+        v.row("s", ui.Box { gap: 11.0 }) { v =>
+            switch(mut v, k, "sw", u.is_object(), if u.is_object() { "auto_push:off" } else { "auto_push:on" })
+            v.col("t", ui.Box { gap: 2.0 }) { v => caption(mut v, k, "n", "Auto-push", .Text); note(mut v, k, "a", "Ghost commits finished work without asking, and each commit goes to $remote by itself.${if s.yes("push_review") { " A second reader looks at larger changes first." } else { "" }}${if everyone { " Everyone can see it there." } else { "" }} Nothing there is overwritten, and a commit that seems to hold a password or key stays here.") }
+        }
+        if !u.is_object() { return }
+        let (error, who, next) = (js(u, "error"), js(u, "who"), ji(u, "next"))
+        if !error.is_empty() {
+            words(mut v, k, "e", "$error${if next > 0 { " The commits go out with the next one, or at ${clock(k, next)}." } else { "" }}${if who == "later" { " Ghost tries again by itself." } else if who == "agent" && s.live().running { " Ghost knows and will see to it." } else { "" }}", .Ui, k.small() + 0.5, if who == "later" { .Soft } else { .Warn })
+            v.row("b", ui.Box { gap: 8.0 }) { v => if who == "agent" && !s.live().running { button(mut v, k, "fix", "Let Ghost fix it", .Main, true, "auto_fix") }; button(mut v, k, "again", if jb(u, "busy") { "Pushing" } else if next > 0 { "Push now" } else { "Try again" }, .Plain, !jb(u, "busy"), "auto_push:on") }
+        } else { note(mut v, k, "how", if ji(u, "reading") > 0 { "A second reader looks at ${many(ji(u, "reading").to_u64(), "commit", "commits")} first." } else if jb(u, "busy") { "Pushing now." } else if next > 0 { "New commits are read together and go out at ${clock(k, next)}." } else if ji(u, "at") > 0 { "Pushed ${many(ji(u, "sent").to_u64(), "commit", "commits")} at ${clock(k, ji(u, "at"))}." } else { "On. The next commit goes out by itself." }) }
+    }
+}
+
+// ---- GitHub ----
+
+fn how(p: std.json.Value) -> str { if js(p, "state") != "open" { return js(p, "state") }; if jb(p, "draft") { return "draft" }; match js(p, "review") { "approved" => "approved", "changes" => "changes requested", "waiting" => "waiting for review", _ => "open" } }
+
+fn hub(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let h = s.got("hub")
+    let running = s.live().running
+    if !h.is_object() { nothing(mut v, k, "", if s.asking("hub") { "Asking GitHub" } else { "This folder isn’t in a Git repository." }); return }
+    let here = jv(h, "here")
+    v.scroll("hub", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.all(14.0) }) { v =>
+        if !jb(h, "installed") {
+            caption(mut v, k, "h", "GitHub’s own tool is missing", .Text)
+            words(mut v, k, "t", "Ghost works with GitHub through gh, the official program from GitHub. It keeps your sign-in, so Ghost never sees your password.", .Ui, k.ui(), .Soft)
+            v.row("b", ui.Box { gap: 8.0 }) { v => button(mut v, k, "i", "Install it in the terminal", .Main, true, "type:winget install --id GitHub.cli -e"); button(mut v, k, "r", "Read about it", .Quiet, true, "link:https://cli.github.com") }
+            note(mut v, k, "n", "The command waits there until you press Enter. Restart Ghost afterwards, so it finds the new program.")
+            return
+        }
+        if jv(h, "user") is .Null {
+            caption(mut v, k, "h", "Sign in to GitHub", .Text)
+            words(mut v, k, "t", "You sign in on GitHub’s own page in your browser.", .Ui, k.ui(), .Soft)
+            v.row("b", ui.Box { gap: 8.0 }) { v => button(mut v, k, "i", "Sign in through the terminal", .Main, true, "type:gh auth login --hostname github.com --git-protocol https --web"); button(mut v, k, "r", "I’m signed in", .Quiet, true, "hub_again") }
+            note(mut v, k, "n", "The command waits there until you press Enter. Then it shows a code to enter on the page.")
+            return
+        }
+        if js(h, "name").is_empty() {
+            if js(h, "remote").len() > 0 { caption(mut v, k, "h", "This project isn’t on GitHub", .Text); words(mut v, k, "t", "Its remote is somewhere else. Committing, pulling and pushing work all the same, under Changes.", .Ui, k.ui(), .Soft); return }
+            publish(s, mut v, h)
+            return
+        }
+        v.row("top", ui.Box { gap: 8.0, align: .Center }) { v => link(mut v, k, "n", js(h, "name"), "link:https://github.com/${js(h, "name")}"); if jb(h, "private") { word(mut v, k, "p", "private", .Ui, k.small(), .Faint) }; air(mut v, "a"); sign(mut v, k, "r", "reload", s.asking("hub"), "hub_again") }
+        if js(h, "trouble").len() > 0 { words(mut v, k, "bad", js(h, "trouble"), .Ui, k.ui(), .Warn) }
+        if !jv(s.meta, "copy").is_object() { auto_push(s, mut v, "GitHub", !jb(h, "private")) }
+        rule(mut v, k, "l1")
+        let branch = js(h, "branch")
+        if here.is_object() {
+            let n = ji(here, "number")
+            v.row("pr", ui.Box { gap: 8.0, align: .Center }) { v => link(mut v, k, "t", "${short(js(here, "title"), 70)} #$n", "link:${js(here, "url")}") }
+            note(mut v, k, "sub", "${upper(how(here))}. ${js(here, "branch")} into ${js(here, "base")}")
+            let bad: u64 = 0
+            for c in jl(here, "checks") { if js(c, "state") == "bad" { bad += 1 } }
+            if jb(here, "conflicts") { need(mut v, k, "conf", "It conflicts with ${js(here, "base")}.", "Let Ghost resolve it", !running, "hub_ask:conflict") }
+            if bad > 0 { need(mut v, k, "bad2", "${many(bad, "check", "checks")} failed.", "Let Ghost fix it", !running, "hub_ask:checks") }
+            if ji(here, "comments") > 0 { need(mut v, k, "com", "${many(ji(here, "comments").to_u64(), "comment", "comments")} from others.", "Go through them", !running, "hub_ask:comments") }
+            if jb(here, "conflicts") || bad > 0 || ji(here, "comments") > 0 { wait(s, mut v) }
+            let all = jl(here, "checks")
+            let shown: u64 = 0
+            for state in ["bad", "run", "ok", "skip"] { for i in 0..all.len() {
+                if js(all[i], "state") != state { continue }
+                shown += 1
+                if shown > 6 && !s.open.contains_str("checks") { continue }
+                let st = live(mut v, k, false)
+                v.row_ix(i, ui.Box { style: st, h: .Fixed(26.0), align: .Center, gap: 9.0, pad: ui.Insets.xy(6.0, 0.0) }) { v => if js(all[i], "url").len() > 0 { v.on_click(.Do("link:${js(all[i], "url")}")) }; dot(mut v, k, "d", match state { "bad" => .Danger, "run" => .Warn, "ok" => .Add, _ => .Faint }); word(mut v, k, "t", short(js(all[i], "name"), 60), .Ui, k.small() + 0.5, .Soft); air(mut v, "a"); word(mut v, k, "s", match state { "bad" => "Failed", "run" => "Running", "ok" => "Passed", _ => "Skipped" }, .Ui, k.small(), .Faint) }
+            } }
+            if shown > 6 && !s.open.contains_str("checks") { link(mut v, k, "every", "Show all $shown checks", "flag:checks") }
+        } else if s.card == "pull" {
+            caption(mut v, k, "tl", "Title", .Soft)
+            field(s, mut v, "pull_title", "pull_title", "", .Fill, "")
+            caption(mut v, k, "dl", "Description", .Soft)
+            v.stack("body", ui.Box { h: .Fixed(150.0) }) { v => area(s, mut v, "pull_body", "") }
+            v.row("into", ui.Box { gap: 10.0, align: .Center }) { v => caption(mut v, k, "l", "Into", .Soft); field(s, mut v, "pull_base", "pull_base", "", .Fixed(170.0), ""); air(mut v, "a"); switch(mut v, k, "dr", s.open.contains_str("pull_draft"), "flag:pull_draft"); caption(mut v, k, "dt", "Draft", .Soft) }
+            let ok = s.val("pull_base").trim().len() > 0
+            v.row("b", ui.Box { gap: 8.0 }) { v => button(mut v, k, "ok", if s.asking("git") { "Opening" } else { "Push and open" }, .Main, ok && s.val("pull_title").trim().len() > 0 && !running && !s.asking("git"), "pull_open"); button(mut v, k, "w", if s.asking("pull_text") { "Writing" } else { "Write it for me" }, .Plain, ok && !s.asking("pull_text"), "pull_write"); air(mut v, "a"); button(mut v, k, "no", "Cancel", .Quiet, true, "card") }
+            wait(s, mut v)
+            note(mut v, k, "who", if jb(h, "private") { "People with access to the repository can read it." } else { "Everyone can read it." })
+        } else if branch.is_empty() || branch == js(h, "base") { need(mut v, k, "br", "${if branch.is_empty() { "No branch is checked out." } else { "You’re on ${js(h, "base")}." }} A pull request starts from a branch of its own.", "Make a branch", true, "hub_ask:branch") }
+        else { need(mut v, k, "op", "This branch has no pull request.", "Open one…", true, "pull_form") }
+        rule(mut v, k, "l2")
+        let lists = s.got("lists")
+        let issues = s.open.contains_str("issues")
+        let l = jl(lists, if issues { "issues" } else { "pulls" })
+        v.row("pick", ui.Box { gap: 8.0, align: .Center }) { v => choices(mut v, k, "c", [("pulls", "Pull requests ${jn(lists, "pulls")}"), ("issues", "Issues ${jn(lists, "issues")}")], if issues { "issues" } else { "pulls" }, "hub_list"); field(s, mut v, "find_hub", "find_hub", "Find", .Fill, "") }
+        let q = s.val("find_hub").trim().lower()
+        let any = false
+        for i in 0..l.len() {
+            let x = l[i].clone()
+            let n = ji(x, "number")
+            if !issues && n == ji(here, "number") || !"$n ${js(x, "title")}".lower().contains(q) { continue }
+            any = true
+            v.row_ix(1000 + i, ui.Box { gap: 8.0, align: .Center }) { v =>
+                v.col("t", ui.Box { gap: 2.0 }) { v => link(mut v, k, "l", "${short(js(x, "title"), 64)} #$n", "link:${js(x, "url")}"); note(mut v, k, "s", if issues { "${js(x, "author")} ${join(jt(x, "labels"))}" } else { "${js(x, "author")}, ${how(x)}" }) }
+                button(mut v, k, "b", if issues { "Work on it" } else { "Review" }, .Quiet, true, "hub_take:$i")
+            }
+        }
+        if !any { note(mut v, k, "none", if lists is .Null { "Asking GitHub" } else if !q.is_empty() { "None has that in its title." } else if issues { "No issue is open." } else { "No other pull request is open." }) }
+    }
+}
+fn need(mut v: ui.View<Msg>, k: Look, key: str, t: str, b: str, on: bool, act: str) { v.row(key, ui.Box { gap: 10.0, align: .Center }) { v => words(mut v, k, "t", t, .Ui, k.ui(), .Soft); button(mut v, k, "b", b, .Plain, on, act) } }
+
+fn publish(s: State, mut v: ui.View<Msg>, h: std.json.Value) {
+    let k = s.k
+    let open = s.open.contains_str("public")
+    let busy = s.asking("git")
+    caption(mut v, k, "h", "Put this project on GitHub", .Text)
+    v.row("n", ui.Box { gap: 10.0, align: .Center }) { v => caption(mut v, k, "l", "Name", .Soft); field(s, mut v, "repo_name", "repo_name", "", .Fill, "") }
+    choices(mut v, k, "who", [("no", "Private"), ("yes", "Public")], if open { "yes" } else { "no" }, "public")
+    words(mut v, k, "t", "${if open { "Everyone can see it, with every file and every version you committed. Check that no password or key is in there." } else { "Only you and people you invite can see it." }} It goes to the account ${if js(h, "user").is_empty() { "you’re signed in with" } else { js(h, "user") }}.", .Ui, k.small() + 0.5, .Soft)
+    if !jv(s.meta, "copy").is_object() { v.row("f", ui.Box { gap: 11.0 }) { v => switch(mut v, k, "sw", !s.open.contains_str("no_follow"), "flag:no_follow"); v.col("t", ui.Box { gap: 2.0 }) { v => caption(mut v, k, "n", "Auto-push", .Text); note(mut v, k, "a", "Later commits follow by themselves, and Ghost commits finished work without asking") } } }
+    v.row("b", ui.Box { gap: 8.0 }) { v =>
+        if s.sure == "public" { button(mut v, k, "ok", "Publish everything to everyone", .Main, !busy, "publish"); button(mut v, k, "no", "Cancel", .Quiet, true, "sure") }
+        else { button(mut v, k, "ok", if busy { "Publishing" } else { "Publish" }, .Main, !busy && s.val("repo_name").trim().len() > 0, if open { "sure:public" } else { "publish" }) }
+    }
+}
+
+// ---- The browser and the window ----
+
+fn hand(move e: ui.InputEvent, scale: f32) -> ui.Reply<Msg> {
+    let (x, y) = (e.x.to_f64() / scale.to_f64(), e.y.to_f64() / scale.to_f64())
+    let mods = e.mods
+    match move e.kind {
+        .Down { button, .. } => if button is .Left { .Send(.Hand(obj([("kind", text("click")), ("x", real(x)), ("y", real(y))]).encode())) } else { .Pass }
+        .Wheel { dy, .. } => .Send(.Hand(obj([("kind", text("wheel")), ("x", real(x)), ("y", real(y)), ("dy", real(dy.to_f64()))]).encode()))
+        .Text { text: t } => .Send(.Hand(obj([("kind", text("text")), ("text", text(t))]).encode()))
+        .Key { key, .. } => {
+            let name = match key { .Enter => "enter", .Tab => "tab", .Backspace => "backspace", .Escape => "", .Delete => "delete", .Home => "home", .End => "end", .PageUp => "pageup", .PageDown => "pagedown", .Left => "left", .Right => "right", .Up => "up", .Down => "down", .Space => " ", .Char { ch } => if mods.cmd && (ch == 0x61 || ch == 0x63 || ch == 0x78 || ch == 0x7A || ch == 0x79) { std.text.from_scalar(ch) } else { "" }, _ => "" }
+            if name.is_empty() { .Pass } else if name == " " { .Send(.Hand(obj([("kind", text("text")), ("text", text(" "))]).encode())) } else { .Send(.Hand(obj([("kind", text("key")), ("key", text("${if mods.cmd { "ctrl+" } else { "" }}${if mods.shift { "shift+" } else { "" }}$name"))]).encode())) }
+        }
+        _ => .Pass
+    }
+}
+
+fn browser(s: State, mut v: ui.View<Msg>, w: f32) {
+    let k = s.k
+    let l = s.live()
+    let at = s.photo("live:page")
+    let there = !l.url.is_empty() && at is .Some(_)
+    v.row("nav", ui.Box { h: .Fixed(44.0), align: .Center, gap: 3.0, pad: ui.Insets.xy(8.0, 0.0) }) { v =>
+        sign(mut v, k, "b", "left", false, "web:back"); sign(mut v, k, "f", "right", false, "web:forward"); sign(mut v, k, "r", "reload", s.asking("web"), "web:reload")
+        field(s, mut v, "address", "address", "Enter an address", .Fill, "web_go")
+        if there { v.row("m", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center }) { v => icon(mut v, k, "i", "dots", 15.0, .Soft) }; v.on_input(|move e| opens(move e, "page")); v.cursor(.Pointer) }
+        sign(mut v, k, "w", "window", s.open.contains_str("web_window"), "web_window")
+    }
+    if there && at is .Some(i) {
+        let p = s.photos[i]
+        let talk = s.open.contains_str("console")
+        let (room_w, room_h) = (w - 20.0, std.num.max(s.h - HEAD - 44.0 - 46.0 - if talk { 220.0 } else { 0.0 }, 80.0))
+        let scale = std.num.min(std.num.min(room_w / l.pw, room_h / l.ph), 1.0)
+        let (iw, ih) = (std.f32.floor(l.pw * scale), std.f32.floor(l.ph * scale))
+        v.col("view", ui.Box { h: .Fill, align: .Center, gap: 7.0, pad: ui.Insets.xy(8.0, 2.0) }) { v =>
+            v.stack("page", ui.Box { w: .Fixed(iw), h: .Fixed(ih) }) { v =>
+                v.image("i", ui.Size { w: iw, h: ih }, ui.ImageId { raw: p.id })
+                if l.px >= 0.0 && l.running { v.col("cur", ui.Box { pad: ui.Insets { left: std.num.clamp(l.px * scale - 3.0, 0.0, iw - 24.0), top: std.num.clamp(l.py * scale - 3.0, 0.0, ih - 24.0) } }) { v => mark(mut v, k, if s.now - l.press < 250 { 19.0 } else { 24.0 }) } }
+            }
+            v.on_input(|move e| hand(move e, scale))
+            note(mut v, k, "t", short(l.page, 90))
+        }
+        if talk {
+            rule(mut v, k, "cl")
+            v.row("ch", ui.Box { h: .Fixed(36.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0) }) { v => caption(mut v, k, "c", "Console", .Text); air(mut v, "a"); button(mut v, k, "g", "Give it to Ghost", .Quiet, s.got("console").as_str() is .Some(_), "give_console"); sign(mut v, k, "x", "close", false, "console") }
+            sheet(s, mut v, w)
+        }
+        return
+    }
+    nothing(mut v, k, if s.asking("web") { "Opening the page" } else { "The agent’s own browser" }, "Pages it opens appear here while it works. You can click and type in them too, for example to sign in.")
+    let near = items(s.got("local"))
+    if near.len() > 0 { v.col("near", ui.Box { pad: ui.Insets.all(24.0), gap: 2.0 }) { v => heading(mut v, k, "h", "Running on this computer"); for i in 0..near.len() { v.col_ix(i, ui.Box {}) { v => row(mut v, k, "r", "globe", if js(near[i], "title").is_empty() { "Untitled page" } else { short(js(near[i], "title"), 40) }, js(near[i], "url").replace("http://", ""), false, "web:${js(near[i], "url")}") } } } }
+}
+
+fn screen(s: State, mut v: ui.View<Msg>, w: f32) {
+    let k = s.k
+    let l = s.live()
+    let now = s.shown_window()
+    let used = if l.app.is_empty() { 0 } else { l.window }
+    let own = NIL
+    for x in l.windows { if ji(x, "id") == now { own = x.clone() } }
+    if l.windows.len() > 1 || l.windows.len() > 0 && used > 0 && !l.hidden {
+        v.row("all", ui.Box { h: .Fixed(40.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(10.0, 0.0) }) { v =>
+            if used > 0 && !l.hidden { button(mut v, k, "u", short(if l.title.is_empty() { l.app.clone() } else { l.title.clone() }, 26), if now == used { .Plain } else { .Quiet }, true, "watch:$used") }
+            for i in 0..l.windows.len() { v.row_ix(i, ui.Box { w: .Hug }) { v => let x = l.windows[i]; button(mut v, k, "b", short(if js(x, "title").is_empty() { js(x, "app") } else { js(x, "title") }, 26), if now == ji(x, "id") { .Plain } else { .Quiet }, true, "watch:${ji(x, "id")}") } }
+        }
+    }
+    if now == 0 {
+        nothing(mut v, k, "No window in use", "Programs that Ghost starts open on a screen of its own, and you can watch them here. For a window on your screen it asks first, sees nothing else, and works there with its own cursor while you carry on with yours.\n\nCtrl+Alt+Esc stops it from anywhere.")
+        return
+    }
+    let title = if own.is_object() { if js(own, "title").is_empty() { js(own, "app") } else { js(own, "title") } } else if l.title.is_empty() { l.app.clone() } else { l.title.clone() }
+    v.col("head", ui.Box { gap: 4.0, pad: ui.Insets.all(10.0) }) { v =>
+        v.row("r", ui.Box { align: .Center, gap: 6.0 }) { v =>
+            word(mut v, k, "t", s.g.cut(title, .UiBold, k.ui(), w - 260.0), .UiBold, k.ui(), .Text)
+            air(mut v, "a")
+            sign(mut v, k, "shot", "image", false, "live_shot:screen")
+            if own.is_object() { button(mut v, k, "use", "I want to use it", .Plain, true, "idea:Open $title on my screen, so I can use it myself."); button(mut v, k, "x", "Close it", .Quiet, true, "close_window:$now") } else { button(mut v, k, "back", "Take it back", .Plain, true, "release_screen") }
+        }
+        note(mut v, k, "n", if own.is_object() { "On Ghost’s own screen. It stays out of your way." } else { "Ghost sees and uses only this window. Your mouse and keyboard stay yours." })
+    }
+    if s.photo("live:screen") is .Some(i) {
+        let p = s.photos[i]
+        let m = std.num.min(std.num.min((w - 24.0) / p.w, (s.h - HEAD - 130.0) / p.h), 1.0)
+        v.col("pic", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.all(8.0) }) { v => v.image("i", ui.Size { w: std.f32.floor(p.w * m), h: std.f32.floor(p.h * m) }, ui.ImageId { raw: p.id }) }
+    } else { nothing(mut v, k, "", "Waiting for the first picture") }
+}
+/// The window in view: the picked one, else the one in use, else the first on the hidden screen.
+pub fn State.shown_window(s: State) -> i64 {
+    let l = s.live()
+    let hidden: Vec<i64> = l.windows.map { x => ji(x, "id") }
+    if s.picked > 0 && (hidden.contains(s.picked) || s.picked == l.window) { return s.picked }
+    if !l.app.is_empty() && !(l.hidden && !hidden.contains(l.window)) { return l.window }
+    if hidden.is_empty() { 0 } else { hidden[0] }
+}
+
+// ---- Background commands ----
+
+pub fn State.shown_job(s: State) -> std.json.Value {
+    let l = s.live().jobs
+    for j in l { if js(j, "id") == s.job { return j.clone() } }
+    for i in 0..l.len() { let j = l[l.len() - 1 - i]; if jb(j, "running") || jn(j, "left") > 0 { return j.clone() } }
+    if l.is_empty() { .Null } else { l[l.len() - 1].clone() }
+}
+fn jobs(s: State, mut v: ui.View<Msg>, w: f32) {
+    let k = s.k
+    let l = s.live().jobs
+    let now = s.shown_job()
+    if !now.is_object() { nothing(mut v, k, "", "Nothing runs in the background. Servers and long jobs that Ghost starts appear here, with their output."); return }
+    let some = false
+    v.scroll("list", ui.Box { h: .Hug, max_h: 170.0, pad: ui.Insets.all(6.0) }) { v =>
+        for n in 0..l.len() {
+            let j = l[l.len() - 1 - n]
+            let (id, busy, code) = (js(j, "id"), jb(j, "running") || jn(j, "left") > 0, ji(j, "exit"))
+            if !busy { some = true }
+            let fine = busy || jb(j, "stopped") || code == 0
+            let how = if jn(j, "left") > 0 && !jb(j, "running") { "left ${join(jt(j, "left"))} running" } else if busy { "running" } else if jb(j, "stopped") { "stopped" } else if code == 0 { "finished" } else { "exit code $code" }
+            let st = live(mut v, k, id == js(now, "id"))
+            v.row_ix(n, ui.Box { style: st, h: .Fixed(32.0), align: .Center, gap: 9.0, pad: ui.Insets { left: 10.0, right: 4.0 } }) { v =>
+                v.on_click(.Do("job:$id"))
+                dot(mut v, k, "d", if busy { .Light } else if fine { .Strong } else { .Danger })
+                word(mut v, k, "t", s.g.cut(if js(j, "about").is_empty() { js(j, "command") } else { js(j, "about") }, .Ui, k.ui(), w - 290.0), .Ui, k.ui(), .Text)
+                air(mut v, "a")
+                word(mut v, k, "h", short(how, 26), .Ui, k.small(), if fine { .Faint } else { .Warn })
+                word(mut v, k, "s", span(std.num.max(if busy { s.now - ji(j, "since") } else { ji(j, "seconds") * 1000 }, 1000)), .Ui, k.small(), .Faint)
+                if busy { button(mut v, k, "x", "Stop", .Quiet, true, "stop_job:$id") }
+            }
+            v.cursor(.Pointer)
+        }
+    }
+    if some { v.row("cl", ui.Box { pad: ui.Insets { left: 12.0, bottom: 6.0 } }) { v => link(mut v, k, "c", "Clear finished", "clear_jobs") } }
+    rule(mut v, k, "l")
+    let u = js(s.got("job_out"), "url")
+    if !u.is_empty() && jb(now, "running") { v.row("at", ui.Box { h: .Fixed(38.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0) }) { v => word(mut v, k, "u", s.g.cut(u, .Mono, k.small(), w - 290.0), .Mono, k.small(), .Soft); air(mut v, "a"); button(mut v, k, "o", "Open here", .Plain, true, "web_at:$u"); button(mut v, k, "b", "In your browser", .Quiet, true, "link:$u") } }
+    v.row("tools", ui.Box { h: .Fixed(42.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(10.0, 0.0) }) { v => field(s, mut v, "filter", "filter", "Filter the output", .Fill, ""); sign(mut v, k, "c", "copy", false, "copy_job"); sign(mut v, k, "g", "comment", false, "give_job") }
+    sheet(s, mut v, w)
+}
+fn lay_jobs(mut s: State, mut g: Widths, mut p: Pen) {
+    let k = s.k
+    let now = s.shown_job()
+    if !now.is_object() { return }
+    let size = k.fs * 0.86
+    p.code(mut g, js(now, "command"), "powershell", size, 0.0, p.w, .Clear)
+    p.gap(6.0)
+    let out = js(s.got("job_out"), "text")
+    let q = s.val("filter").trim().lower()
+    let any = false
+    for l in out.split("\n") {
+        if !q.is_empty() && !l.lower().contains(q) { continue }
+        let t = tabs(l)
+        if !t.is_empty() { any = true }
+        let first = true
+        for segs in move flow([Span { text: if t.is_empty() { " " } else { t }, face: .Mono, size, ink: .Soft }], mut g, 0.0, p.w - 6.0) { p.put(Line { h: std.f32.round(size * 1.5), join: if first { .Line } else { .Nothing }, segs: move segs }); first = false }
+    }
+    if !any { p.put(Line { h: 24.0, join: .Skip, segs: [Seg { x: 0.0, text: if out.trim().len() > 0 { "No line contains that." } else if jb(now, "running") { "No output yet." } else { "It wrote nothing." }, face: .Ui, size: k.small(), ink: .Faint }] }) }
+    p.gap(10.0)
+}
+
+// ---- Pictures ----
+
+struct Shown { path: str, icon: str, text: str, ts: i64 }
+fn State.pictures_seen(s: State) -> Vec<Shown> {
+    let out: Vec<Shown> = []
+    let n = s.entries.len()
+    for i in 0..n {
+        let e = s.entries[n - 1 - i]
+        if jn(e, "images") == 0 || out.len() >= 30 { continue }
+        let call = NIL
+        if js(e, "type") == "tool" { let want = js(e, "call_id"); for m in 0..std.num.min(n - 1 - i, 60) { if !(call is .Null) { break }; for c in jl(s.entries[n - 2 - i - m], "calls") { if js(c, "id") == want { call = c.clone() } } } }
+        shown_from(mut out, e, call)
+    }
+    let early = jl(s.early, "pictures")
+    for i in 0..early.len() { let x = early[early.len() - 1 - i]; shown_from(mut out, jv(x, "entry"), jv(x, "call")) }
+    move out
+}
+fn shown_from(mut out: Vec<Shown>, e: std.json.Value, call: std.json.Value) {
+    let (sign, t) = ("image", "You sent this")
+    if js(e, "type") == "tool" {
+        let name = js(e, "name")
+        let l = label(name, args_of(call), e, false, "")
+        let place = if name == "browser" || name == "screen" { js(jv(e, "view"), "title") } else { "" }
+        sign = l.icon.clone()
+        t = if !place.is_empty() { move place } else if name == "read" { base(l.what) } else { "${l.verb} ${l.what}".trim().clone() }
+    }
+    let l = jt(e, "images")
+    for i in 0..l.len() { if out.len() < 30 { out.push(Shown { path: l[l.len() - 1 - i].clone(), icon: sign.clone(), text: t.clone(), ts: ji(e, "ts") }) } }
+}
+fn lay_gallery(mut s: State, mut g: Widths, mut p: Pen) {
+    let k = s.k
+    let all = s.pictures_seen()
+    if all.is_empty() {
+        p.gap(60.0)
+        p.write(mut g, [Span { text: "No pictures yet", face: .UiBold, size: k.ui() }], 24.0, p.w - 48.0, 24.0, .Clear, 0.0, 0.0)
+        p.write(mut g, [Span { text: "What Ghost sees in its browser, in windows and in image files shows up here.", face: .Ui, size: k.small() + 0.5, ink: .Faint }], 24.0, p.w - 48.0, 20.0, .Clear, 0.0, 0.0)
+        return
+    }
+    p.gap(8.0)
+    p.put(Line { h: 24.0, join: .Skip, segs: [Seg { x: 2.0, text: "${if all.len() < 30 { many(all.len(), "picture", "pictures") } else { "The last 30 pictures" }} Ghost looked at, newest first", face: .Ui, size: k.small(), ink: .Faint }] })
+    let n: u64 = if p.w > 620.0 { 3 } else { 2 }
+    let w = (p.w - 10.0 * (n - 1).to_f32() - 6.0) / n.to_f32()
+    let h = std.f32.round(w * 0.64)
+    let i: u64 = 0
+    while i < all.len() {
+        let (pics, names): (Vec<Seg>, Vec<Seg>) = ([], [])
+        for m in 0..n {
+            if i + m >= all.len() { break }
+            let x = m.to_f32() * (w + 10.0)
+            let a = all[i + m]
+            pics.push(Seg { x, text: a.path.clone(), kind: .Picture, w, h, act: "zoom:${a.path}" })
+            names.push(Seg { x, text: a.icon.clone(), kind: .Icon, w: 12.0, ink: .Faint })
+            let at = when(k, s.now, a.ts)
+            let tw = g.text(at, .Ui, k.small() - 0.5)
+            g.learn(a.text)
+            names.push(Seg { x: x + 18.0, text: g.cut(a.text, .Ui, k.small(), w - tw - 30.0), face: .Ui, size: k.small(), ink: .Soft })
+            names.push(Seg { x: x + w - tw, text: at, face: .Ui, size: k.small() - 0.5, ink: .Faint })
+        }
+        p.put(Line { h: h + 4.0, join: .Skip, segs: move pics })
+        p.put(Line { h: 30.0, join: .Skip, segs: move names })
+        i += n
+    }
+    s.zoom_around = all.map { a => a.path.clone() }
+}
+/// The time, and the day when it wasn't today.
+pub fn when(k: Look, now: i64, ms: i64) -> str { let d = 86400000; if (ms + k.zone) / d == (now + k.zone) / d { clock(k, ms) } else { std.time.format_civil(std.time.utc(std.time.Timestamp { ns: (ms + k.zone) * 1000000 }), "%d %b, %H:%M") } }
+
+// ---- The terminal ----
+
+fn terminal(s: State, mut v: ui.View<Msg>, w: f32) {
+    let k = s.k
+    v.row("bar", ui.Box { h: .Fixed(40.0), align: .Center, gap: 3.0, pad: ui.Insets.xy(8.0, 0.0) }) { v =>
+        for i in 0..s.terms.len() {
+            let st = live(mut v, k, i == s.term)
+            v.row_ix(i, ui.Box { style: st, w: .Hug, h: .Fixed(28.0), align: .Center, gap: 2.0, pad: ui.Insets { left: 9.0, right: 2.0 } }) { v => v.on_click(.Do("term:$i")); word(mut v, k, "t", if s.terms.len() > 1 { s.terms[i].title } else { "PowerShell" }, .Ui, k.small() + 0.5, if i == s.term { .Text } else { .Soft }); press(mut v, k, "x", "close", "", .Quiet, true, .Do("term_close:$i")) }
+            v.cursor(.Pointer)
+        }
+        sign(mut v, k, "n", "plus", false, "term_new")
+        air(mut v, "a")
+        sign(mut v, k, "g", "comment", false, "give_term"); sign(mut v, k, "c", "trash", false, "term_clear"); sign(mut v, k, "r", "reload", false, "term_again")
+    }
+    sheet(s, mut v, w)
+}
+fn rgb_of(t: vt.Terminal, c: vt.Color, plain: u32) -> u32 {
+    match c { .Default => plain, .Indexed(i) => { let x = t.palette_color(.Palette(i)); x.r.to_u32() << 16 | x.g.to_u32() << 8 | x.b.to_u32() }, .Rgb { r, g, b } => r.to_u32() << 16 | g.to_u32() << 8 | b.to_u32() }
+}
+/// The terminal as lines of a page, so marking and copying work as everywhere else.
+fn lay_term(mut s: State, mut g: Widths, mut p: Pen) {
+    let k = s.k
+    if s.term >= s.terms.len() { return }
+    let size = k.fs * 0.92
+    let cw = g.of(0x6Eu32, .Mono, size)
+    let h = std.f32.round(size * 1.45)
+    let snap = s.terms[s.term].vt.snapshot()
+    let (fg, back) = (hue(k, .Text), hue(k, .Side))
+    for i in 0..snap.rows.len() {
+        let r = snap.rows[i]
+        let segs: Vec<Seg> = []
+        for b in r.bg_spans { segs.push(Seg { x: b.start_col.to_f32() * cw, text: " ", kind: .Block, face: .Mono, size, w: (b.end_col - b.start_col).to_f32() * cw, rgb: rgb_of(s.terms[s.term].vt, b.color, back) + 0x1000000u32 }) }
+        for x in r.runs {
+            let turned = x.style.attrs & 16u16 != 0u16
+            if turned { segs.push(Seg { x: x.start_col.to_f32() * cw, text: " ", kind: .Block, face: .Mono, size, w: (x.end_col - x.start_col).to_f32() * cw, rgb: rgb_of(s.terms[s.term].vt, vt.Color.from_packed(x.style.fg), fg) + 0x1000000u32 }) }
+            g.learn(x.text)
+            segs.push(Seg { x: x.start_col.to_f32() * cw, text: x.text.clone(), face: if x.style.attrs & 1u16 != 0u16 { .MonoBold } else { .Mono }, size, rgb: (if turned { rgb_of(s.terms[s.term].vt, vt.Color.from_packed(x.style.bg), back) } else { rgb_of(s.terms[s.term].vt, vt.Color.from_packed(x.style.fg), fg) }) + 0x1000000u32 })
+        }
+        if snap.cursor is .Visible { row, col, .. } && row == i && !s.terms[s.term].ended { segs.push(Seg { x: col.to_f32() * cw, text: "▏", kind: .Block, face: .Mono, size, w: 2.0, rgb: hue(k, .Light) + 0x1000000u32 }) }
+        p.put(Line { h, join: if r.wrapped { .Nothing } else { .Line }, segs: move segs })
+    }
+}
+
+/// Lays out what the open pane shows as text.
+pub fn State.lay_pane(mut s: State) {
+    s.pane_stale = false
+    if s.stage.is_empty() { return }
+    let g = std.mem.replace(mut s.g, Widths { k: s.k })
+    let p = Pen { w: s.stage_px() - 24.0 }
+    match s.stage {
+        "changes" => lay_changes(mut s, mut g, mut p)
+        "jobs" => lay_jobs(mut s, mut g, mut p)
+        "gallery" => lay_gallery(mut s, mut g, mut p)
+        "terminal" => lay_term(mut s, mut g, mut p)
+        "browser" => for l in (s.got("console").as_str() ?? "").split("\n") { p.say(mut g, l, .Mono, s.k.fs * 0.86, .Soft) }
+        _ => {}
+    }
+    s.pages[PANE].w = p.w
+    s.pages[PANE].set(0, move p.out)
+    s.g = move g
+}

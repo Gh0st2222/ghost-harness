@@ -1,0 +1,180 @@
+/// The menus: what stands in them, and how they look.
+namespace ghost_ui
+
+fn it(name: str, about: str, icon: str, on: bool, act: str) -> Item { Item { name: name.clone(), about: about.clone(), icon: icon.clone(), on, act: act.clone() } }
+
+fn about_model(m: std.json.Value) -> str {
+    let out = if jb(m, "vision") { "" } else { "No pictures, " }
+    if js(m, "id").starts_with("ghostpro:") { out.push("included in Ghost Pro, ") }
+    out.push("${tokens(jf(m, "context"))} context")
+    if jb(m, "priced") && !js(m, "id").starts_with("ghostpro:") { let (a, b) = (jf(m, "price_in"), jf(m, "price_out")); out.push(if a + b > 0.0 { ", $$${trimmed(a)} in, $$${trimmed(b)} out" } else { ", free" }) }
+    move out
+}
+
+pub fn State.menu_items(s: State) -> Vec<Item> {
+    let out: Vec<Item> = []
+    let (name, a) = cut_at(s.menu)
+    match name {
+        "mode" => {
+            let now = s.mode_id()
+            out.push(it("Plan", "Looks and thinks, changes nothing", "", now == "plan", "mode:plan"))
+            out.push(it("Ask", "Asks before each edit and command", "", now == "ask", "mode:ask"))
+            out.push(it("Auto", "Works freely in the project, asks before risky steps", "", now == "auto", "mode:auto"))
+            out.push(it("Full access", "Doesn’t ask, except before something that could wipe a drive", "", now == "full", "mode:full"))
+        }
+        "effort" => {
+            let has = jt(s.model_of(s.model_id()), "efforts")
+            if has.is_empty() { has = ["low", "high", "max"] }
+            for e in has { out.push(it(effort_name(e), match e { "minimal" => "Hardly thinks at all", "low" => "Fast, for simple requests", "medium" => "For everyday requests", "high" => "The normal choice", "xhigh" => "For long and difficult work", "max" => "Slower and costs more, for hard problems", _ => "" }, "", e == s.effort_id(), "effort:$e")) }
+        }
+        "model" | "default_model" => {
+            let now = if name == "model" { s.model_id() } else { s.set("model") }
+            let q = s.val("find_model").trim().lower()
+            let verb = if name == "model" { "model:" } else { "set:model=" }
+            for group in 0..2 {
+                // What belongs to the plan and what the makers recommend comes first.
+                let last = ""
+                for m in s.models {
+                    let id = js(m, "id")
+                    let first = id.starts_with("ghostpro:") || jb(m, "featured")
+                    if (group == 0) != first { continue }
+                    if !q.is_empty() && !"${js(m, "name")} $id".lower().contains(q) { continue }
+                    let from = id[0..id.find(":") ?? 0].clone()
+                    if from != last {
+                        let title = from.clone()
+                        for x in s.services { if js(x, "id") == from { title = js(x, "name") } }
+                        out.push(Item { name: move title, head: true })
+                        last = move from
+                    }
+                    out.push(it(js(m, "name"), about_model(m), "", id == now, "$verb$id"))
+                }
+            }
+        }
+        "sleep" => {
+            for n in [1u64, 3, 10] { out.push(it("Spend up to $$$n", "", "", false, "sleep:$n")) }
+            out.push(it("No spending limit", "It still stops when it gets nowhere", "", false, "sleep:0"))
+        }
+        "folders" => {
+            let all = jt(s.settings, "recent_projects")
+            for i in 0..std.num.min(all.len(), 9) { out.push(it(base(all[i]), s.tilde(all[i]), "folder", all[i] == s.project, "project:${all[i]}")) }
+            out.push(it("Choose another folder", "", "plus", false, "choose_folder"))
+        }
+        "where" => {
+            out.push(it("In the project folder", "You see each change in your files right away", "folder", !s.apart, "where:here"))
+            out.push(it("In its own copy", "On a new branch, so several sessions and you can work at the same time. You merge it when it’s good", "branch", s.apart, "where:copy"))
+        }
+        "session" => for m in s.sessions {
+            if js(m, "id") != a { continue }
+            out.push(it(if jb(m, "pinned") { "Unpin" } else { "Pin" }, "", "pin", false, "pin:$a"))
+            out.push(it("Rename", "", "pencil", false, "rename:$a"))
+            out.push(it("Save as Markdown", "", "file", false, "export:$a"))
+            out.push(it(if jb(m, "archived") { "Bring back" } else { "Archive" }, "", "archive", false, "archive:$a"))
+            out.push(it("Open folder", "", "folder", false, "path:${js(m, "project")}"))
+            out.push(Item { name: "Delete", icon: "trash", danger: true, act: "delete:$a" })
+        }
+        "use" => {
+            out.push(Item { name: "${tokens(jf(s.meta, "context"))} tokens in this conversation. It is condensed at ${tokens(s.room())}.", head: true })
+            let cost = jf(jv(s.meta, "total"), "cost")
+            if cost > 0.0 { out.push(Item { name: "This session cost about ${money(cost)}.", head: true }) }
+            let m = s.model_of(s.model_id())
+            if jf(m, "factor") > 1.0 { out.push(Item { name: "Busy hours: prices are ${trimmed(jf(m, "factor"))} times higher right now.", head: true }) }
+            if !s.live().running { out.push(it("Condense it now", "Makes room, and keeps what matters", "book", false, "compact")) }
+        }
+        _ => s.more_items(name, a, mut out)
+    }
+    move out
+}
+
+pub fn menu(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let l = s.menu_items()
+    let (name, _a) = cut_at(s.menu)
+    let find = name == "model" || name == "default_model"
+    let sleep = name == "sleep"
+    let w: f32 = if find { 360.0 } else if sleep { 320.0 } else { 300.0 }
+    // How high it gets, to open upward where there is no room below.
+    let h: f32 = 10.0 + if find { 42.0 } else { 0.0 } + if sleep { 104.0 } else { 0.0 }
+    for x in l { h += item_h(s, x, w) }
+    let r = s.menu_at
+    let (below, above) = (s.h - r.y - r.h - 12.0, r.y - 12.0)
+    let up = h > below && above > below
+    h = std.num.min(h, std.num.max(below, above))
+    let x = std.num.clamp(if r.x + w > s.w - 8.0 { r.x + r.w - w } else { r.x }, 8.0, std.num.max(s.w - w - 8.0, 8.0))
+    let y = if up { r.y - h - 5.0 } else { r.y + r.h + 5.0 }
+    let veil = v.style(ui.Style { overlay: true })
+    v.col("menu", ui.Box { style: veil, w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: std.num.max(y, 6.0) } }) { v =>
+        v.on_click(.Do("close_menu"))
+        let st = v.style(ui.Style { bg: .Some(color(k, .Float)), border: .Some(color(k, .Strong)), border_w: 1.0, clip_children: true, radius: if k.theme == 0 { 0.0 } else { 8.0 }, shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.35 })
+        v.col("box", ui.Box { style: st, w: .Fixed(w), h: .Fixed(h), pad: ui.Insets.all(5.0) }) { v =>
+            v.on_click(.Fresh)
+            if find { v.row("f", ui.Box { h: .Fixed(40.0) }) { v => field(s, mut v, "find_model", "find_model", "Find a model", .Fill, "") } }
+            if sleep {
+                v.col("goal", ui.Box { gap: 5.0, h: .Fixed(66.0), pad: ui.Insets.xy(6.0, 4.0) }) { v => word(mut v, k, "t", "Keep going until", .Ui, k.small(), .Soft); field(s, mut v, "goal", "goal", "everything is finished", .Fill, "") }
+            }
+            v.scroll("list", ui.Box { h: .Fill }) { v =>
+                for i in 0..l.len() { item(s, mut v, i, l[i], w) }
+            }
+            if sleep {
+                v.row("own", ui.Box { h: .Fixed(38.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { v => word(mut v, k, "t", "Your own limit", .Ui, k.small() + 0.5, .Soft); air(mut v, "a"); field(s, mut v, "amount", "amount", "5.00", .Fixed(70.0), "sleep:own"); button(mut v, k, "go", "Start", .Plain, true, "sleep:own") }
+            }
+        }
+    }
+}
+fn lines_of(s: State, t: str, size: f32, w: f32) -> f32 { std.f32.ceil(s.g.text(t, .Ui, size) * 1.06 / w) }
+fn item_h(s: State, x: Item, w: f32) -> f32 {
+    let k = s.k
+    if x.head { return lines_of(s, x.name, k.small(), w - 40.0) * 17.0 + 11.0 }
+    if x.about.is_empty() { 32.0 } else { 31.0 + lines_of(s, x.about, k.small() - 0.5, w - 70.0) * 17.0 }
+}
+fn item(s: State, mut v: ui.View<Msg>, i: u64, x: Item, w: f32) {
+    let k = s.k
+    if x.head { v.col_ix(i, ui.Box { h: .Fixed(item_h(s, x, w)), justify: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { v => words(mut v, k, "t", x.name, .Ui, k.small(), .Faint) }; return }
+    let st = live(mut v, k, false)
+    v.row_ix(i, ui.Box { style: st, h: .Fixed(item_h(s, x, w)), align: .Center, gap: 9.0, pad: ui.Insets.xy(10.0, 0.0) }) { v =>
+        v.on_click(.Do(x.act.clone()))
+        if !x.icon.is_empty() { icon(mut v, k, "i", x.icon, 15.0, if x.danger { .Danger } else { .Soft }) }
+        v.col("n", ui.Box { gap: 1.0 }) { v =>
+            word(mut v, k, "t", s.g.cut(x.name, .Ui, k.ui(), w - 66.0), .Ui, k.ui(), if x.danger { .Danger } else { .Text })
+            if !x.about.is_empty() { words(mut v, k, "a", x.about, .Ui, k.small() - 0.5, .Faint) }
+        }
+        if x.on { icon(mut v, k, "c", "check", 14.0, .LightText) }
+    }
+    v.cursor(.Pointer)
+}
+
+/// Everything one can go to, for Ctrl+K.
+pub fn State.places(s: State) -> Vec<Item> {
+    let all: Vec<Item> = [it("New session", "Ctrl N", "plus", false, "new"), it("Settings", "Ctrl ,", "gear", false, "settings"), it("Show or hide sessions", "Ctrl B", "side", false, "sidebar")]
+    if s.on() {
+        for x in [("Show changes", "diff", "stage_on:changes"), ("Show GitHub", "branch", "stage_on:github"), ("Show the browser", "globe", "stage_on:browser"), ("Show the window it uses", "cursor", "stage_on:screen"), ("Show the gallery", "image", "stage_on:gallery"), ("Open a terminal here", "terminal", "stage_on:terminal"), ("Show background commands", "terminal", "stage_on:jobs")] { all.push(it(x.0, "", x.1, false, x.2)) }
+        all.push(it("Save this conversation as Markdown", "", "file", false, "export:${s.id()}"))
+        all.push(it(if jb(s.meta, "archived") { "Bring this session back" } else { "Archive this session" }, "", "archive", false, "archive:${s.id()}"))
+        all.push(it("Open the project folder", "", "folder", false, "path:${js(s.meta, "project")}"))
+    }
+    for x in [("Theme: Blood", "black and red", "blood"), ("Theme: Graphite", "dark", "graphite"), ("Theme: Paper", "light", "paper")] { all.push(it(x.0, x.1, "window", false, "set:theme=${x.2}")) }
+    for m in s.sessions { all.push(it(js(m, "title"), base(home_of(m)), "right", false, "session:${js(m, "id")}")) }
+    let q = s.val("palette").lower()
+    let out: Vec<Item> = []
+    for x in all {
+        let t = "${x.name} ${x.about}".lower()
+        let hit = true
+        for w in q.split(" ") { if !w.is_empty() && !t.contains(w) { hit = false } }
+        if hit && out.len() < 60 { out.push(it(x.name, x.about, x.icon, false, x.act)) }
+    }
+    move out
+}
+
+pub fn palette(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let l = s.places()
+    let st = framed(mut v, k, .Float, .Strong)
+    v.col("palette", ui.Box { style: st, w: .Fixed(std.num.min(s.w - 40.0, 560.0)), pad: ui.Insets.all(6.0), gap: 6.0 }) { v =>
+        v.on_click(.Fresh)
+        field(s, mut v, "palette", "palette", "Go to a session or do something", .Fill, "go")
+        v.on_key(.Down, ui.Mods {}, .Do("go_by:1"))
+        v.on_key(.Up, ui.Mods {}, .Do("go_by:-1"))
+        let from = if s.pick > 8 { s.pick - 8 } else { 0 }
+        for i in from..std.num.min(from + 11, l.len()) { v.row_ix(i, ui.Box {}) { v => row(mut v, k, "r", l[i].icon, short(l[i].name, 60), short(l[i].about, 26), i == s.pick, "go:$i") } }
+        if l.is_empty() { note(mut v, k, "none", "Nothing matches.") }
+    }
+}

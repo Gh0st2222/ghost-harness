@@ -1681,6 +1681,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "ghost-bridge"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "ghost-core",
+ "ignore",
+ "image",
+ "portable-pty",
+ "raw-window-handle",
+ "rfd",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "windows 0.61.3",
+]
+
+[[package]]
 name = "ghost-browser"
 version = "0.2.0"
 dependencies = [

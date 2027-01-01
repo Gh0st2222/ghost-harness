@@ -1,0 +1,658 @@
+/// Everything the window remembers, and what it asks the engine for.
+namespace ghost_ui
+
+pub enum Msg {
+    /// "verb:rest", see `act`.
+    Do(str)
+    Menu { name: str, at: ui.Rect }
+    Field { name: str, change: ui.FieldChange }
+    Edit { name: str, change: ui.EditorChange }
+    /// `h` is how high the page really is.
+    Press { page: u64, x: f32, y: f32, h: f32, clicks: u32 }
+    Over { page: u64, x: f32, y: f32, h: f32 }
+    Release { page: u64, x: f32, y: f32, h: f32 }
+    Wheel { page: u64, dy: f32, h: f32 }
+    Leave(u64)
+    Size { what: str, x: f32, ends: bool }
+    /// What the person does on the page or in a terminal: an event as the engine takes it.
+    Hand(str)
+    Key { key: ui.KeyIn, mods: ui.Mods }
+    Typed(str)
+    Fresh
+}
+
+struct Wait { id: u64, tag: str, arg: str }
+pub struct Input { pub name: str, pub f: ui.TextField }
+pub struct Paper { pub name: str, pub doc: ui.SharedDocument, pub owner: ui.authority.Owner }
+/// A picture on the graphics card. `state`: 0 asked for, 1 there, 2 not possible.
+pub struct Photo { pub src: str, pub id: u32, pub w: f32 = 0.0, pub h: f32 = 0.0, pub full_w: f32 = 0.0, pub full_h: f32 = 0.0, pub state: u8 = 0u8 }
+pub struct Pixels { pub id: u32, pub w: u64, pub h: u64, pub bytes: Vec<u8> }
+pub struct Term { pub id: str, pub vt: vt.Terminal, pub rows: u16, pub cols: u16, pub ended: bool = false, pub title: str = "" }
+
+pub const CHAT: u64 = 0
+pub const PANE: u64 = 1
+pub const SHEET: u64 = 2
+pub const CARD: u64 = 3
+
+pub struct State {
+    pub k: Look = Look {}, pub g: Widths = Widths {}
+    pub now: i64 = 0, pub w: f32 = 1200.0, pub h: f32 = 760.0, pub front: bool = true
+    // Talking to the engine.
+    pub out: str = "", waits: Vec<Wait> = [], next: u64 = 1
+    pub data: Map<str, std.json.Value> = Map.new(), pub busy: Map<str, bool> = Map.new()
+    // What the engine told.
+    pub ready: bool = false, pub trouble: str = ""
+    pub boot: std.json.Value = NIL, pub settings: std.json.Value = NIL, pub sessions: Vec<std.json.Value> = [], pub models: Vec<std.json.Value> = [], pub services: Vec<std.json.Value> = []
+    pub uploads: Vec<std.json.Value> = [], pub skills: Vec<std.json.Value> = [], pub commands: Vec<std.json.Value> = []
+    pub spare: std.json.Value = NIL, pub update: std.json.Value = NIL, pub acct: std.json.Value = NIL, pub pro: std.json.Value = NIL
+    pub checking: u64 = 0, pub asked_pro: i64 = 0
+    // The open session.
+    pub meta: std.json.Value = NIL, pub project: str = "", pub entries: Vec<std.json.Value> = [], pub early: std.json.Value = NIL, pub results: Map<str, u64> = Map.new()
+    pub lives: Vec<Live> = [Live {}], pub li: u64 = 0
+    loading: str = "", late: Vec<std.json.Value> = [], reaching: bool = false
+    pub back: str = "", pub ticks: Map<str, bool> = Map.new()
+    // The pages of text, and what has to be laid out anew.
+    pub pages: Vec<Page> = [Page { follow: true }, Page {}, Page {}, Page {}]
+    pub turns: Vec<(u64, u64)> = [], pub tail: u64 = 0, pub stale: u8 = 2u8, pub pane_stale: bool = true
+    pub open: Map<str, bool> = Map.new(), pub undone: Map<str, bool> = Map.new()
+    // The window.
+    pub sidebar: bool = true, pub stage: str = "", pub stage_turn: str = "", pub stage_w: f32 = 0.46, pub sizing: str = "", pub kept_closed: bool = false
+    pub dialog: str = "", pub section: str = "account", pub over_all: str = "", pub menu: str = "", pub menu_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    pub pick: u64 = 0, pub hours: bool = false, pub plan_open: bool = false
+    pub toast: str = "", pub toast_bad: bool = false, pub toast_until: i64 = 0
+    pub zoom: str = "", pub zoom_around: Vec<str> = []
+    pub inputs: Vec<Input> = [], pub papers: Vec<Paper> = [], seed: u64 = 1
+    pub photos: Vec<Photo> = [], pub pixels: Vec<Pixels> = [], pub gone: Vec<u32> = [], next_photo: u32 = 10u32
+    pub terms: Vec<Term> = [], pub term: u64 = 0, pub term_on: bool = false, pub page_on: bool = false
+    // The message box.
+    pub shots: Vec<std.json.Value> = [], pub pop: Vec<Item> = [], pub pop_from: u64 = 0, pub sending: bool = false, pub esc: i64 = 0, pub recall: i64 = -1
+    pub mode: str = "", pub effort: str = "", pub model: str = "", pub apart: bool = false, pub asleep: std.json.Value = NIL
+    // Questions.
+    pub chosen: Vec<str> = [], pub refusing: bool = false
+    // The panes.
+    pub file: str = "", pub term_typed: str = "", pub job: str = "", pub tab: str = ""
+    /// What the person is asked about once more, the card that is open below the changes, and the files ticked differently.
+    pub sure: str = "", pub card: str = "", pub picks: Map<str, bool> = Map.new(), pub picked: i64 = 0
+    /// What `git` runs for, when something was last asked for, the window that is watched, and when a command was last seen running.
+    pub doing: str = "", pub beats: Map<str, i64> = Map.new(), pub watching: str = "", pub job_over: i64 = 0
+    // For the loop.
+    pub copy: Option<str> = .None, pub paste: bool = false, pub quit: bool = false, pub prefs: std.json.Value = NIL, pub prefs_at: i64 = 0, pub focus: str = "", pub polls: Vec<(i64, str)> = []
+}
+
+pub fn State.live(s: State) -> view Live from { s } { s.lives[s.li] }
+pub fn State.id(s: State) -> str { js(s.meta, "id") }
+/// Whether a session is open.
+pub fn State.on(s: State) -> bool { s.meta.is_object() }
+pub fn State.set(s: State, key: str) -> str { js(s.settings, key) }
+pub fn State.yes(s: State, key: str) -> bool { jb(s.settings, key) }
+pub fn State.got(s: State, slot: str) -> std.json.Value { if s.data.get_view_str(slot) is .Some(v) { v.to_owned() } else { .Null } }
+pub fn State.asking(s: State, slot: str) -> bool { s.busy.contains_str(slot) }
+
+/// Asks the engine. `tag` and `arg` come back with the answer.
+pub fn State.call(mut s: State, name: str, args: std.json.Value, tag: str, arg: str) {
+    let line = obj([("id", num(s.next.to_i64())), ("call", text(name)), ("args", args.clone())])
+    s.out.push(line.encode())
+    s.out.push("\n")
+    s.waits.push(Wait { id: s.next, tag: tag.clone(), arg: arg.clone() })
+    s.next += 1
+}
+/// Asks, and only says when it went wrong.
+pub fn State.tell(mut s: State, name: str, args: std.json.Value) { s.call(name, args, "", "") }
+/// Asks, and puts the answer where the panes look for it.
+pub fn State.want(mut s: State, slot: str, name: str, args: std.json.Value) { s.busy.insert(slot.clone(), true); s.call(name, args, "slot", slot) }
+pub fn State.mine(s: State) -> std.json.Value { obj([("id", text(s.id()))]) }
+
+pub fn State.say(mut s: State, t: str, bad: bool) { s.toast = t.clone(); s.toast_bad = bad; s.toast_until = s.now + if bad { 7000 } else { 3000 } }
+
+// Fields and papers, by name.
+pub fn State.field_at(s: State, name: str) -> Option<u64> { for i in 0..s.inputs.len() { if s.inputs[i].name == name { return .Some(i) } }; .None }
+pub fn State.val(s: State, name: str) -> str { if s.field_at(name) is .Some(i) { s.inputs[i].f.value.clone() } else { "" } }
+pub fn State.fill(mut s: State, name: str, t: str) {
+    let at = if s.field_at(name) is .Some(i) { i } else { s.inputs.push(Input { name: name.clone(), f: ui.TextField {} }); s.inputs.len() - 1 }
+    let f = ui.TextField {}
+    f.set(t)
+    s.inputs[at].f = move f
+}
+pub fn State.paper_at(s: State, name: str) -> Option<u64> { for i in 0..s.papers.len() { if s.papers[i].name == name { return .Some(i) } }; .None }
+pub fn State.written(s: State, name: str) -> str { if s.paper_at(name) is .Some(i) { s.papers[i].doc.text().to_owned() } else { "" } }
+/// Each text is a document of its own, so undo never brings back what was sent.
+pub fn State.write(mut s: State, name: str, t: str) {
+    s.seed += 1
+    let .Some(doc) = ui.SharedDocument.new(ui.key("paper-${s.seed}"), t.clone(), ui.doc.HistoryLimit {}, 1) else { return }
+    let .Some(owner) = doc.mount(ui.key(name), 1) else { return }
+    if s.paper_at(name) is .Some(i) { s.papers[i].doc = move doc; s.papers[i].owner = owner } else { s.papers.push(Paper { name: name.clone(), doc: move doc, owner }) }
+}
+
+// Settings of the window itself.
+pub fn State.keep(mut s: State, key: str, v: std.json.Value) { put_in(mut s.prefs, key, v); s.prefs_at = s.now + 700 }
+
+pub fn home_of(m: std.json.Value) -> str { let c = jv(m, "copy"); if c.is_object() { js(c, "of") } else { js(m, "project") } }
+/// The user's own folder as ~.
+pub fn State.tilde(s: State, p: str) -> str { let u = js(s.boot, "user"); if !u.is_empty() && p.lower().starts_with(u.lower()) { "~${p[u.len()..p.len()]}" } else { p.clone() } }
+pub fn State.model_of(s: State, id: str) -> std.json.Value { for m in s.models { if js(m, "id") == id { return m.clone() } }; .Null }
+pub fn State.model_id(s: State) -> str { if s.on() { js(s.meta, "model") } else if !s.model.is_empty() { s.model.clone() } else { s.set("model") } }
+pub fn State.model_name(s: State, id: str) -> str { let m = s.model_of(id); if m.is_object() { js(m, "name") } else { let n = id.find(":") ?? 0; if n > 0 { id[n + 1..id.len()].clone() } else { id.clone() } } }
+pub fn State.mode_id(s: State) -> str { if s.on() { js(s.meta, "mode") } else if !s.mode.is_empty() { s.mode.clone() } else { s.set("mode") } }
+pub fn State.effort_id(s: State) -> str {
+    let want = if s.on() { js(s.meta, "effort") } else if !s.effort.is_empty() { s.effort.clone() } else { s.set("effort") }
+    let has = jt(s.model_of(s.model_id()), "efforts")
+    if has.is_empty() || has.contains(want) { return want }
+    // The nearest one it has, the stronger of two.
+    let (best, gap): (str, i64) = (want.clone(), 100)
+    for e in has { let d = rank(e) - rank(want); let far = if d < 0 { 0 - d } else { d }; if far < gap || far == gap && d > 0 { best = e.clone(); gap = far } }
+    move best
+}
+fn rank(e: str) -> i64 { match e { "minimal" => 0, "low" => 1, "medium" => 2, "high" => 3, "xhigh" => 4, _ => 5 } }
+pub fn effort_name(e: str) -> str { match e { "minimal" => "Instant", "low" => "Quick", "medium" => "Balanced", "high" => "Thorough", "xhigh" => "Deep", "max" => "Maximum", _ => e.clone() } }
+pub fn mode_name(m: str) -> str { match m { "plan" => "Plan", "ask" => "Ask", "full" => "Full access", _ => "Auto" } }
+pub fn State.has_pro(s: State) -> bool { for x in s.services { if js(x, "id") == "ghostpro" && jb(x, "connected") { return true } }; false }
+
+// Where things go.
+pub fn State.side_w(s: State) -> f32 { if s.sidebar && s.w > 820.0 { 256.0 } else { 0.0 } }
+pub fn State.stage_px(s: State) -> f32 { if s.stage.is_empty() { 0.0 } else { let room = s.w - s.side_w(); if s.w < 1000.0 { room } else { std.f32.round(room * s.stage_w) } } }
+pub fn State.chat_w(s: State) -> f32 { s.w - s.side_w() - s.stage_px() }
+pub fn State.column(s: State) -> f32 { std.num.max(std.num.min(s.chat_w() - 56.0, 760.0), 200.0) }
+
+/// Lays everything out anew.
+pub fn State.again(mut s: State) { s.stale = 2u8; s.pane_stale = true }
+pub fn State.look(mut s: State) {
+    s.k.theme = theme_of(s.set("theme"))
+    let size = jf(s.settings, "text_size").to_f32()
+    s.k.fs = if size > 9.0 { size } else { 14.0 }
+    s.g.k = s.k
+    s.again()
+}
+pub fn State.save(mut s: State) { s.look(); s.call("save_settings", obj([("settings", s.settings.clone())]), "saved", "") }
+
+pub fn State.start(mut s: State) {
+    s.call("prefs", NIL, "prefs", "")
+    s.call("boot", NIL, "boot", "first")
+    s.call("update_now", NIL, "update", "")
+    s.call("uploads", NIL, "uploads", "")
+    s.call("spare", NIL, "spare", "")
+}
+pub fn State.load_models(mut s: State) {
+    s.call("models", obj([("saved", flag(true))]), "models", "")
+    for of in jt(s.settings, "connected") { s.checking += 1; s.call("models", obj([("of", text(of))]), "models", of) }
+    s.call("services", NIL, "services", "")
+}
+/// The plan and the account. What was known shows at once.
+pub fn State.load_account(mut s: State, force: bool) {
+    if !force && s.now - s.asked_pro < 20000 { return }
+    if s.asked_pro == 0 { s.call("pro_saved", NIL, "pro_saved", "") }
+    s.asked_pro = s.now
+    s.call("account_status", NIL, "acct", "")
+    s.call("pro_status", obj([("force", flag(true))]), "pro", "")
+}
+pub fn State.extras(mut s: State) { s.call("extras", obj([("project", text(if s.on() { js(s.meta, "project") } else { s.project.clone() }))]), "extras", "") }
+pub fn State.refresh(mut s: State) { s.call("sessions", NIL, "sessions", "") }
+
+pub fn State.live_at(mut s: State, id: str) -> u64 {
+    if id.is_empty() { return 0 }
+    for i in 1..s.lives.len() { if s.lives[i].id == id { return i } }
+    s.lives.push(Live { id: id.clone(), at: s.now, asked: s.now })
+    s.lives.len() - 1
+}
+
+pub fn State.visit(mut s: State, id: str) {
+    if s.id() == id || id.is_empty() { return }
+    s.loading = id.clone()
+    s.late.clear()
+    s.call("open_session", obj([("id", text(id))]), "open", id)
+}
+/// The draft stays with its session.
+fn State.stash(mut s: State) { let t = s.written("draft"); let id = s.id(); s.keep_draft(id, t) }
+pub fn State.keep_draft(mut s: State, id: str, t: str) {
+    let all = jv(s.prefs, "drafts")
+    if !all.is_object() { all = std.json.object().finish() }
+    let key = if id.is_empty() { "home" } else { id.clone() }
+    if js(all, key) == t { return }
+    if t.trim().is_empty() { drop_in(mut all, key) } else { put_in(mut all, key, text(t)) }
+    s.keep("drafts", all)
+}
+fn State.unstash(mut s: State) { let id = s.id(); let t = js(jv(s.prefs, "drafts"), if id.is_empty() { "home" } else { id }); s.write("draft", t); s.shots.clear(); s.pop.clear(); s.recall = -1; s.focus = "draft" }
+
+fn jobs_of(l: Vec<std.json.Value>, now: i64) -> Vec<std.json.Value> {
+    // Counting on needs the start, not the age at the time of the message.
+    let out: Vec<std.json.Value> = []
+    for j in l { let x = j.clone(); put_in(mut x, "since", num(now - (jf(j, "seconds") * 1000.0).to_i64())); out.push(move x) }
+    move out
+}
+
+fn State.show(mut s: State, r: std.json.Value) {
+    s.stash()
+    s.meta = jv(r, "meta")
+    s.unstash()
+    s.project = home_of(s.meta)
+    s.take_entries(r)
+    s.loading = ""
+    let id = s.id()
+    let i = s.live_at(id)
+    s.li = i
+    s.lives[i].running = jb(r, "running")
+    if s.lives[i].running && s.lives[i].since == 0 { s.lives[i].since = s.now }
+    s.lives[i].asks = jl(r, "asks")
+    s.lives[i].queue = jl(r, "queue")
+    s.lives[i].jobs = jobs_of(jl(r, "processes"), s.now)
+    s.lives[i].winding = jb(r, "winding")
+    s.lives[i].windows = jl(r, "windows")
+    s.stage_turn = ""
+    s.back = ""
+    s.hours = false
+    s.open.clear()
+    s.chosen.clear()
+    s.refusing = false
+    s.pages[CHAT].follow = true
+    s.pages[CHAT].from = .None
+    s.data.clear()
+    s.extras()
+    s.again()
+    s.freshen()
+}
+fn State.take_entries(mut s: State, r: std.json.Value) {
+    s.entries = jl(r, "entries")
+    for e in move std.mem.take(mut s.late) { let had = false; for x in s.entries { if js(x, "id") == js(e, "id") { had = true } }; if !had { s.entries.push(move e) } }
+    s.early = jv(r, "early")
+    s.index()
+}
+pub fn State.index(mut s: State) { s.results.clear(); for i in 0..s.entries.len() { if js(s.entries[i], "type") == "tool" { s.results.insert(js(s.entries[i], "call_id"), i) } }; s.stale = 2u8 }
+
+pub fn State.older(mut s: State) {
+    if !s.on() || s.entries.is_empty() || ji(s.early, "count") == 0 || s.reaching { return }
+    s.reaching = true
+    s.call("earlier", obj([("id", text(s.id())), ("before", text(js(s.entries[0], "id"))), ("to", NIL)]), "older", s.id())
+}
+/// Loads the newest part anew, so a session that runs for days stays quick.
+fn State.shorten(mut s: State) {
+    if !s.loading.is_empty() || s.reaching { return }
+    let id = s.id()
+    s.loading = id.clone()
+    s.late.clear()
+    s.call("open_session", obj([("id", text(id))]), "shorter", id)
+}
+
+pub fn State.go_home(mut s: State) {
+    s.stash()
+    s.meta = NIL
+    s.unstash()
+    s.entries.clear(); s.results.clear(); s.early = NIL; s.li = 0; s.hours = false; s.stage = ""; s.loading = ""; s.back = ""
+    s.again()
+}
+
+pub fn State.change(mut s: State, id: str, change: std.json.Value) {
+    if s.id() == id { for key in keys(change) { put_in(mut s.meta, key, jv(change, key)) } }
+    for i in 0..s.sessions.len() { if js(s.sessions[i], "id") == id { for key in keys(change) { put_in(mut s.sessions[i], key, jv(change, key)) } } }
+    s.call("change_session", obj([("id", text(id)), ("change", change.clone())]), "refresh", "")
+    s.stale = std.num.max(s.stale, 1u8)
+}
+
+pub fn State.show_stage(mut s: State, what: str, turn: str) {
+    s.stage = what.clone()
+    s.stage_turn = turn.clone()
+    if what.is_empty() { s.kept_closed = true }
+    s.pages[PANE].scroll = 0.0
+    s.pages[PANE].from = .None
+    s.again()
+    s.freshen()
+}
+/// Brings up what the agent is using, unless the user closed the pane or is in the terminal.
+fn State.follow(mut s: State, id: str, what: str) {
+    if s.id() == id && !s.kept_closed && s.stage != "terminal" && s.w > 1000.0 && s.stage != what { s.stage = what.clone(); s.stage_turn = ""; s.again(); s.freshen() }
+}
+/// Asks for what the open pane shows.
+pub fn State.freshen(mut s: State) {
+    s.pane_stale = true
+    if !s.on() { return }
+    let id = s.id()
+    match s.stage {
+        "changes" => {
+            s.want("changes", "changes", obj([("id", text(id)), ("since", NIL), ("turn", if s.stage_turn.is_empty() { NIL } else { text(s.stage_turn) })]))
+            s.want("repo", "repo", obj([("id", text(id))]))
+            if jv(s.meta, "copy").is_object() { s.want("copy", "copy_state", obj([("id", text(id))])) }
+        }
+        "github" => { s.want("hub", "github", obj([("id", text(id)), ("fetch", flag(false))])); s.want("lists", "github_lists", obj([("id", text(id))])) }
+        "browser" => if s.live().url.is_empty() { s.want("local", "local_pages", NIL) }
+        "gallery" => {}
+        "terminal" => { if s.terms.is_empty() { s.new_term() }; s.term_on = true }
+        _ => {}
+    }
+}
+
+pub fn State.new_term(mut s: State) {
+    s.seed += 1
+    let id = "t${s.seed}-${s.now}"
+    let (rows, cols) = s.term_size()
+    let cwd = if s.on() { js(s.meta, "project") } else { s.project.clone() }
+    s.call("open_term", obj([("id", text(id)), ("cwd", text(cwd)), ("cols", num(cols.to_i64())), ("rows", num(rows.to_i64()))]), "term", id)
+    s.terms.push(Term { id: move id, vt: vt.Terminal.new(rows.to_u64(), cols.to_u64()), rows, cols, title: "Terminal ${s.terms.len() + 1}" })
+    s.term = s.terms.len() - 1
+    s.term_on = true
+}
+pub fn State.term_size(s: State) -> (u16, u16) {
+    let size = s.k.fs * 0.92
+    let w = std.num.max(s.g.of(0x6Eu32, .Mono, size), 4.0)
+    let cols = std.num.max((s.stage_px() - 24.0) / w, 20.0).to_u64()
+    let rows = std.num.max((s.h - 44.0 - 40.0 - 16.0) / std.f32.round(size * 1.45), 5.0).to_u64()
+    (rows.to_u16(), cols.to_u16())
+}
+
+/// The picture for a source, asked for the first time it is needed.
+pub fn State.photo(s: State, src: str) -> Option<u64> { for i in 0..s.photos.len() { if s.photos[i].src == src { return .Some(i) } }; .None }
+pub fn State.need(mut s: State, src: str, most: i64) {
+    if src.is_empty() || s.photo(src) is .Some(_) { return }
+    if s.photos.len() > 60 { s.gone.push(s.photos[0].id); let _ = s.photos.remove(0) ?? Photo { src: "", id: 0u32 } }
+    s.next_photo += 1u32
+    s.photos.push(Photo { src: src.clone(), id: s.next_photo })
+    s.call("picture", obj([("src", text(src)), ("w", num(most)), ("h", num(most))]), "picture", src)
+}
+/// Live pictures of the page and the window always use the same place.
+pub fn State.frame(mut s: State, d: std.json.Value, move bytes: Vec<u8>) {
+    if js(d, "session") != s.id() { return }
+    let of = js(d, "of")
+    let (w, h) = (ji(d, "iw"), ji(d, "ih"))
+    let at = if s.photo("live:$of") is .Some(i) { i } else { s.next_photo += 1u32; s.photos.insert(0, Photo { src: "live:$of", id: s.next_photo }) ?? {}; 0 }
+    s.photos[at].w = w.to_f32(); s.photos[at].h = h.to_f32(); s.photos[at].state = 1u8
+    if of == "page" { let l = s.li; s.lives[l].pw = jf(d, "width").to_f32(); s.lives[l].ph = jf(d, "height").to_f32() }
+    s.pixels.push(Pixels { id: s.photos[at].id, w: w.to_u64(), h: h.to_u64(), bytes: move bytes })
+}
+
+pub fn count_of(p: Vec<str>) -> str { if p.len() == 1 { p[0].clone() } else { "${p.len()} files" } }
+pub fn kept_of(p: Vec<str>) -> str { if p.is_empty() { "" } else { " ${count_of(p)} changed again in the meantime and stayed as ${if p.len() == 1 { "it is" } else { "they are" }}." } }
+
+/// One line from the engine.
+pub fn State.hear(mut s: State, v: std.json.Value, move bytes: Vec<u8>) {
+    let event = js(v, "event")
+    match event {
+        "" => {
+            let id = ji(v, "id").to_u64()
+            let at: u64 = s.waits.len()
+            for i in 0..s.waits.len() { if s.waits[i].id == id { at = i } }
+            if at == s.waits.len() { return }
+            let w = Wait { id, tag: s.waits[at].tag.clone(), arg: s.waits[at].arg.clone() }
+            let _ = s.waits.remove(at) ?? Wait { id: 0, tag: "", arg: "" }
+            let error = jv(v, "error")
+            if error is .Null { let ok = jv(v, "ok"); s.answer(w.tag, w.arg, ok, move bytes) } else { s.failed(w.tag, w.arg, js(v, "error")) }
+        }
+        "ghost" => { let d = jv(v, "data"); s.event(d) }
+        "frame" => { let d = jv(v, "data"); s.frame(d, move bytes) }
+        "terminal" => { let d = jv(v, "data"); s.term_data(d) }
+        "update" => s.update = jv(v, "data")
+        "show" => { s.dialog = ""; s.visit(js(v, "data")) }
+        "quit" => s.quit = true
+        _ => {}
+    }
+}
+
+fn State.term_data(mut s: State, d: std.json.Value) {
+    for i in 0..s.terms.len() {
+        if s.terms[i].id != js(d, "id") { continue }
+        if jb(d, "ended") { s.terms[i].ended = true; continue }
+        let raw = std.enc.base64_decode_vec(std.bytes.of_str(js(d, "data")).view_of(), .Standard) ?? []
+        s.terms[i].vt.feed(raw.view_of())
+        // What programs ask the terminal goes back to them.
+        let said: Vec<vt.Event> = []
+        s.terms[i].vt.drain_events(mut said)
+        for e in said { match e { .Reply(b) => { let t = std.text.from_utf8_lossy(b.view_of()); let id = s.terms[i].id.clone(); s.tell("write_term", obj([("id", text(id)), ("text", text(t))])) }, .Title(t) => s.terms[i].title = base(t), _ => {} } }
+    }
+}
+
+fn State.failed(mut s: State, tag: str, arg: str, error: str) {
+    match tag {
+        "slot" => { s.busy.remove(arg); let old = s.got(arg); if old is .Null { s.data.insert("$arg!", text(error)) } else { s.say(error, true) }; s.data.insert("$arg!", text(error)); s.pane_stale = true }
+        "quiet" | "pro_saved" | "acct" | "pro" => {}
+        "picture" => if s.photo(arg) is .Some(i) { s.photos[i].state = 2u8 }
+        "models" => if !arg.is_empty() { s.checking = s.checking.saturating_sub(1); s.call("services", NIL, "services", "") }
+        "sent" => {
+            // What couldn't be sent goes back into the message box.
+            s.sending = false
+            s.say(error, true)
+            let d = std.json.Value.parse(arg) ?? NIL
+            if s.written("draft").trim().is_empty() { s.write("draft", js(d, "text")); s.shots = jl(d, "shots") }
+        }
+        "older" => s.reaching = false
+        "open" | "shorter" => { s.loading = ""; s.say(error, true) }
+        "boot" => { s.trouble = error.clone(); s.say(error, true) }
+        "deleted" => { s.say(error, true); s.refresh() }
+        _ => { s.busy.remove(tag); s.say(error, true) }
+    }
+}
+
+fn State.answer(mut s: State, tag: str, arg: str, v: std.json.Value, move bytes: Vec<u8>) {
+    match tag {
+        "" | "quiet" => {}
+        "slot" => { s.busy.remove(arg); s.data.remove("$arg!"); s.data.insert(arg.clone(), v.clone()); s.pane_stale = true; s.landed(arg, v) }
+        "prefs" => {
+            s.prefs = if v.is_object() { v.clone() } else { std.json.object().finish() }
+            if jv(s.prefs, "sidebar") is .Bool { .. } { s.sidebar = jb(s.prefs, "sidebar") }
+            let w = jf(s.prefs, "stage").to_f32()
+            if w > 0.2 { s.stage_w = std.num.clamp(w, 0.28, 0.7) }
+            s.plan_open = jb(s.prefs, "plan_open")
+            s.fill("amount", js(s.prefs, "amount"))
+            if s.written("draft").is_empty() && !s.on() { s.write("draft", js(jv(s.prefs, "drafts"), "home")) }
+        }
+        "boot" => {
+            s.boot = v.clone()
+            s.settings = jv(v, "settings")
+            s.look()
+            if arg == "settings" { return }
+            s.sessions = jl(v, "sessions")
+            if arg != "first" { s.load_models(); return }
+            let recent = jt(s.settings, "recent_projects")
+            s.project = if recent.is_empty() { "" } else { recent[0].clone() }
+            s.ready = true
+            let version = js(v, "version")
+            let before = js(s.prefs, "version")
+            if before != version { if !before.is_empty() { s.say("Ghost is now $version.", false) }; s.keep("version", text(version)) }
+            if !jb(v, "stop_key") { s.say("Another program uses Ctrl+Alt+Esc, so it won’t stop Ghost. Press Esc twice in this window instead.", true) }
+            s.load_models()
+            s.extras()
+            s.load_account(false)
+            // After an update, the work goes on by itself, so show it.
+            let on = ""
+            for m in s.sessions { if jb(m, "running") { on = js(m, "id") } }
+            s.visit(on)
+        }
+        "saved" => put_in(mut s.boot, "has_key", v)
+        "update" => s.update = v.clone()
+        "uploads" => s.uploads = items(v)
+        "spare" => s.spare = v.clone()
+        "models" => { if v.len() > 0 { s.models = items(v) }; if !arg.is_empty() { s.checking = s.checking.saturating_sub(1); s.call("services", NIL, "services", "") } }
+        "services" => s.services = items(v)
+        "pro_saved" => { if s.pro is .Null { s.pro = jv(v, "pro") }; if s.acct is .Null { s.acct = jv(v, "account") } }
+        "acct" => {
+            s.acct = v.clone()
+            // Reading the account can link this computer to its plan, and then there is a plan to read.
+            if s.pro is .Null { for x in jl(v, "subscriptions") { if js(x, "product") == "ghost" && jb(x, "usable") { s.call("pro_status", obj([("force", flag(true))]), "pro", "") } } }
+            s.need(js(jv(v, "user"), "picture_data"), 96)
+            let pic = js(jv(v, "user"), "picture")
+            if !pic.is_empty() { s.call("account_avatar", obj([("url", text(pic))]), "avatar", pic) }
+        }
+        "avatar" => { let d = v.as_str() ?? ""; if !d.is_empty() { s.data.insert("avatar", text(d)); s.need(d, 96) } }
+        "pro" => s.pro = v.clone()
+        "extras" => { s.skills = jl(v, "skills"); s.commands = jl(v, "commands") }
+        "sessions" => s.sessions = items(v)
+        "refresh" => s.refresh()
+        "open" => if s.loading == arg { s.show(v) }
+        "shorter" => if s.loading == arg { s.loading = ""; if s.id() == arg && s.pages[CHAT].follow && s.back.is_empty() { s.take_entries(v) } }
+        "older" => {
+            s.reaching = false
+            let l = jl(v, "entries")
+            if s.id() != arg || l.is_empty() { return }
+            for e in move std.mem.take(mut s.entries) { l.push(move e) }
+            s.entries = move l
+            s.early = jv(v, "early")
+            // What the person looks at stays where it is.
+            let gap = s.pages[CHAT].total - s.pages[CHAT].scroll
+            s.index()
+            s.lay_chat()
+            if !s.pages[CHAT].follow { s.pages[CHAT].scroll = s.pages[CHAT].total - gap; s.pages[CHAT].settle() }
+        }
+        "created" => {
+            s.apart = false
+            s.show(v)
+            let d = std.json.Value.parse(arg) ?? NIL
+            let want = std.json.object()
+            if js(d, "effort") != js(s.meta, "effort") { want.push("effort", jv(d, "effort")) }
+            if js(d, "model") != js(s.meta, "model") { want.push("model", jv(d, "model")) }
+            let w = want.finish()
+            if w.len() > 0 { s.change(s.id(), w) }
+            if jv(d, "away").is_object() { s.tell("set_away", obj([("id", text(s.id())), ("limit", jv(jv(d, "away"), "limit")), ("goal", jv(jv(d, "away"), "goal"))])); s.asleep = NIL }
+            s.call("send", obj([("id", text(s.id())), ("text", jv(d, "text")), ("images", jv(d, "images"))]), "sent", arg)
+            s.call("boot", NIL, "boot", "settings")
+            s.write("draft", "")
+        }
+        "sent" => { s.sending = false; s.refresh() }
+        "back_text" => if v.is_object() { s.put_draft(js(v, "text"), jt(v, "images")) }
+        "forked" => { let id = v.as_str() ?? ""; s.refresh(); s.visit(id); s.say("This is a new session. The old one stays as it was.", false) }
+        "save_as" => { let p = first_path(v); if !p.is_empty() { s.call("export_session", obj([("id", text(arg)), ("path", text(p))]), "say", "Saved.") } }
+        "say" => s.say(arg, false)
+        "add" => for p in paths(v) { s.add_file(p) }
+        "shot" => { let src = v.as_str() ?? ""; if !src.is_empty() { s.shots.push(obj([("src", text(src)), ("path", if arg.is_empty() { NIL } else { text(arg) })])); s.need(src, 240) } }
+        "picture" => if s.photo(arg) is .Some(i) {
+            s.photos[i].w = jf(v, "w").to_f32(); s.photos[i].h = jf(v, "h").to_f32(); s.photos[i].full_w = jf(v, "full_w").to_f32(); s.photos[i].full_h = jf(v, "full_h").to_f32(); s.photos[i].state = 1u8
+            s.pixels.push(Pixels { id: s.photos[i].id, w: ji(v, "w").to_u64(), h: ji(v, "h").to_u64(), bytes: move bytes })
+        }
+        "folder" => { let p = first_path(v); if !p.is_empty() { s.project = p.clone(); s.extras() } }
+        "folder_for" => { let p = first_path(v); if !p.is_empty() { s.act_with(arg, p) } }
+        "files" => if arg == s.pop_query() { let l: Vec<Item> = []; for i in 0..v.len() { if v.at_view(i) is .Some(x) { let f = x.as_str() ?? ""; l.push(Item { name: f.clone(), act: "put:$f " }) } }; s.pop = move l; s.pick = 0 }
+        "rewound" => {
+            if !v.is_object() { return }
+            let d = std.json.Value.parse(arg) ?? NIL
+            let at = s.entries.len()
+            for i in 0..s.entries.len() { if js(s.entries[i], "id") == js(d, "entry") { at = i } }
+            s.entries.truncate(at)
+            s.index()
+            s.back = ""
+            if s.entries.is_empty() && ji(s.early, "count") > 0 { s.shorten() }
+            put_in(mut s.meta, "plan", list([]))
+            put_in(mut s.meta, "stages", jv(v, "stages"))
+            s.put_draft(js(v, "text"), jt(v, "images"))
+            s.say(if jb(d, "files") { "Went back and restored ${count_of(jt(v, "restored"))}.${kept_of(jt(v, "kept"))}" } else { "Went back. Files were left as they are." }, false)
+            s.freshen()
+        }
+        "undone" => { s.undone.insert(arg.clone(), true); s.stale = 2u8 }
+        "deleted" => { let id = arg.clone(); s.keep_draft(id, ""); if s.id() == id { s.meta = NIL; s.go_home() }; s.refresh(); s.say("Deleted.", false) }
+        "fresh" => { s.busy.remove(arg); s.freshen(); s.refresh() }
+        "reload" => { s.busy.remove(arg); s.call("boot", NIL, "boot", "again"); s.load_account(true) }
+        "disk" => { s.want("disk", "disk", NIL); s.say(arg, false) }
+        "close" => if ji(v, "running") + ji(v, "jobs") > 0 { s.data.insert("closing", v.clone()); s.dialog = "closing" } else { s.quit = true }
+        "pasted" => if v is .Str { .. } { s.answer("shot", "", v, []) }
+        "job_text" => s.job_came(arg, v)
+        "term" => {}
+        "code" => s.signing(arg, v)
+        "poll" => s.polled(arg, v)
+        _ => { let _ = s.busy.remove(tag) }
+    }
+}
+
+pub fn first_path(v: std.json.Value) -> str { let l = paths(v); if l.is_empty() { "" } else { l[0].clone() } }
+pub fn paths(v: std.json.Value) -> Vec<str> { let out: Vec<str> = []; if v is .Str { value } { out.push(value.clone()) }; if v.is_array() { for i in 0..v.len() { if v.at_view(i) is .Some(x) { out.push(x.as_str() ?? "") } } }; move out }
+
+pub fn State.put_draft(mut s: State, t: str, images: Vec<str>) {
+    let now = s.written("draft").trim().clone()
+    s.write("draft", if now.is_empty() { t.clone() } else if t.is_empty() { move now } else { "$now\n\n$t" })
+    s.focus = "draft"
+    for p in images { s.call("load_image", obj([("path", text(p))]), "shot", p) }
+}
+/// Pictures are shown to the model, everything else is named so it can open it.
+pub fn State.add_file(mut s: State, p: str) {
+    let l = p.lower()
+    if l.ends_with(".png") || l.ends_with(".jpg") || l.ends_with(".jpeg") || l.ends_with(".gif") || l.ends_with(".webp") || l.ends_with(".bmp") { s.call("load_image", obj([("path", text(p))]), "shot", p) }
+    else { let t = s.written("draft"); s.write("draft", "$t${if t.is_empty() || t.ends_with(" ") || t.ends_with("\n") { "" } else { " " }}${if p.contains(" ") { "\"$p\"" } else { p.clone() }} "); s.focus = "draft" }
+}
+
+fn State.event(mut s: State, e: std.json.Value) {
+    let id = js(e, "session")
+    let kind = js(e, "kind")
+    let i = s.live_at(id)
+    let here = !id.is_empty() && s.id() == id
+    let row: Option<u64> = .None
+    for n in 0..s.sessions.len() { if js(s.sessions[n], "id") == id { row = .Some(n) } }
+    if here { s.stale = std.num.max(s.stale, 1u8) }
+    match kind {
+        "uploads" => s.uploads = jl(e, "list")
+        "spare" => s.spare = jv(e, "state")
+        "started" => { s.lives[i].running = true; s.lives[i].since = s.now; s.lives[i].at = s.now; if row is .Some(n) { put_in(mut s.sessions[n], "running", flag(true)) }; if here { s.stale = 2u8 } }
+        "reasoning" => { s.lives[i].reasoning.push(js(e, "text")); s.lives[i].notice = "" }
+        "text" => { s.lives[i].text.push(js(e, "text")); s.lives[i].notice = "" }
+        "clear" => { s.lives[i].clear(); s.lives[i].notice = js(e, "notice") }
+        "writing" => { s.lives[i].writing = js(e, "name"); s.lives[i].writing_size = ji(e, "size") }
+        "entry" => {
+            let x = jv(e, "entry")
+            let t = js(x, "type")
+            s.lives[i].at = s.now
+            if t == "assistant" { s.lives[i].clear() }
+            if t != "user" || !jb(x, "auto") { s.lives[i].notice = "" }
+            if t == "tool" { let c = js(x, "call_id"); s.lives[i].active.retain({ a => a.call != c }); s.lives[i].output.remove(c); s.lives[i].helpers.remove(c) }
+            if s.loading == id { s.late.push(x.clone()) }
+            if here {
+                if t == "tool" { s.results.insert(js(x, "call_id"), s.entries.len()) }
+                let files = jn(x, "files")
+                s.entries.push(x.clone())
+                s.stale = std.num.max(s.stale, if t == "user" && !jb(x, "auto") { 2u8 } else { 1u8 })
+                if s.entries.len() > 1500 && s.pages[CHAT].follow && t != "assistant" { s.shorten() }
+                if t == "turn" {
+                    if files > 0 && s.stage.is_empty() { s.follow(id, "changes") } else if s.stage == "changes" || s.stage == "github" { s.freshen() }
+                }
+                if s.stage == "changes" && t == "tool" && (js(x, "name") == "edit" || js(x, "name") == "write" || js(x, "name") == "shell") { s.polls.retain({ p => p.1 != "freshen" }); s.polls.push((s.now + 900, "freshen")) }
+            }
+        }
+        "running" => {
+            let c = js(e, "call")
+            s.lives[i].active.retain({ a => a.call != c })
+            let a = jv(e, "args")
+            s.lives[i].active.push(Active { call: move c, name: js(e, "name"), args: move a, at: s.now })
+            if js(e, "name") == "browser" { s.follow(id, "browser") }
+        }
+        "output" => {
+            let c = js(e, "call")
+            let t = if s.lives[i].output.get_view(c) is .Some(o) { o.to_owned() } else { "" }
+            t.push(js(e, "text"))
+            if t.len() > 30000 { t = t[t.floor_char_boundary(t.len() - 24000)..t.len()].clone() }
+            s.lives[i].output.insert(move c, move t)
+        }
+        "helper" => {
+            let c = js(e, "call")
+            let t = if s.lives[i].helpers.get_view(c) is .Some(o) { o.to_owned() } else { "" }
+            if !t.is_empty() { t.push("\n") }
+            t.push(js(e, "text"))
+            s.lives[i].helpers.insert(move c, move t)
+        }
+        "plan" => if here { put_in(mut s.meta, "plan", jv(e, "steps")); put_in(mut s.meta, "stages", jv(e, "stages")) }
+        "ask" => { if s.lives[i].asks.is_empty() { s.lives[i].asked = s.now }; s.lives[i].asks.push(jv(e, "ask")); if row is .Some(n) { put_in(mut s.sessions[n], "waiting", flag(true)) }; if here { s.fill("note", "") } }
+        "answered" => {
+            let a = js(e, "ask")
+            s.lives[i].asks.retain({ x => js(x, "id") != a })
+            let more = s.lives[i].asks.len() > 0
+            if row is .Some(n) { put_in(mut s.sessions[n], "waiting", flag(more)) }
+            if here { s.chosen.clear(); s.refusing = false; s.fill("note", "") }
+            // The answer may have added a rule. Without this, the next saved setting would drop it again.
+            s.call("boot", NIL, "boot", "settings")
+        }
+        "queue" => s.lives[i].queue = jl(e, "messages")
+        "meta" => {
+            let m = jv(e, "meta")
+            if here { s.meta = m.clone() }
+            if row is .Some(n) { for key in keys(m) { put_in(mut s.sessions[n], key, jv(m, key)) } }
+        }
+        "processes" => s.lives[i].jobs = jobs_of(jl(e, "list"), s.now)
+        "winding" => s.lives[i].winding = jb(e, "on")
+        "screen" => { s.lives[i].app = js(e, "app"); s.lives[i].title = js(e, "title"); s.lives[i].window = ji(e, "window"); s.lives[i].hidden = jb(e, "hidden"); if !js(e, "app").is_empty() { s.follow(id, "screen") } }
+        "windows" => { if s.lives[i].windows.is_empty() && s.lives[i].running { s.follow(id, "screen") }; s.lives[i].windows = jl(e, "list") }
+        "browser" => {
+            let b = jv(e, "live")
+            if js(b, "type") == "cursor" { s.lives[i].px = jf(b, "x").to_f32(); s.lives[i].py = jf(b, "y").to_f32(); if jb(b, "press") { s.lives[i].press = s.now } }
+            else { s.lives[i].url = js(b, "url"); s.lives[i].page = js(b, "title"); if here && s.stage == "browser" { s.fill("address", js(b, "url")) } }
+        }
+        "ended" => {
+            s.lives[i].running = false; s.lives[i].winding = false
+            s.lives[i].clear(); s.lives[i].active.clear(); s.lives[i].output.clear(); s.lives[i].helpers.clear(); s.lives[i].notice = ""
+            if row is .Some(n) { put_in(mut s.sessions[n], "running", flag(false)); put_in(mut s.sessions[n], "waiting", flag(false)) }
+            s.kept_closed = false
+            if s.toast.starts_with("Press Esc again") { s.toast = "" }
+            s.refresh()
+            if here { s.stale = 2u8; s.freshen() }
+        }
+        _ => {}
+    }
+}

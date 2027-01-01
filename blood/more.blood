@@ -1,0 +1,12 @@
+namespace ghost_ui
+pub fn State.act_settings(mut s: State, verb: str, a: str, mut cmds: ui.Cmds<Msg>) { let _ = cmds.is_empty(); if verb == a { s.now = s.now } }
+pub fn State.landed_settings(mut s: State, slot: str, v: std.json.Value) { if slot.is_empty() && v is .Null { s.now = s.now } }
+pub fn State.settings_items(s: State, name: str, a: str, mut out: Vec<Item>) { if name == a && s.ready { out.clear() } }
+pub fn State.opened_dialog(mut s: State) { s.pane_stale = true }
+pub fn State.signing(mut s: State, arg: str, v: std.json.Value) { if arg.is_empty() && v is .Null { s.now = s.now } }
+pub fn State.polled(mut s: State, arg: str, v: std.json.Value) { if arg.is_empty() && v is .Null { s.now = s.now } }
+pub fn connect(s: State, mut v: ui.View<Msg>, first: bool) { note(mut v, s.k, "c", if first { "" } else { " " }) }
+pub fn settings(s: State, mut v: ui.View<Msg>) { note(mut v, s.k, "c", "settings") }
+pub fn dialogs(s: State, mut v: ui.View<Msg>) { note(mut v, s.k, "c", "dialog") }
+pub fn plans(s: State, mut v: ui.View<Msg>) { note(mut v, s.k, "c", "plans") }
+pub fn State.typed(mut s: State, name: str) { if name == "palette" { s.pick = 0 }; if name == "find_file" || name == "filter" { s.pane_stale = true } }

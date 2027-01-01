@@ -1,0 +1,391 @@
+/// The message box, and what stands above it: questions, the plan, where the time went.
+namespace ghost_ui
+
+/// How high the writing may be.
+fn State.area_h(s: State) -> f32 {
+    let t = s.written("draft")
+    let g = s.k.fs * 1.04
+    let w = s.column() - 30.0
+    let n: u64 = 0
+    for l in t.lines() { n += 1 + (s.g.text(l, .Prose, g) / w).to_u64() }
+    if t.ends_with("\n") || n == 0 { n += 1 }
+    std.num.min(n.to_f32() * std.f32.round(g * 1.5) + 8.0, 300.0)
+}
+
+pub fn dock(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let l = s.live()
+    if s.on() {
+        if l.asks.len() > 0 { ask(s, mut v) }
+        if jv(s.meta, "slept").is_object() && !jv(s.meta, "away").is_object() { slept(s, mut v) }
+        if s.hours { where_time(s, mut v) }
+        plan_bar(s, mut v)
+        if l.queue.len() > 0 && l.running {
+            v.col("queue", ui.Box { gap: 2.0 }) { v =>
+                for i in 0..l.queue.len() {
+                    let q = l.queue[i]
+                    let st = framed(mut v, k, .Raise, .Line)
+                    v.row_ix(i, ui.Box { style: st, h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets { left: 12.0, right: 4.0 } }) { v =>
+                        let about = if i == 0 { "Read before the next step" } else { "" }
+                        word(mut v, k, "t", s.g.cut("${js(q, "text")}${if ji(q, "pictures") > 0 { " with ${many(ji(q, "pictures").to_u64(), "picture", "pictures")}" } else { "" }}", .Ui, k.ui(), s.column() - if i == 0 { 290.0 } else { 100.0 }), .Ui, k.ui(), .Text)
+                        air(mut v, "a")
+                        word(mut v, k, "s", about, .Ui, k.small(), .Faint)
+                        sign(mut v, k, "e", "pencil", false, "take_back:$i")
+                        sign(mut v, k, "x", "close", false, "discard:$i")
+                    }
+                }
+            }
+        }
+    }
+    let away = if s.on() { jv(s.meta, "away") } else { s.asleep.clone() }
+    if away.is_object() {
+        let parts: Vec<str> = []
+        if ji(away, "rest") > 0 { parts.push("waits until ${clock(k, ji(away, "rest"))}") }
+        if ji(away, "rounds") > 0 { parts.push("sent on ${if ji(away, "rounds") == 1 { "once" } else { "${ji(away, "rounds")} times" }}") }
+        let limit = jf(away, "limit")
+        if s.on() { let cost = money(std.f64.max(jf(jv(s.meta, "total"), "cost") - jf(away, "start"), 0.0)); parts.push(if limit > 0.0 { "$cost of ${dollars(limit)}" } else { move cost }) } else if limit > 0.0 { parts.push("up to ${dollars(limit)}") }
+        let t = ""
+        for p in parts { if !t.is_empty() { t.push(", ") }; t.push(p) }
+        let goal = js(away, "goal")
+        strip(s, mut v, "night", "moon", if js(away, "need").len() > 0 { "Ghost needs you: ${js(away, "need")}" } else { "Ghost keeps working until ${if goal.is_empty() { "everything is finished" } else { goal }}" }, t, if s.on() { "I’m back" } else { "Turn off" }, "sleep:off")
+    }
+    if l.winding {
+        let up = js(s.update, "doing") == "waiting"
+        strip(s, mut v, "winding", "flag", if up { "Ghost brings this to a safe point, updates itself and then carries on" } else { "Ghost brings this to a safe point and then stops" }, "", if up { "Not now" } else { "Keep going" }, if up { "update_cancel" } else { "wind:off" })
+    }
+    if s.pop.len() > 0 { pop(s, mut v) }
+    let t = s.written("draft")
+    let edge: Ink = if t.is_empty() { .Strong } else { .Light }
+    let st = framed(mut v, k, .Raise, edge)
+    v.col("box", ui.Box { style: st, pad: ui.Insets { left: 14.0, right: 7.0, top: 9.0, bottom: 7.0 }, gap: 6.0 }) { v =>
+        v.on_click(.Do("focus:draft"))
+        if s.shots.len() > 0 {
+            v.row("shots", ui.Box { gap: 8.0, h: .Fixed(68.0) }) { v =>
+                for i in 0..s.shots.len() { v.stack_ix(i, ui.Box { w: .Fixed(92.0), h: .Fixed(66.0) }) { v =>
+                    photo(s, mut v, "p", js(s.shots[i], "src"), 90.0, 64.0)
+                    v.row("x", ui.Box { justify: .End }) { v => press(mut v, k, "b", "close", "", .Plain, true, .Do("unshot:$i")) }
+                } }
+            }
+            let m = s.model_of(s.model_id())
+            if m.is_object() && !jb(m, "vision") { note(mut v, k, "blind", "${js(m, "name")} can’t see pictures. It only gets their file names. Choose another model below to have it look.") }
+        }
+        v.stack("area", ui.Box { h: .Fixed(s.area_h()) }) { v =>
+            let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), pad: ui.Insets.zero(), font: font(k, .Prose, k.fs * 1.04), color: .Some(color(k, if t.is_empty() { .Faint } else { .Text })), caret_ink: .Some(color(k, .Light)) })
+            if s.paper_at("draft") is .Some(i) {
+                v.editor("draft", if l.running { "Add something while it works" } else if !s.on() { "What should Ghost do?" } else { "Reply, or type / for commands and @ for files" }, s.papers[i].doc, s.papers[i].owner, ui.EditorSpec { h: .Fill, style: st }, |move change| .Edit { name: "draft", change: move change })
+                v.on_key(.Enter, ui.Mods {}, .Do("send"))
+                v.on_key(.Tab, ui.Mods { shift: true }, .Do("next_mode"))
+                if s.pop.len() > 0 { v.on_key(.Down, ui.Mods {}, .Do("pop:down")); v.on_key(.Up, ui.Mods {}, .Do("pop:up")); v.on_key(.Tab, ui.Mods {}, .Do("send")) }
+                else if t.is_empty() || s.recall >= 0 { v.on_key(.Up, ui.Mods {}, .Do("recall")) }
+            }
+        }
+        tools(s, mut v, t.trim().is_empty() && s.shots.is_empty())
+    }
+}
+
+fn tools(s: State, mut v: ui.View<Msg>, empty: bool) {
+    let k = s.k
+    let l = s.live()
+    let wide = s.column() > 600.0
+    v.row("bar", ui.Box { h: .Fixed(28.0), align: .Center, gap: 2.0 }) { v =>
+        sign(mut v, k, "add", "plus", false, "attach")
+        chooser(mut v, k, "mode", "", mode_name(s.mode_id()), "mode", if s.mode_id() == "full" { .Warn } else { .Soft })
+        let m = s.model_of(s.model_id())
+        if !m.is_object() || jn(m, "efforts") > 1 { chooser(mut v, k, "effort", "", effort_name(s.effort_id()), "effort", .Soft) }
+        if s.models.len() > 1 { chooser(mut v, k, "model", "", s.g.cut(s.model_name(s.model_id()), .Ui, k.small() + 0.5, if wide { 240.0 } else { std.num.max(s.column() - 364.0, 50.0) }), "model", .Soft) }
+        let away = if s.on() { jv(s.meta, "away") } else { s.asleep.clone() }
+        if !away.is_object() { chooser(mut v, k, "sleep", "moon", if wide { "I’m sleeping" } else { "" }, "sleep", .Soft) }
+        air(mut v, "a")
+        let used = jf(s.meta, "context")
+        if used > 0.0 {
+            let full = std.f64.min(used / s.room(), 1.0)
+            v.row("use", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 5.0, pad: ui.Insets.xy(5.0, 0.0) }) { v =>
+                let (soft, hot) = (color(k, .Strong), color(k, if full > 0.85 { .Warn } else { .Light }))
+                v.canvas("ring", ui.Size { w: 14.0, h: 14.0 }) { mut c, _t =>
+                    let mid = pt(c.bounds.x + 7.0, c.bounds.y + 7.0)
+                    c.arc(mid, 5.5, 0.0, 6.2831, ui.canvas.StrokeStyle { width: 1.8, ink: soft })
+                    c.arc(mid, 5.5, -1.5708, -1.5708 + 6.2831 * std.f64.max(full, 0.02).to_f32(), ui.canvas.StrokeStyle { width: 1.8, ink: hot })
+                }
+                word(mut v, k, "n", "${fixed(full * 100.0, 0)}%", .Ui, k.small(), .Faint)
+            }
+            v.on_input(|move e| opens(move e, "use"))
+            v.cursor(.Pointer)
+        }
+        if l.running && !l.winding { press(mut v, k, "wind", "flag", if s.column() > 755.0 { "Stop when safe" } else { "" }, .Quiet, true, .Do("wind:on")) }
+        let stop = l.running && empty
+        press(mut v, k, "go", if stop { "stop" } else { "up" }, "", .Main, stop || !empty && !s.sending, .Do(if stop { "stop" } else { "send" }))
+    }
+}
+/// How much fits into a conversation before it is condensed.
+pub fn State.room(s: State) -> f64 { let c = jf(s.model_of(s.model_id()), "context"); let at = jf(s.settings, "compact_at"); std.f64.max(std.f64.min(if at > 0.0 { at } else { 300000.0 }, (if c > 0.0 { c } else { 1000000.0 }) * 0.8), 1.0) }
+
+/// A line with a button at its end.
+pub fn strip(s: State, mut v: ui.View<Msg>, key: str, name: str, t: str, about: str, b: str, act: str) {
+    let k = s.k
+    let st = framed(mut v, k, .Wash, .Light)
+    v.row(key, ui.Box { style: st, align: .Center, gap: 9.0, pad: ui.Insets { left: 12.0, right: 5.0, top: 5.0, bottom: 5.0 } }) { v =>
+        icon(mut v, k, "i", name, 14.0, .LightText)
+        words(mut v, k, "t", t, .Ui, k.small() + 0.5, .Text)
+        if !about.is_empty() { word(mut v, k, "a", about, .Ui, k.small(), .Soft) }
+        button(mut v, k, "b", b, .Plain, true, act)
+    }
+}
+
+fn pop(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let st = framed(mut v, k, .Float, .Strong)
+    let from = if s.pick > 6 { s.pick - 6 } else { 0 }
+    v.col("pop", ui.Box { style: st, pad: ui.Insets.all(4.0) }) { v =>
+        for i in from..std.num.min(from + 8, s.pop.len()) {
+            let x = s.pop[i]
+            let st = live(mut v, k, i == s.pick)
+            v.row_ix(i, ui.Box { style: st, h: .Fixed(28.0), align: .Center, gap: 12.0, pad: ui.Insets.xy(9.0, 0.0) }) { v =>
+                v.on_click(.Do(x.act.clone()))
+                let w = std.num.min(s.g.text(x.name, .Mono, k.small() + 0.5) + 4.0, s.column() - 60.0)
+                word(mut v, k, "n", s.g.cut(x.name, .Mono, k.small() + 0.5, w), .Mono, k.small() + 0.5, .Text)
+                word(mut v, k, "a", s.g.cut(x.about, .Ui, k.small(), std.num.max(s.column() - w - 60.0, 0.0)), .Ui, k.small(), .Faint)
+            }
+            v.cursor(.Pointer)
+        }
+    }
+}
+
+fn ask(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let l = s.live()
+    let a = l.asks[0]
+    let w = s.column()
+    let st = framed(mut v, k, .Float, .Light)
+    let view_ = jv(a, "view")
+    v.col("ask", ui.Box { style: st, gap: 9.0, pad: ui.Insets.all(14.0) }) { v =>
+        words(mut v, k, "t", js(a, "title"), .UiBold, k.ui() + 0.5, .Text)
+        let why = js(a, "reason")
+        if !why.is_empty() || l.asks.len() > 1 { note(mut v, k, "r", "${if why.is_empty() { "" } else { "$why." }}${if l.asks.len() > 1 { " ${l.asks.len() - 1} more waiting." } else { "" }}") }
+        if s.pages[CARD].lines.len() > 0 {
+            let st = framed(mut v, k, .Raise, .Line)
+            v.col("d", ui.Box { style: st, pad: ui.Insets.xy(0.0, 6.0) }) { v => paper(s, mut v, CARD, "p", w - 30.0, s.pages[CARD].h) }
+        }
+        if js(a, "kind") == "question" {
+            let options = jl(view_, "options")
+            for i in 0..options.len() {
+                let (n, d) = if options[i] is .Str { value } { (value.clone(), "") } else { (js(options[i], "label"), js(options[i], "detail")) }
+                let on = s.chosen.contains(n)
+                let st = v.style(ui.Style { bg: .Some(color(k, if on { .Wash } else { .Raise })), hover_bg: .Some(color(k, .Hover)), border: .Some(color(k, if on { .Light } else { .Strong })), border_w: 1.0 })
+                v.col_ix(i, ui.Box { style: st, gap: 2.0, pad: ui.Insets.xy(12.0, 7.0) }) { v =>
+                    v.on_click(.Do("choose:$n"))
+                    words(mut v, k, "n", n, .UiBold, k.ui(), .Text)
+                    if !d.is_empty() { words(mut v, k, "d", d, .Ui, k.small(), .Soft) }
+                }
+                v.cursor(.Pointer)
+            }
+            v.row("acts", ui.Box { gap: 8.0, align: .Center }) { v =>
+                field(s, mut v, "note", "note", "Or answer in your own words", .Fill, "answer:own")
+                if s.val("note").trim().len() > 0 || s.chosen.len() > 0 { button(mut v, k, "y", "Answer", .Main, true, "answer:own") }
+                button(mut v, k, "n", "Skip", .Quiet, true, "answer:no")
+            }
+        } else if s.refusing {
+            v.row("acts", ui.Box { gap: 8.0, align: .Center }) { v =>
+                field(s, mut v, "note", "note", "What should it do instead? (optional)", .Fill, "answer:no")
+                button(mut v, k, "n", "Refuse", .Plain, true, "answer:no")
+                button(mut v, k, "b", "Back", .Quiet, true, "refuse:off")
+            }
+        } else {
+            v.row("acts", ui.Box { gap: 8.0, align: .Center }) { v =>
+                button(mut v, k, "y", "Allow once", .Main, true, "answer:yes")
+                let more = js(a, "always")
+                if !more.is_empty() { button(mut v, k, "a", s.g.cut(more, .Ui, k.small() + 0.5, w - 260.0), .Plain, true, "answer:always") }
+                button(mut v, k, "n", "Refuse", .Quiet, true, "refuse")
+            }
+        }
+    }
+}
+
+/// What the question is about: changes, or a command.
+pub fn State.lay_card(mut s: State) {
+    let g = std.mem.replace(mut s.g, Widths { k: s.k })
+    let p = Pen { w: s.column() - 30.0 }
+    if s.live().asks.len() > 0 {
+        let a = s.live().asks[0].clone()
+        let patch = js(jv(a, "view"), "patch")
+        if !patch.is_empty() { lay_diff(s, mut g, mut p, patch, 0.0, 120, false) }
+        else if js(a, "detail").len() > 0 { p.code(mut g, js(a, "detail"), if js(a, "kind") == "command" { "powershell" } else { "" }, s.k.fs * 0.88, 0.0, p.w, .Clear) }
+    }
+    s.pages[CARD].w = p.w
+    s.pages[CARD].set(0, move p.out)
+    s.pages[CARD].h = std.num.min(s.pages[CARD].total, 220.0)
+    s.g = move g
+}
+
+fn slept(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let n = jv(s.meta, "slept")
+    let st = framed(mut v, k, .Float, .Light)
+    v.col("slept", ui.Box { style: st, gap: 6.0, pad: ui.Insets.all(14.0) }) { v =>
+        v.row("h", ui.Box { align: .Center, gap: 8.0 }) { v => icon(mut v, k, "i", "moon", 15.0, .LightText); word(mut v, k, "t", "While you were away, ${clock(k, ji(n, "from"))} to ${clock(k, ji(n, "to"))}", .UiBold, k.ui(), .Text); air(mut v, "a"); button(mut v, k, "b", "Close", .Quiet, true, "slept") }
+        let bits: Vec<str> = []
+        if ji(n, "files") > 0 { bits.push("${many(ji(n, "files").to_u64(), "file", "files")} changed, +${ji(n, "added")} −${ji(n, "removed")}") }
+        if ji(n, "commits") > 0 { bits.push(many(ji(n, "commits").to_u64(), "commit", "commits")) }
+        if jf(n, "cost") > 0.0 { bits.push(money(jf(n, "cost"))) }
+        let t = ""
+        for b in bits { if !t.is_empty() { t.push("   ") }; t.push(b) }
+        if !t.is_empty() { note(mut v, k, "n", t) }
+        if js(n, "need").len() > 0 { words(mut v, k, "need", "It needs you: ${js(n, "need")}", .Ui, k.ui(), .Warn) }
+        if js(n, "why").len() > 0 { words(mut v, k, "why", js(n, "why"), .Ui, k.ui(), .Soft) }
+        let (d, o) = (jt(n, "done"), jt(n, "open"))
+        for i in 0..std.num.min(d.len(), 8) { v.row_ix(i, ui.Box { gap: 8.0 }) { v => icon(mut v, k, "i", "check", 13.0, .Add); words(mut v, k, "t", d[i], .Ui, k.ui(), .Soft) } }
+        for i in 0..std.num.min(o.len(), 6) { v.row_ix(100 + i, ui.Box { gap: 8.0 }) { v => icon(mut v, k, "i", "clock", 13.0, .Warn); words(mut v, k, "t", "Still open: ${o[i]}", .Ui, k.ui(), .Soft) } }
+    }
+}
+
+fn where_time(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let st = framed(mut v, k, .Float, .Strong)
+    let at = ji(s.prefs, "hours")
+    v.col("hours", ui.Box { style: st, gap: 7.0, pad: ui.Insets.all(14.0) }) { v =>
+        v.row("h", ui.Box { align: .Center, gap: 10.0 }) { v =>
+            word(mut v, k, "t", "Where the time went", .UiBold, k.ui(), .Text)
+            air(mut v, "a")
+            choices(mut v, k, "c", [("0", "Last message"), ("1", "24 hours"), ("2", "Whole chat")], "$at", "hours_at")
+            sign(mut v, k, "x", "close", false, "hours")
+        }
+        let all = s.got("hours")
+        let none = NIL
+        let h = if all.at_view(at.to_u64()) is .Some(x) { x.to_owned() } else { none }
+        if !h.is_object() { note(mut v, k, "w", "Adding it up"); return }
+        // What goes on right now isn't in the log yet.
+        let now = if s.live().running { doing(k, s.live(), jv(s.meta, "away")).part } else { "idle" }
+        let more = if ji(h, "until") > 0 { std.num.max(s.now - ji(h, "until"), 0) } else { 0 }
+        let (sum, most): (i64, i64) = (0, 1)
+        let rows = [("wait", "Waiting"), ("think", "Thinking"), ("run", "Commands"), ("other", "Files, pages, windows"), ("condense", "Condensing"), ("idle", "Standing still")]
+        for r in rows { let ms = ji(h, r.0) + if r.0 == now { more } else { 0 }; sum += ms; most = std.num.max(most, ms) }
+        for i in 0..6 {
+            let (key, name) = (rows[i].0.clone(), rows[i].1.clone())
+            let ms = ji(h, key) + if key == now { more } else { 0 }
+            if ms < 1000 && key == "condense" { continue }
+            v.row_ix(i, ui.Box { h: .Fixed(19.0), align: .Center, gap: 10.0 }) { v =>
+                let st = ink_style(mut v, k, .Ui, k.small(), .Soft)
+                v.text_box("n", name, .Fixed(170.0), .Hug, st)
+                let bar = ground(mut v, k, if key == "idle" { .Strong } else { .Light })
+                let room = std.num.max(s.column() - 350.0, 40.0)
+                v.row("b", ui.Box { w: .Fixed(room) }) { v => v.rect("r", ui.Box { style: bar, w: .Fixed(std.num.max(room * (ms.to_f64() / most.to_f64()).to_f32(), 1.0)), h: .Fixed(7.0) }) }
+                v.text_box("v", if ms < 1000 { "0s" } else { hours(ms) }, .Fixed(64.0), .Hug, st)
+                word(mut v, k, "p", if sum > 0 { "${(ms * 100 + sum / 2) / sum}%" } else { "" }, .Ui, k.small(), .Faint)
+            }
+        }
+        let top = jl(h, "top")
+        if top.len() > 0 { word(mut v, k, "l", "What took longest", .Ui, k.small(), .Faint) }
+        for i in 0..std.num.min(top.len(), 5) {
+            let p = items(top[i])
+            if p.len() < 3 { continue }
+            let (n, ms, times) = (p[0].as_str() ?? "", (p[1].as_f64() ?? 0.0).to_i64(), p[2].as_i64() ?? 1)
+            v.row_ix(20 + i, ui.Box { gap: 10.0 }) { v => word(mut v, k, "n", s.g.cut(n, .Ui, k.small(), s.column() - 190.0), .Ui, k.small(), .Soft); air(mut v, "a"); if times > 1 { word(mut v, k, "x", "$times times", .Ui, k.small(), .Faint) }; word(mut v, k, "v", hours(ms), .Ui, k.small(), .Soft) }
+        }
+    }
+}
+
+fn step_mark(mut v: ui.View<Msg>, k: Look, status: str) {
+    if status == "done" { icon(mut v, k, "m", "check", 13.0, .Add) } else { v.col("m", ui.Box { w: .Fixed(13.0), h: .Fixed(13.0), align: .Center, justify: .Center }) { v => dot(mut v, k, "d", if status == "doing" { .Light } else { .Strong }) } }
+}
+
+fn plan_bar(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let l = s.live()
+    let plan = jl(s.meta, "plan")
+    let road = jl(s.meta, "stages")
+    let score = jv(s.meta, "score")
+    let jobs: u64 = 0
+    for j in l.jobs { if jb(j, "running") || jn(j, "left") > 0 { jobs += 1 } }
+    let (done, past): (u64, u64) = (0, 0)
+    for x in plan { if js(x, "status") == "done" { done += 1 } }
+    for x in road { if js(x, "status") == "done" { past += 1 } }
+    let points = jl(score, "points")
+    let show = plan.len() > 0 && (l.running || done < plan.len()) || road.len() > 0 && (l.running || past < road.len()) || points.len() > 0 && l.running
+    if !show && !l.running && jobs == 0 { return }
+    let now = ""
+    for x in plan { if now.is_empty() && js(x, "status") == "doing" { now = js(x, "text") } }
+    for x in plan { if now.is_empty() && js(x, "status") == "todo" { now = js(x, "text") } }
+    let leg: u64 = road.len()
+    for i in 0..road.len() { if leg == road.len() && js(road[i], "status") == "doing" { leg = i } }
+    for i in 0..road.len() { if leg == road.len() && js(road[i], "status") == "todo" { leg = i } }
+    if now.is_empty() { now = if leg < road.len() { js(road[leg], "text") } else { "All steps done" } }
+    let st = framed(mut v, k, .Side, .Line)
+    v.col("plan", ui.Box { style: st }) { v =>
+        let w = s.column()
+        let d = doing(k, l, jv(s.meta, "away"))
+        let age = s.now - d.since
+        // Steps follow each other quickly. Only what lasts is worth reading.
+        let what = if l.running { if age >= 4000 || ji(jv(s.meta, "away"), "rest") > 0 { "${d.text}   ${span(age)}" } else { "Working" } } else { "" }
+        v.row("head", ui.Box { h: .Fixed(32.0), align: .Center, gap: 10.0, pad: ui.Insets { left: 12.0, right: 10.0 } }) { v =>
+            if show {
+                let right = if road.len() > 0 { "$past of ${road.len()} stages" } else { "$done of ${plan.len()}" }
+                if points.len() > 0 && !s.plan_open { right = "${js(score, "name")} ${trimmed(jf(points[points.len() - 1], "value"))}${if jv(score, "target") is .Null { "" } else { " of ${trimmed(jf(score, "target"))}" }}, $right" }
+                let room = w - s.g.text(right, .Ui, k.small()) - 150.0 - if jobs > 0 { 130.0 } else { 0.0 }
+                v.row("open", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 9.0 }) { v =>
+                    v.on_click(.Do("plan"))
+                    icon(mut v, k, "c", if s.plan_open { "down" } else { "right" }, 12.0, .Faint)
+                    word(mut v, k, "t", if s.plan_open { if road.len() > 0 { "Road map" } else { "Tasks" } } else { s.g.cut(now, .Ui, k.ui(), if l.running { room * 0.55 } else { room }) }, .Ui, k.ui(), .Text)
+                    word(mut v, k, "n", right, .Ui, k.small(), .Faint)
+                }
+                v.cursor(.Pointer)
+                air(mut v, "a")
+                if l.running { word(mut v, k, "w", s.g.cut(what, .Ui, k.small(), room * 0.42), .Ui, k.small(), .Faint) }
+            } else { word(mut v, k, "w", s.g.cut(what, .Ui, k.ui(), w - 120.0 - if jobs > 0 { 130.0 } else { 0.0 }), .Ui, k.ui(), .Soft); air(mut v, "a") }
+            if jobs > 0 { link(mut v, k, "jobs", "$jobs in the background", "stage:jobs") }
+            if l.running { v.row("time", ui.Box { w: .Hug }) { v => v.on_click(.Do("hours")); word(mut v, k, "t", span(std.num.max(s.now - l.since, 1000)), .Ui, k.small(), .LightText) }; v.cursor(.Pointer) }
+        }
+        if !(s.plan_open && show) { return }
+        rule(mut v, k, "line")
+        v.scroll("steps", ui.Box { h: .Hug, max_h: 230.0, gap: 5.0, pad: ui.Insets.all(12.0) }) { v =>
+            if road.len() > 0 {
+                let all = s.open.contains_str("road")
+                if past > 2 { row(mut v, k, "past", "check", "$past stages done", "", false, "flag:road") }
+                for i in 0..road.len() {
+                    let x = road[i]
+                    if js(x, "status") == "done" && past > 2 && !all { continue }
+                    let ms = ji(x, "ms") + if l.running && ji(x, "since") > 0 { std.num.max(s.now - ji(x, "since"), 0) } else { 0 }
+                    v.row_ix(i, ui.Box { gap: 8.0, align: .Center }) { v => step_mark(mut v, k, js(x, "status")); words(mut v, k, "t", js(x, "text"), .Ui, k.ui(), if i == leg { .Text } else { .Soft }); if ms >= 60000 { word(mut v, k, "h", hours(ms), .Ui, k.small(), if ji(x, "late") > 0 && i == leg { .Warn } else { .Faint }) } }
+                    if i == leg {
+                        if js(x, "done_when").len() > 0 { v.row("aim", ui.Box { pad: ui.Insets { left: 21.0 } }) { v => note(mut v, k, "t", "Done when ${js(x, "done_when")}") } }
+                        v.col("sub", ui.Box { gap: 4.0, pad: ui.Insets { left: 21.0 } }) { v => steps_of(mut v, k, plan) }
+                    }
+                }
+            } else { steps_of(mut v, k, plan) }
+            if score.is_object() { chart(s, mut v, score) }
+        }
+    }
+}
+fn steps_of(mut v: ui.View<Msg>, k: Look, plan: Vec<std.json.Value>) {
+    for i in 0..plan.len() { let st = js(plan[i], "status"); v.row_ix(1000 + i, ui.Box { gap: 8.0, align: .Center }) { v => step_mark(mut v, k, st); words(mut v, k, "t", js(plan[i], "text"), .Ui, k.ui(), if st == "doing" { .Text } else if st == "done" { .Faint } else { .Soft }) } }
+}
+
+/// The number that shows how far the goal is, as a line.
+fn chart(s: State, mut v: ui.View<Msg>, score: std.json.Value) {
+    let k = s.k
+    let p = jl(score, "points")
+    if p.is_empty() { return }
+    let last = jf(p[p.len() - 1], "value")
+    let aim = !(jv(score, "target") is .Null)
+    v.col("score", ui.Box { gap: 5.0, pad: ui.Insets { top: 8.0 } }) { v =>
+        v.row("h", ui.Box { gap: 8.0 }) { v => word(mut v, k, "n", js(score, "name"), .UiBold, k.small() + 0.5, .Text); word(mut v, k, "v", "${trimmed(last)}${if aim { " of ${trimmed(jf(score, "target"))}" } else { "" }}", .Ui, k.small() + 0.5, .LightText); if js(score, "trouble").len() > 0 { word(mut v, k, "x", short(js(score, "trouble"), 80), .Ui, k.small(), .Warn) } }
+        if p.len() > 1 {
+            let (lo, hi): (f64, f64) = (last, last)
+            for x in p { lo = std.f64.min(lo, jf(x, "value")); hi = std.f64.max(hi, jf(x, "value")) }
+            if aim { lo = std.f64.min(lo, jf(score, "target")); hi = std.f64.max(hi, jf(score, "target")) }
+            if hi <= lo { hi = lo + 1.0 }
+            let (w, h): (f32, f32) = (s.column() - 30.0, 54.0)
+            let (t0, t1) = (jf(p[0], "at"), jf(p[p.len() - 1], "at"))
+            let (ink, soft) = (color(k, .Light), color(k, .Strong))
+            let target = jf(score, "target")
+            v.canvas("line", ui.Size { w, h }) { mut c, _t =>
+                let (x, y) = (c.bounds.x, c.bounds.y)
+                let st = ui.canvas.StrokeStyle { width: 2.0, ink }
+                if aim { let ty = y + 3.0 + (h - 6.0) * (1.0 - ((target - lo) / (hi - lo)).to_f32()); c.line(pt(x, ty), pt(x + w, ty), ui.canvas.StrokeStyle { width: 1.0, ink: soft }) }
+                for i in 1..p.len() {
+                    let (a, b) = (p[i - 1].clone(), p[i].clone())
+                    let r = if t1 > t0 { t1 - t0 } else { 1.0 }
+                    c.line(pt(x + w * ((jf(a, "at") - t0) / r).to_f32(), y + 3.0 + (h - 6.0) * (1.0 - ((jf(a, "value") - lo) / (hi - lo)).to_f32())), pt(x + w * ((jf(b, "at") - t0) / r).to_f32(), y + 3.0 + (h - 6.0) * (1.0 - ((jf(b, "value") - lo) / (hi - lo)).to_f32())), st)
+                }
+            }
+        }
+    }
+}

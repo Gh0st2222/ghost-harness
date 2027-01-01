@@ -1,0 +1,255 @@
+/// The sidebar, the line above the chat, the chat itself and the start page.
+namespace ghost_ui
+
+pub const HEAD: f32 = 46.0
+
+/// A one-line text field.
+pub fn field(s: State, mut v: ui.View<Msg>, key: str, name: str, hint: str, w: ui.Sizing, enter: str) {
+    let k = s.k
+    let st = v.style(ui.Style { font: font(k, .Ui, k.ui()), color: .Some(color(k, if s.val(name).is_empty() { .Faint } else { .Text })), bg: .Some(color(k, .Raise)), hover_bg: .Some(color(k, .Raise)), border: .Some(color(k, .Strong)), border_w: 1.0, caret_ink: .Some(color(k, .Light)), pad: ui.Insets.xy(9.0, 0.0), radius: if k.theme == 0 { 0.0 } else { 6.0 } })
+    let spec = ui.FieldSpec { w, h: .Fixed(32.0), font: .Some(font(k, .Ui, k.ui())), style: st }
+    if s.field_at(name) is .Some(i) { v.text_field(key, hint, s.inputs[i].f, spec, |move change| .Field { name: name.clone(), change: move change }) }
+    else { let none = ui.TextField {}; v.text_field(key, hint, none, spec, |move change| .Field { name: name.clone(), change: move change }) }
+    if !enter.is_empty() { v.on_key(.Enter, ui.Mods {}, .Do(enter.clone())) }
+}
+/// Where a field stands in the window, so the cursor can go there.
+pub fn State.focus_id(s: State, name: str) -> ui.Id {
+    let path = match name {
+        "draft" => if s.on() { "window main dock box area draft" } else { "window main home mid in dock box area draft" }
+        "note" => "window main dock ask acts note"
+        "rename" => "window side list rename"
+        "find" => "window side acts find"
+        "find_model" => "menu box f find_model"
+        "goal" => "menu box goal goal"
+        "palette" => "veil palette palette"
+        "term" => "window stage sheet page"
+        "find_file" => "window stage find find_file"
+        "comment" => "window stage comment r comment"
+        "message" => "window stage git write area"
+        "filter" => "window stage tools filter"
+        "address" => "window stage nav address"
+        "pull_title" => "window stage hub pull_title"
+        _ => name
+    }
+    let id = ui.key("root")
+    for p in path.split(" ") { id = id.child(p) }
+    id
+}
+
+/// A row to click, as in lists and menus.
+pub fn row(mut v: ui.View<Msg>, k: Look, key: str, sign: str, t: str, right: str, on: bool, act: str) {
+    let st = live(mut v, k, on)
+    v.row(key, ui.Box { style: st, h: .Fixed(32.0), align: .Center, gap: 9.0, pad: ui.Insets.xy(10.0, 0.0) }) { v =>
+        v.on_click(.Do(act.clone()))
+        if !sign.is_empty() { icon(mut v, k, "i", sign, 15.0, .Soft) }
+        let st = ink_style(mut v, k, .Ui, k.ui(), if on { .Text } else { .Soft })
+        v.text_box("t", t, .Fill, .Hug, st)
+        if !right.is_empty() { word(mut v, k, "r", right, .Ui, k.small() - 0.5, .Faint) }
+    }
+    v.cursor(.Pointer)
+}
+pub fn heading(mut v: ui.View<Msg>, k: Look, key: str, t: str) { v.row(key, ui.Box { h: .Hug, pad: ui.Insets { left: 10.0, top: 14.0, bottom: 5.0 } }) { v => word(mut v, k, "t", if k.theme == 0 { t.upper() } else { t.clone() }, .Ui, k.small() - 0.5, .Faint) } }
+pub fn dot(mut v: ui.View<Msg>, k: Look, key: str, i: Ink) { let st = v.style(ui.Style { bg: .Some(color(k, i)), radius: 3.5 }); v.rect(key, ui.Box { style: st, w: .Fixed(7.0), h: .Fixed(7.0) }) }
+pub fn rule(mut v: ui.View<Msg>, k: Look, key: str) { let st = ground(mut v, k, .Line); v.rect(key, ui.Box { style: st, h: .Fixed(1.0) }) }
+
+fn day_of(k: Look, now: i64, ms: i64) -> str {
+    let d = 86400000
+    let today = (now + k.zone) / d * d - k.zone
+    if ms >= today { "Today" } else if ms >= today - d { "Yesterday" } else if ms >= today - 6 * d { "This week" } else { "Older" }
+}
+
+pub fn sidebar(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let st = ground(mut v, k, .Side)
+    v.col("side", ui.Box { style: st, w: .Fixed(s.side_w() - 1.0), h: .Fill }) { v =>
+        v.row("top", ui.Box { h: .Fixed(HEAD), align: .Center, gap: 9.0, pad: ui.Insets { left: 14.0, right: 9.0 } }) { v =>
+            mark(mut v, k, 20.0)
+            word(mut v, k, "n", if k.theme == 0 { "GHOST" } else { "Ghost" }, .Title, if k.theme == 0 { 16.0 } else { 14.0 }, .Text)
+            air(mut v, "a")
+            sign(mut v, k, "h", "side", false, "sidebar")
+        }
+        v.col("acts", ui.Box { pad: ui.Insets.xy(8.0, 2.0), gap: 4.0 }) { v =>
+            row(mut v, k, "new", "plus", "New session", "Ctrl N", !s.on(), "new")
+            if s.sessions.len() > 5 { field(s, mut v, "find", "find", "Find a session", .Fill, "") }
+        }
+        v.scroll("list", ui.Box { h: .Fill, pad: ui.Insets { left: 8.0, right: 8.0, bottom: 8.0 } }) { v => sessions(s, mut v) }
+        v.col("low", ui.Box { pad: ui.Insets.all(8.0), gap: 2.0 }) { v =>
+            for i in 0..s.uploads.len() {
+                let u = s.uploads[i]
+                if js(u, "error").is_empty() || js(u, "who") == "later" { continue }
+                v.col_ix(i, ui.Box {}) { v => row(mut v, k, "u", "warn", if ji(u, "next") > 0 { "A problem in ${base(js(u, "project"))}" } else { "${base(js(u, "project"))} isn’t being pushed" }, "", false, "show_upload:${js(u, "project")}") }
+            }
+            if js(s.spare, "error").len() > 0 && s.set("copy_to").len() > 0 { row(mut v, k, "spare", "warn", "The second copy didn’t work", "", false, "settings:copy") }
+            if !s.has_pro() && s.ready { promo(s, mut v) }
+            if s.acct.is_object() {
+                let u = jv(s.acct, "user")
+                v.row("me", ui.Box { h: .Fixed(44.0), align: .Center, gap: 9.0, pad: ui.Insets { left: 8.0, right: 2.0 } }) { v =>
+                    face(s, mut v, 26.0)
+                    v.col("who", ui.Box { gap: 1.0 }) { v =>
+                        word(mut v, k, "n", s.g.cut(if js(u, "username").len() > 0 { js(u, "username") } else if js(u, "name").len() > 0 { js(u, "name") } else { js(u, "email") }, .UiBold, k.small() + 0.5, 150.0), .UiBold, k.small() + 0.5, .Text)
+                        word(mut v, k, "e", s.g.cut(js(u, "email"), .Ui, k.small() - 1.0, 150.0), .Ui, k.small() - 1.0, .Faint)
+                    }
+                    sign(mut v, k, "out", "exit", false, "sign_out")
+                }
+            } else { row(mut v, k, "sign", "person", "Sign in", "", false, "plans") }
+            row(mut v, k, "set", "gear", "Settings", "Ctrl ,", false, "settings")
+        }
+    }
+    let edge = ground(mut v, k, .Line)
+    v.rect("edge", ui.Box { style: edge, w: .Fixed(1.0), h: .Fill })
+}
+
+/// The account's picture, or the first letter of its name.
+pub fn face(s: State, mut v: ui.View<Msg>, size: f32) {
+    let k = s.k
+    let src = s.got("avatar").as_str() ?? ""
+    if !src.is_empty() && s.photo(src) is .Some(i) && s.photos[i].state == 1 { v.image("face", ui.Size { w: size, h: size }, ui.ImageId { raw: s.photos[i].id }); return }
+    let st = ground(mut v, k, .Press)
+    let u = jv(s.acct, "user")
+    let n = "${js(u, "username")}${js(u, "name")}${js(u, "email")}?"
+    let (_c, w) = scalar(n, 0)
+    v.col("face", ui.Box { style: st, w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center }) { v => word(mut v, k, "t", n[0..w].clone().upper(), .UiBold, size * 0.5, .Text) }
+}
+
+/// Ghost Pro's line. It is always there as long as there is no plan, and can't be closed.
+fn promo(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let st = v.style(ui.Style { bg: .Some(color(k, .Wash)), hover_bg: .Some(color(k, .Hover)), border: .Some(color(k, .Light)), border_w: 1.0, radius: if k.theme == 0 { 0.0 } else { 8.0 } })
+    v.col("promo", ui.Box { style: st, gap: 5.0, pad: ui.Insets.all(10.0) }) { v =>
+        v.on_click(.Do("plans"))
+        v.row("t", ui.Box { align: .Center, gap: 6.0 }) { v => icon(mut v, k, "i", "bolt", 13.0, .LightText); word(mut v, k, "n", "Ghost Pro", .UiBold, k.ui(), .Text); air(mut v, "a"); word(mut v, k, "s", "See plans", .Ui, k.small(), .LightText) }
+        words(mut v, k, "d", "DeepSeek V4.1 Flash 1214 included, about $$110+ of AI a month, from $$20", .Ui, k.small() - 0.5, .Soft)
+    }
+    v.cursor(.Pointer)
+}
+
+fn sessions(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let q = s.val("find").trim().lower()
+    let old = s.open.contains_str("archived")
+    let (shown, archived): (u64, u64) = (0, 0)
+    for m in s.sessions { if jb(m, "archived") { archived += 1 } }
+    for group in ["Pinned", "Today", "Yesterday", "This week", "Older", "Archived"] {
+        let first = true
+        for i in 0..s.sessions.len() {
+            let m = s.sessions[i]
+            let gone = jb(m, "archived")
+            if gone && !old && q.is_empty() { continue }
+            if (if gone { "Archived" } else if jb(m, "pinned") { "Pinned" } else { day_of(k, s.now, ji(m, "updated")) }) != group { continue }
+            let (title, folder) = (js(m, "title"), base(home_of(m)))
+            if !q.is_empty() && !"$title $folder ${js(jv(m, "copy"), "branch")}".lower().contains(q) { continue }
+            if first { heading(mut v, k, "h$group", group); first = false }
+            shown += 1
+            let id = js(m, "id")
+            if s.tab == "rename:$id" { field(s, mut v, "rename", "rename", "Name", .Fill, "renamed"); continue }
+            let here = s.id() == id
+            let st = live(mut v, k, here)
+            v.row(id, ui.Box { style: st, h: .Fixed(46.0), align: .Center, gap: 6.0, pad: ui.Insets { left: 10.0, right: 4.0 } }) { v =>
+                v.on_click(.Do("session:$id"))
+                v.col("n", ui.Box { gap: 2.0 }) { v =>
+                    word(mut v, k, "t", s.g.cut(title, .Ui, k.ui(), 168.0), .Ui, k.ui(), if here { .Text } else { .Soft })
+                    v.row("f", ui.Box { gap: 5.0, align: .Center }) { v => word(mut v, k, "b", s.g.cut(folder, .Ui, k.small() - 0.5, 140.0), .Ui, k.small() - 0.5, .Faint); if jv(m, "copy").is_object() { icon(mut v, k, "c", "branch", 11.0, .Faint) } }
+                }
+                if jb(m, "waiting") { dot(mut v, k, "w", .Warn) } else if jb(m, "running") { dot(mut v, k, "r", .Light) }
+                v.row("more", ui.Box { w: .Fixed(24.0), h: .Fixed(28.0), align: .Center, justify: .Center }) { v => icon(mut v, k, "i", "dots", 14.0, .Faint) }
+                v.on_input(|move e| opens(move e, "session:$id"))
+            }
+            v.cursor(.Pointer)
+        }
+    }
+    let inside = s.got("inside")
+    if q.len() > 2 && inside.len() > 0 {
+        heading(mut v, k, "in", "In the conversation")
+        for i in 0..inside.len() {
+            if inside.at_view(i) is .Some(x) {
+                let p = paths(x.to_owned())
+                if p.len() < 2 { continue }
+                let title = ""
+                for m in s.sessions { if js(m, "id") == p[0] { title = js(m, "title") } }
+                if title.is_empty() { continue }
+                let st = live(mut v, k, false)
+                v.col_ix(i, ui.Box { style: st, gap: 2.0, pad: ui.Insets.xy(10.0, 6.0) }) { v => v.on_click(.Do("session:${p[0]}")); word(mut v, k, "t", s.g.cut(title, .Ui, k.ui(), 200.0), .Ui, k.ui(), .Soft); note(mut v, k, "x", short(p[1], 120)) }
+                v.cursor(.Pointer)
+                shown += 1
+            }
+        }
+    }
+    if shown == 0 { v.col("none", ui.Box { pad: ui.Insets.all(10.0) }) { v => note(mut v, k, "t", if !q.is_empty() { "No session matches." } else if archived > 0 { "All sessions are archived." } else { "Your sessions will be listed here." }) } }
+    if archived > 0 && q.is_empty() { row(mut v, k, "arch", "archive", if old { "Hide archived" } else { "Archived ($archived)" }, "", false, "archived") }
+}
+
+pub fn top(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    v.row("head", ui.Box { h: .Fixed(HEAD), align: .Center, gap: 8.0, pad: ui.Insets { left: if s.side_w() > 0.0 { 20.0 } else { 9.0 }, right: 9.0 } }) { v =>
+        if s.side_w() == 0.0 { sign(mut v, k, "side", "side", false, "sidebar"); sign(mut v, k, "new", "plus", false, "new") }
+        let room = s.chat_w() - 260.0
+        if s.on() {
+            word(mut v, k, "t", s.g.cut(js(s.meta, "title"), .UiBold, k.ui(), std.num.max(room * 0.65, 80.0)), .UiBold, k.ui(), .Text)
+            link(mut v, k, "p", base(home_of(s.meta)), "path:${js(s.meta, "project")}")
+            let c = jv(s.meta, "copy")
+            if c.is_object() { icon(mut v, k, "ci", "branch", 12.0, .Faint); word(mut v, k, "c", s.g.cut(js(c, "branch"), .Mono, k.small() - 0.5, std.num.max(room * 0.3, 60.0)), .Mono, k.small() - 0.5, .Faint) }
+        }
+        air(mut v, "a")
+        if s.side_w() == 0.0 && !s.has_pro() && s.ready { press(mut v, k, "pro", "bolt", "Ghost Pro", .Quiet, true, .Do("plans")) }
+        let u = s.update
+        if jv(u, "found").is_object() {
+            let (size, done) = (std.num.max(jf(jv(u, "found"), "size"), 1.0), jf(u, "done"))
+            let what = js(u, "doing")
+            press(mut v, k, "up", if js(u, "error").is_empty() { "down" } else { "warn" }, if what == "loading" { "Downloading ${fixed(100.0 * done / size, 0)}%" } else if what == "waiting" { "Updates at a safe point" } else if !js(u, "error").is_empty() { "The update didn’t work" } else { "Update to ${js(jv(u, "found"), "version")}" }, .Plain, true, .Do("release"))
+        }
+        if s.on() { sign(mut v, k, "stage", "stage", !s.stage.is_empty(), "stage_toggle") }
+    }
+}
+
+pub fn chat(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    v.col("main", ui.Box { w: .Fixed(s.chat_w()), h: .Fill, align: .Center }) { v =>
+        top(s, mut v)
+        if !s.on() { home(s, mut v); return }
+        v.stack("talk", ui.Box { h: .Fill }) { v =>
+            v.col("in", ui.Box { h: .Fill, align: .Center }) { v => paper(s, mut v, CHAT, "chat", s.column(), s.pages[CHAT].h) }
+            if !s.pages[CHAT].follow && s.pages[CHAT].most() - s.pages[CHAT].scroll > 400.0 {
+                v.col("newest", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 8.0 } }) { v => press(mut v, k, "b", "down", "Newest", .Plain, true, .Do("down")) }
+            }
+        }
+        v.col("dock", ui.Box { w: .Fixed(s.column()), gap: 8.0, pad: ui.Insets { bottom: 14.0 } }) { v => dock(s, mut v) }
+    }
+}
+
+fn home(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let w = std.num.min(s.column(), 680.0)
+    v.scroll("home", ui.Box { h: .Fill }) { v => v.col("mid", ui.Box { align: .Center, pad: ui.Insets { top: std.num.max((s.h - 480.0) / 2.6, 24.0), bottom: 24.0 } }) { v =>
+        v.col("in", ui.Box { w: .Fixed(w), align: .Center, gap: 18.0 }) { v =>
+            mark(mut v, k, 54.0)
+            let big = if k.theme == 0 { 32.0 } else { 24.0 }
+            if !s.ready { word(mut v, k, "h", if s.trouble.is_empty() { "" } else { "Ghost’s engine couldn’t start" }, .Title, big, .Text); if !s.trouble.is_empty() { note(mut v, k, "why", s.trouble) }; return }
+            if !jb(s.boot, "has_key") {
+                word(mut v, k, "h", if k.theme == 0 { "CONNECT YOUR MODEL" } else { "Connect your model" }, .Title, big, .Text)
+                v.col("connect", ui.Box { gap: 8.0 }) { v => connect(s, mut v, true) }
+                return
+            }
+            let t = if s.project.is_empty() { "Choose a folder to begin" } else { "What should we do in ${base(s.project)}?" }
+            let st = v.style(ui.Style { font: ui.Font.aligned(big, slot(k, .Title), .Center), color: .Some(color(k, .Text)) })
+            v.text_box("h", if k.theme == 0 { t.upper() } else { t }, .Fill, .Hug, st)
+            v.col("dock", ui.Box { gap: 8.0 }) { v => dock(s, mut v) }
+            v.row("under", ui.Box { w: .Hug, gap: 8.0 }) { v =>
+                chooser(mut v, k, "folder", "folder", if s.project.is_empty() { "Choose a folder" } else { short(s.tilde(s.project), 60) }, "folders", .Soft)
+                if jb(s.got("folder_repo"), "commits") { chooser(mut v, k, "where", if s.apart { "branch" } else { "folder" }, if s.apart { "In its own copy" } else { "In the project folder" }, "where", .Soft) }
+            }
+            let r = s.got("folder_repo")
+            if jb(r, "commits") && s.apart {
+                let left = jn(r, "files") + ji(r, "elsewhere").to_u64()
+                note(mut v, k, "from", "Starts from the last commit${if js(r, "branch").is_empty() { "" } else { " on ${js(r, "branch")}" }}.${if left > 0 { " ${many(left, "uncommitted file isn’t", "uncommitted files aren’t")} part of the copy." } else { "" }}")
+            } else if jb(r, "commits") {
+                for m in s.sessions { if jb(m, "running") && !jv(m, "copy").is_object() && js(m, "project").lower() == s.project.lower() { v.row("other", ui.Box { w: .Hug, gap: 8.0 }) { v => word(mut v, k, "t", "“${short(js(m, "title"), 40)}” is working in this folder too.", .Ui, k.small(), .Faint); link(mut v, k, "l", "Use a separate copy", "where:copy") }; break } }
+            }
+            v.row("ideas", ui.Box { w: .Hug, gap: 8.0, pad: ui.Insets { top: 6.0 } }) { v =>
+                button(mut v, k, "a", "Explain this project", .Quiet, true, "idea:Look through this project and explain how it works: what it does, how the parts fit together, and where I would start changing things.")
+                button(mut v, k, "b", "Find and fix a bug", .Quiet, true, "idea:Something is broken: ")
+                button(mut v, k, "c", "Design a page", .Quiet, true, "idea:Design and build a page for ")
+                button(mut v, k, "d", "Work in an app", .Quiet, true, "idea:Open an app on my computer and ")
+            }
+        }
+    } }
+}

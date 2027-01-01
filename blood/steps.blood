@@ -1,0 +1,243 @@
+/// What Ghost did and does, in plain words.
+namespace ghost_ui
+
+pub struct Label { pub icon: str, pub verb: str, pub what: str, pub code: bool = false }
+fn lb(icon: str, verb: str, what: str, code: bool) -> Label { Label { icon: icon.clone(), verb: verb.clone(), what: what.clone(), code } }
+
+/// Half-written arguments still say what the step is about.
+pub fn args_of(c: std.json.Value) -> std.json.Value {
+    let raw = js(c, "args")
+    let whole = std.json.Value.parse(raw) ?? NIL
+    if whole.is_object() { return move whole }
+    let o = std.json.object()
+    let i: u64 = 0
+    while i < raw.len() {
+        let a = raw.find_from("\"", i) ?? raw.len()
+        let b = if a < raw.len() { raw.find_from("\"", a + 1) ?? raw.len() } else { a }
+        if b == raw.len() { break }
+        let c = b + 1
+        while c < raw.len() && (raw.byte(c) == 0x20 || raw.byte(c) == 0x3A) { c += 1 }
+        if c >= raw.len() || raw.byte(c) != 0x22 { i = b + 1; continue }
+        let d = c + 1
+        while d < raw.len() && raw.byte(d) != 0x22 { d += if raw.byte(d) == 0x5C { 2 } else { 1 } }
+        if d >= raw.len() { break }
+        o.push(raw[a + 1..b].clone(), std.json.Value.parse(raw[c..d + 1].clone()) ?? NIL)
+        i = d + 1
+    }
+    o.finish()
+}
+
+pub fn host_of(u: str) -> str {
+    if u.starts_with("file:") { return base(u.replace("%20", " ")) }
+    let t = u.replace("https://", "").replace("http://", "")
+    if t.ends_with("/") { t[0..t.len() - 1].clone() } else { move t }
+}
+
+/// The last part of a path.
+pub fn base(p: str) -> str {
+    let t = p.replace("/", "\\")
+    let n = t.len()
+    while n > 0 && t.byte(n - 1) == 0x5C { n = n - 1 }
+    let at = t[0..n].rfind("\\") ?? n
+    if at == n { p.clone() } else { t[at + 1..n].clone() }
+}
+
+/// What the person would call control 4: its name from the list the agent was looking at.
+pub fn named(list: str, n: str) -> str {
+    for l in list.lines() {
+        if l.trim_start().starts_with("[$n] ") {
+            let a = l.find("\"") ?? l.len()
+            let b = if a < l.len() { l.find_from("\"", a + 1) ?? l.len() } else { a }
+            return if b < l.len() { l[a + 1..b].clone() } else { "" }
+        }
+    }
+    ""
+}
+
+/// A path as somebody would say it: from the project on, and only its end when it's long.
+pub fn near(path: str, project: str) -> str {
+    let p = path.replace("/", "\\")
+    let root = project.replace("/", "\\")
+    let n = if root.ends_with("\\") { root.len() } else { root.len() + 1 }
+    let at = if !root.is_empty() && p.lower().starts_with(root.lower()) && p.len() > n { p[n..p.len()].clone() } else { move p }
+    let parts: Vec<str> = []
+    for x in at.split("\\") { if !x.is_empty() { parts.push(x.clone()) } }
+    if parts.len() > 3 { "…\\${parts[parts.len() - 2]}\\${parts[parts.len() - 1]}" } else { move at }
+}
+
+pub fn any(v: std.json.Value, key: str) -> str {
+    let x = jv(v, key)
+    if x is .Null { return "" }
+    if x is .Str { value } { return value.clone() }
+    x.encode()
+}
+fn has(v: std.json.Value, key: str) -> bool { !(jv(v, key) is .Null) }
+
+fn tense(running: bool, done: str, doing: str) -> str { if running { doing.clone() } else { done.clone() } }
+
+/// `r` is the result, or nothing.
+pub fn label(name: str, a: std.json.Value, r: std.json.Value, running: bool, seen: str) -> Label {
+    let spot = if has(a, "element") { let n = named(seen, any(a, "element")); if n.is_empty() { "a control" } else { move n } } else if has(a, "x") { "at ${any(a, "x")}, ${any(a, "y")}" } else { "" }
+    let got = r.is_object()
+    let ok = jb(r, "ok")
+    let v = jv(r, "view")
+    match name {
+        "read" => lb("file", tense(running, "Read", "Reading"), js(a, "path"), true)
+        "grep" => lb("search", tense(running, "Searched for", "Searching for"), js(a, "pattern"), true)
+        "glob" => lb("search", tense(running, "Listed files", "Listing files"), js(a, "pattern"), true)
+        "edit" => lb("pencil", tense(running, if got && !ok { "Couldn't edit" } else { "Edited" }, "Editing"), js(a, "path"), true)
+        "write" => lb("pencil", tense(running, if jb(v, "created") { "Created" } else { "Wrote" }, "Writing"), js(a, "path"), true)
+        "shell" => if js(a, "about").is_empty() { lb("terminal", tense(running, "Ran", "Running"), js(a, "command"), true) } else { lb("terminal", js(a, "about"), "", false) }
+        "process" => {
+            let act = js(a, "action")
+            let verb = if act == "stop" { tense(running, "Stopped a background command", "Stopping a background command") } else if act == "wait" { tense(running, "Waited for a background command", "Waiting for a background command") } else { tense(running, "Checked a background command", "Watching a background command") }
+            lb("terminal", verb, if act == "wait" && !js(a, "until").is_empty() { "“${js(a, "until")}”" } else { "" }, false)
+        }
+        "plan" => {
+            let lines = jl(v, "lines")
+            let sc = jv(v, "score")
+            if lines.len() > 0 {
+                let (b, e) = (js(lines[0], "before"), js(lines[0], "after"))
+                lb("flag", if b.is_empty() { "Set a finish line" } else if !e.is_empty() { "Changed a finish line" } else { "Dropped a finish line" }, if !e.is_empty() { "Done when $e" } else { js(lines[0], "stage") }, false)
+            } else if sc.is_object() {
+                let (b, e) = (jv(sc, "before"), jv(sc, "after"))
+                lb("flag", if !b.is_object() { "Chose a score" } else if e.is_object() { "Changed the score" } else { "Dropped the score" }, if e.is_object() { js(e, "name") } else { js(b, "name") }, false)
+            } else { lb("list", "Updated the plan", "", false) }
+        }
+        "ask" => lb("question", tense(running, "Asked you", "Asking you"), js(a, "question"), false)
+        "finish" => lb("moon", if got && !ok { "Wanted to finish, but steps were still open" } else if js(r, "output").starts_with("Not finished yet") { "Looked back at what you asked for" } else if js(a, "state") == "blocked" { "Stopped, because the rest needs you" } else { tense(running, "Finished everything", "Finishing") }, "", false)
+        "agent" => lb("split", tense(running, "Helper finished", "Helper working"), js(a, "title"), false)
+        "skill" => if !js(a, "name").is_empty() { lb("book", tense(running, "Read the guide", "Reading the guide"), js(a, "name"), true) } else { lb("book", "Looked for a guide", if js(a, "search").is_empty() { js(a, "category") } else { js(a, "search") }, false) }
+        "fetch" => lb("globe", tense(running, "Read", "Reading"), "${host_of(js(a, "url"))}${if js(a, "find").is_empty() { "" } else { " for “${js(a, "find")}”" }}", false)
+        "search" => lb("globe", tense(running, "Searched the web for", "Searching the web for"), js(a, "query"), false)
+        "recall" => lb("search", tense(running, "Looked back in this chat", "Looking back in this chat"), if js(a, "find").is_empty() { "" } else { "for “${js(a, "find")}”" }, false)
+        "remember" => {
+            let (act, yours) = (js(a, "action"), jb(v, "theirs"))
+            let did = if act == "remove" { if yours { "Removed a note of yours" } else { "Removed a note" } } else if act == "change" { if yours { "Changed a note of yours" } else { "Changed a note" } } else { "Noted" }
+            let doing = if act == "remove" { "Removing a note" } else if act == "change" { "Changing a note" } else { "Noting" }
+            let old = if has(v, "before") { js(v, "before") } else { js(a, "old") }
+            old = old.strip_prefix("- ") ?? old.clone()
+            old = old[0..old.find(" Why: ") ?? old.len()].clone()
+            lb("bookmark", tense(running, if got && !ok { "Couldn't note" } else { did }, doing), if act == "remove" { move old } else { js(a, "note") }, false)
+        }
+        "browser" => {
+            let act = js(a, "action")
+            match act {
+                "open" => lb("globe", tense(running, "Opened", "Opening"), host_of(js(a, "url")), false)
+                "look" => lb("globe", "Looked at the page", "", false)
+                "click" => lb("globe", "Clicked", spot, false)
+                "hover" => lb("globe", "Hovered over", spot, false)
+                "type" => lb("globe", "Typed", js(a, "text"), false)
+                "key" => lb("globe", "Pressed", js(a, "keys"), false)
+                "scroll" => lb("globe", "Scrolled the page", "", false)
+                "drag" => lb("globe", "Dragged", spot, false)
+                "back" => lb("globe", "Went back", "", false)
+                "forward" => lb("globe", "Went forward", "", false)
+                "reload" => lb("globe", "Reloaded the page", "", false)
+                "resize" => lb("globe", "Resized the page", "${any(a, "width")} × ${any(a, "height")}", false)
+                "script" => lb("globe", "Ran a script in the page", "", false)
+                "console" => lb("globe", "Read the page console", "", false)
+                _ => lb("globe", "Used the browser", "", false)
+            }
+        }
+        "screen" => {
+            let act = js(a, "action")
+            match act {
+                "apps" => lb("cursor", "Listed open windows", "", false)
+                "attach" => lb("cursor", tense(running, "Joined a window", "Asking for a window"), js(v, "title"), false)
+                "launch" => lb("cursor", tense(running, "Opened", "Opening"), base(js(a, "app")).replace(".exe", ""), false)
+                "look" => lb("cursor", "Looked at the window", "", false)
+                "click" => lb("cursor", "Clicked", spot, false)
+                "type" => lb("cursor", "Typed", js(a, "text"), false)
+                "set" => lb("cursor", "Filled in", js(a, "text"), false)
+                "key" => lb("cursor", "Pressed", js(a, "keys"), false)
+                "scroll" => lb("cursor", "Scrolled", "", false)
+                "drag" => lb("cursor", "Dragged", spot, false)
+                "wait" => lb("cursor", "Waited", "", false)
+                "release" => lb("cursor", "Let go of the window", "", false)
+                _ => lb("cursor", "Used a window", "", false)
+            }
+        }
+        _ => {
+            if name.starts_with("mcp__") {
+                let rest = name[5..name.len()]
+                let n = rest.find("__") ?? rest.len()
+                if n < rest.len() { return lb("plug", rest[0..n].clone(), rest[n + 2..rest.len()].clone(), false) }
+            }
+            lb("plug", name, "", false)
+        }
+    }
+}
+
+pub fn many(n: u64, one: str, more: str) -> str { if n == 1 { "1 $one" } else { "$n $more" } }
+pub fn fixed(x: f64, d: u8) -> str { let t = ""; t.push_f64(x, d); move t }
+/// 2, 2.5 or 2.57, never 2.50.
+pub fn trimmed(x: f64) -> str {
+    let t = fixed(x, 2)
+    while t.contains(".") && (t.ends_with("0") || t.ends_with(".")) { let dot = t.ends_with("."); t = t[0..t.len() - 1].clone(); if dot { break } }
+    move t
+}
+pub fn money(n: f64) -> str { if n == 0.0 { "$$0" } else if n < 0.01 { "<$$0.01" } else { "$$${fixed(n, 2)}" } }
+pub fn dollars(n: f64) -> str { if n == std.f64.floor(n) { "$$${fixed(n, 0)}" } else { "$$${fixed(n, 2)}" } }
+pub fn tokens(n: f64) -> str { if n < 1000.0 { fixed(n, 0) } else if n < 1000000.0 { "${fixed(n / 1000.0, 0)}k" } else { let t = fixed(n / 1000000.0, 1); "${t.strip_suffix(".0") ?? t.clone()}M" } }
+pub fn span(ms: i64) -> str {
+    let s = (ms + 500) / 1000
+    if ms < 1000 { "<1s" } else if s < 60 { "${s}s" } else if s < 3600 { "${s / 60}m ${s % 60}s" } else { "${s / 3600}h ${s % 3600 / 60}m" }
+}
+/// Without the seconds, once there are minutes.
+pub fn hours(ms: i64) -> str { if ms >= 60000 && ms < 3600000 { "${ms / 60000}m" } else { span(ms) } }
+pub fn size(n: f64) -> str { if n < 1000.0 { "${fixed(n, 0)} B" } else if n < 1e6 { "${fixed(n / 1e3, 0)} KB" } else if n < 1e9 { "${fixed(n / 1e6, if n < 1e7 { 1 } else { 0 })} MB" } else { "${fixed(n / 1e9, 1)} GB" } }
+pub fn short(t: str, n: u64) -> str { if t.len() <= n { t.clone() } else { let s = t[0..t.floor_char_boundary(n - 1)].trim_end().clone(); s.push("…"); move s } }
+pub fn upper(t: str) -> str { if t.is_empty() { "" } else { let (_c, n) = scalar(t, 0); let s = t[0..n].clone().upper(); s.push(t[n..t.len()]); move s } }
+
+/// What the time goes to right now.
+pub struct Doing { pub text: str, pub about: str = "", pub since: i64, pub part: str }
+
+fn pauses(c: str) -> bool {
+    let t = c.lower()
+    let i: u64 = 0
+    while i < t.len() {
+        let at = t.find_from("sleep", i) ?? t.len()
+        if at == t.len() { return false }
+        let j = at + 5
+        while j < t.len() && (t.byte(j) < 0x30 || t.byte(j) > 0x39) && j < at + 16 { j += 1 }
+        let n: u64 = 0
+        while j < t.len() && t.byte(j) >= 0x30 && t.byte(j) <= 0x39 { n += 1; j += 1 }
+        if n > 1 { return true }
+        i = at + 5
+    }
+    false
+}
+
+pub fn doing(k: Look, l: Live, away: std.json.Value) -> Doing {
+    if l.asks.len() > 0 { return Doing { text: "Waiting for your answer", since: l.asked, part: "idle" } }
+    if ji(away, "rest") > 0 { return Doing { text: "Resting until ${clock(k, ji(away, "rest"))}, then it looks again", about: js(away, "need"), since: l.at, part: "idle" } }
+    if l.active.len() > 0 {
+        let p: u64 = 0
+        for i in 0..l.active.len() { if l.active[i].at < l.active[p].at { p = i } }
+        let (name, a, at) = (l.active[p].name.clone(), l.active[p].args.clone(), l.active[p].at)
+        let until = js(a, "until").trim().clone()
+        let act = js(a, "action")
+        if name == "process" && act != "stop" && act != "list" {
+            let job = "a background command"
+            for j in l.jobs { if js(j, "id") == js(a, "id") && !js(j, "about").is_empty() { job = js(j, "about") } }
+            job = short(job, 60)
+            return Doing { text: if !until.is_empty() { "Waiting for “${short(until, 60)}” from “$job”" } else if act == "wait" { "Waiting for “$job” to end" } else { "Looking at “$job”" }, since: at, part: "wait" }
+        }
+        let about = if js(a, "about").is_empty() { js(a, "command") } else { js(a, "about") }
+        if name == "shell" {
+            if !until.is_empty() { return Doing { text: "Waiting for “${short(until, 60)}”", about: move about, since: at, part: "wait" } }
+            let p = pauses(js(a, "command"))
+            return Doing { text: "${if p { "Waiting" } else { "Running" }}: $about", since: at, part: if p { "wait" } else { "run" } }
+        }
+        if name == "agent" { return Doing { text: "A helper is working: ${js(a, "title")}", since: at, part: "run" } }
+        let w = label(name, a, NIL, true, "")
+        return Doing { text: "${w.verb} ${w.what}".trim().clone(), since: at, part: "other" }
+    }
+    if !l.notice.is_empty() { return Doing { text: l.notice.clone(), since: l.at, part: if l.notice.starts_with("Condensing") { "condense" } else { "other" } } }
+    if !l.writing.is_empty() { return Doing { text: "Writing the next step", since: l.at, part: "think" } }
+    Doing { text: if !l.text.is_empty() { "Writing its answer" } else if !l.reasoning.is_empty() { "Thinking" } else { "Waiting for the model" }, since: l.at, part: "think" }
+}
+
+/// "14:05" for a time in milliseconds.
+pub fn clock(k: Look, ms: i64) -> str { std.time.format_civil(std.time.utc(std.time.Timestamp { ns: (ms + k.zone) * 1000000 }), "%H:%M") }
