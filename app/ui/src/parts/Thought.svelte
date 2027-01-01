@@ -15,7 +15,7 @@
   button { display: inline-flex; align-items: center; gap: 5px; min-height: 27px; color: var(--faint); }
   button:hover { color: var(--text); }
   .c { display: grid; transition: transform 0.14s; } .c.open { transform: rotate(90deg); }
-  .live button span:first-child { color: var(--light-text); animation: breathe 1.8s ease-in-out infinite; }
+  .live button span:first-child { color: var(--light-text); animation: breathe 2.4s steps(4) infinite; }
   @keyframes breathe { 50% { opacity: 0.5; } }
   .full { white-space: pre-wrap; color: var(--soft); padding: 3px 0 9px 14px; border-left: 1px solid var(--line-strong); margin-bottom: 8px; line-height: 1.6; }
   .peek { height: 66px; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; color: var(--faint); line-height: 22px; mask-image: linear-gradient(transparent, #000 70%); }

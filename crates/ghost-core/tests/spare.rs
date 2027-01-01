@@ -56,6 +56,15 @@ fn everything_can_be_had_again() {
     assert_eq!(git(&p, &["for-each-ref"]), before);
     assert!(git(&p, &["remote"]).is_empty());
 
+    // A chat that grew only gets its new lines. One that was cut back and written on is copied whole.
+    let (chat, copy) = (home.join("sessions/ses_1/log.jsonl"), root.join("chats/ses_1/log.jsonl"));
+    for text in ["one\ntwo\n", "one\ntwo\nthree\n", "one\nTWO\nfour\nfive\n", "one\n"] {
+        put(chat.clone(), text);
+        spare::copy(&job("me")).unwrap();
+        assert_eq!(read(copy.clone()), text);
+        assert!(copy.metadata().unwrap().modified().unwrap().duration_since(chat.metadata().unwrap().modified().unwrap()).unwrap_or_default().as_secs() < 2);
+    }
+
     // Later: a new commit, a changed, a removed and a read-only file.
     put(p.join("src/main.rs"), "fn main() { ring() }\n");
     std::fs::remove_dir_all(p.join("notes")).unwrap();

@@ -26,8 +26,8 @@
     void app.now.running;
     if (id) app.do<{ repo: unknown }>('repo', { id }).then((r) => app.meta?.id === id && (git = !!r?.repo));
   });
-  const changed = $derived(new Set(app.entries.flatMap((e) => (e.type === 'turn' ? e.files.map((f) => f.path) : []))).size);
-  const seen = $derived(app.entries.some((e) => (e.type === 'tool' || e.type === 'user') && e.images?.length));
+  const changed = $derived(new Set([...app.early.files, ...app.entries.flatMap((e) => (e.type === 'turn' ? e.files.map((f) => f.path) : []))]).size);
+  const seen = $derived(app.early.pictures.length > 0 || app.entries.some((e) => (e.type === 'tool' || e.type === 'user') && e.images?.length));
   const tabs = $derived<{ id: Stage; name: string; lit: boolean; n?: number }[]>([
     { id: 'changes', name: 'Changes', lit: false, n: changed },
     ...(git || app.stage === 'github' ? [{ id: 'github' as Stage, name: 'GitHub', lit: false }] : []),

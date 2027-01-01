@@ -171,6 +171,16 @@ pub fn jpeg(img: &RgbaImage, quality: u8) -> Vec<u8> {
     out
 }
 
+/// The picture for a live view, unless it is the one with the number `known`. Making a JPEG of it costs far more than comparing.
+pub fn live(img: &RgbaImage, max: f64, known: u64) -> (u64, Option<Vec<u8>>) {
+    use std::hash::Hasher;
+    let mut h = std::hash::DefaultHasher::new();
+    h.write_u32(img.width());
+    h.write(img.as_raw());
+    let n = h.finish().max(1);
+    (n, (n != known).then(|| jpeg(&fit(img, max).0, 74)))
+}
+
 /// How much two pictures differ, from 0 to 1. Small changes count, but noise in single pixels doesn't.
 pub fn difference(a: &RgbaImage, b: &RgbaImage) -> f64 {
     if a.dimensions() != b.dimensions() {

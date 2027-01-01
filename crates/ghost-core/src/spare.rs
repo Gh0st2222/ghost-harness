@@ -241,6 +241,10 @@ fn file(from: &Path, to: &Path) -> std::io::Result<()> {
         if a.len() == b.len() && a.modified().ok().zip(b.modified().ok()).is_some_and(|(x, y)| apart(x, y) < 2) {
             return Ok(());
         }
+        // A chat only grows, and a long one is too large to be copied whole after every commit.
+        if from.extension().is_some_and(|e| e == "jsonl") && b.len() < a.len() && grown(from, to, b.len())? {
+            return Ok(());
+        }
     }
     if let Some(d) = to.parent() {
         std::fs::create_dir_all(d)?;
@@ -258,6 +262,26 @@ fn file(from: &Path, to: &Path) -> std::io::Result<()> {
         let _ = remove(&part);
     }
     done
+}
+
+/// Adds what is new at the end. False when the copy isn't simply the beginning of the file.
+fn grown(from: &Path, to: &Path, have: u64) -> std::io::Result<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut a = std::fs::File::open(from)?;
+    let Ok(mut b) = std::fs::OpenOptions::new().read(true).append(true).open(to) else { return Ok(false) };
+    let back = have.min(4096);
+    let (mut x, mut y) = (vec![0; back as usize], vec![0; back as usize]);
+    a.seek(SeekFrom::Start(have - back))?;
+    b.seek(SeekFrom::Start(have - back))?;
+    a.read_exact(&mut x)?;
+    b.read_exact(&mut y)?;
+    if x != y {
+        return Ok(false);
+    }
+    let time = from.metadata()?.modified()?;
+    std::io::copy(&mut a, &mut b)?;
+    b.set_modified(time)?;
+    Ok(true)
 }
 
 fn git(dir: &Path, args: &[&str]) -> anyhow::Result<String> {

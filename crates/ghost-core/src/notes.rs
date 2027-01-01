@@ -20,7 +20,7 @@ fn read(project: Option<&Path>) -> String {
 
 fn write(project: Option<&Path>, lines: &[String]) -> Result<(), String> {
     let file = memory_file(project);
-    file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&file, lines.iter().map(|l| format!("{l}\n")).collect::<String>())).map_err(|e| format!("The note can't be saved: {e}"))
+    file.parent().map_or(Ok(()), std::fs::create_dir_all).map_err(anyhow::Error::from).and_then(|_| crate::config::write_atomic(&file, lines.iter().map(|l| format!("{l}\n")).collect::<String>().as_bytes())).map_err(|e| format!("The note can't be saved: {e}"))
 }
 
 fn is_note(l: &str) -> bool {
@@ -88,7 +88,8 @@ pub fn change(home: &Path, a: &Value) -> Result<(String, Value), String> {
         let new = line(note);
         let (n, size) = (all.iter().filter(|l| is_note(l)).count(), all.iter().map(|l| l.len() + 1).sum::<usize>());
         if n >= MOST || size + new.len() > LONGEST {
-            return Err(format!("The list is full, with {n} notes. Join two of them with change, or remove one that helps least, then add this one:\n{}", all.join("\n")));
+            let why = if n >= MOST { format!("there are {n} notes, and {MOST} is the most") } else { format!("the {n} notes have {size} letters together, this one {}, and {LONGEST} is the most", new.len()) };
+            return Err(format!("The list is full: {why}. Shorten or join some with change, or remove those that help least, then add this one. What is done and what comes next needs no note: it belongs in plan.\n{}", all.join("\n")));
         }
         all.push(new.clone());
         write(about, &all)?;

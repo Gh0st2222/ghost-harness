@@ -57,11 +57,19 @@ The app also notices when Ghost goes in circles without a score. If hours of wor
 
 You can talk to Ghost while it works: just send a message. Ghost finishes its thought and what it is writing, and still makes the file changes it had decided on. Then it reads you before it runs anything else, and goes on with the work. If a command is running, Ghost gives it five more seconds and then lets it go on in the background. To break Ghost off at once, press Esc twice.
 
+While Ghost works, a line above the message box says what it does or waits for, and for how long, for example “Waiting for “server ready” from “Start the server””.
+
+**Where the time went.** Click the running time, or the "Took" below an answer, or type `/time`. A card adds up the hours of your last message, the last day or the whole chat: waiting, thinking, commands, files and pages, and the time nobody worked. Below that stands what took longest. When Ghost finishes a longer stage, it sees the same numbers for that stage. What follows from them is up to Ghost.
+
 Waiting messages are listed above the box. The pencil takes one back so you can change it, the cross drops it.
+
+### Long chats
+
+A chat that runs for days opens with its newest part. Scroll up, and the earlier parts load as you go. The search, `/undo`, the Changes tab and the gallery still know all of it.
 
 ### Background commands
 
-Servers, watchers and long builds run in the background while Ghost goes on, or while it waits for you. When one ends by itself, Ghost is told and picks the work up again without a message from you. The **Background** tab shows what each command prints, and stops it. If a normal command takes long, **Move to background** appears next to it.
+Servers, watchers and long builds run in the background while Ghost goes on, or while it waits for you. When one ends by itself, Ghost is told and picks the work up again without a message from you. The **Background** tab shows what each command prints, and stops it. If a normal command takes long, **Move to background** appears next to it. Ghost can also wait in one go until a certain text shows up or a command ends, instead of looking again and again.
 
 - When a command ends but leaves programs running, Ghost and you are told which ones, and **Stop** ends them.
 - You can filter the output, copy it or put it into your message.
@@ -180,6 +188,7 @@ Click **I'm sleeping** below the message box. If you like, say what should be re
 - Switch it on or off whenever you like, also while Ghost works. Nothing is interrupted: Ghost hears of it with its next step. After **I'm back** it finishes what it's doing and stops as usual. You can also write to it as always.
 - **Your permissions stay as they are.** What needs your OK waits a minute and a half in case you're still there. After that Ghost leaves it undone, goes on with the rest and names it in the report. Questions it answers itself where the choice can be changed later.
 - It can't say it is finished while its task list or road map has open steps, and it has to name what is missing.
+- If only you can help, Ghost has to say what exactly it needs from you, and the line above the message box shows it. When work is left, it rests for half an hour and looks again whether something has changed, up to three times.
 - Every few hours it steps back and looks at the whole: whether it still works on what you asked for, and whether it got lost in details.
 - **Stop when safe** lets it finish the step it is in, so nothing is left half done, and then stops it with a report. It also works without the mode, from its button below the message box.
 - It stops by itself at your spending limit, or when it stopped three times in a row without doing anything new. The limit goes by Ghost's own estimate of the cost. With a monthly plan it is only a measure of how much was used.

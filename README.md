@@ -74,6 +74,7 @@ You choose how much it may do alone, and switch at any time with Shift+Tab.
 - **Its own web search,** free and without another key. It asks several sources, reads the best pages and quotes the parts that matter, with address and date.
 - **Tells you when it's done.** A Windows notification comes when work is finished or something needs you. Short questions can be answered right there, and **Keep going** sends it on when part of the road map is left.
 - **Review without losing your place.** Changed words stand out inside a line, and you tick off the files you've looked at.
+- **See where the time went.** One click shows how many hours went into waiting, thinking and commands, and what took longest. Ghost sees it too.
 - **Several sessions at once,** each in its own copy of the project if you like.
 - **Pictures and documents.** Paste a screenshot, or give it PDF, Word, Excel and PowerPoint files. The Gallery shows the last 30 pictures Ghost looked at.
 - **145 skills** for code, testing, data, security, design and writing. It loads only the one a task needs.
@@ -106,7 +107,7 @@ Ghost stays free with your own key. **Ghost Pro** is the same app on one bill: n
 
 ## Install
 
-1. Download `Ghost_0.1.11_x64-setup.exe` from the [latest release](https://github.com/Gh0st2222/ghost-harness/releases/latest) and run it. It installs for your user only. The installer isn't signed, so Windows may warn about an unknown publisher. After that, Ghost tells you about new versions and updates itself with one click.
+1. Download `Ghost_0.2.0_x64-setup.exe` from the [latest release](https://github.com/Gh0st2222/ghost-harness/releases/latest) and run it. It installs for your user only. The installer isn't signed, so Windows may warn about an unknown publisher. After that, Ghost tells you about new versions and updates itself with one click.
 2. Choose where your models come from and paste your key, or choose [Ghost Pro](docs/PRO.md) to have the AI included. For OpenCode you create a key in its Console, under API keys. Ghost keeps it in Windows Credential Manager.
 3. If DeepSeek is refused on OpenCode, switch on the Global region in the Console, under Settings, Privacy.
 4. Choose a project folder and say what you want.

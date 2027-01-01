@@ -138,8 +138,9 @@ impl Screen {
     }
 
     /// The current picture for the live view, with the agent's cursor in it. Doesn't wait for a running action.
-    pub async fn frame(&self, max: f64) -> anyhow::Result<Vec<u8>> {
-        self.now().frame(max).await
+    /// With its number, and without the picture itself when it is still the one with the number `known`.
+    pub async fn frame(&self, max: f64, known: u64) -> anyhow::Result<(u64, Option<Vec<u8>>)> {
+        self.now().frame(max, known).await
     }
 
     pub async fn attached(&self) -> Option<WindowInfo> {
@@ -163,12 +164,12 @@ pub fn close_hidden(id: isize) {
     desk::own().and_then(|d| d.with(|| ask_to_close(Win(id))));
 }
 
-/// A picture of any window on the hidden desktop.
-pub fn hidden_frame(id: isize, max: f64) -> anyhow::Result<Vec<u8>> {
+/// A picture of any window on the hidden desktop, like `frame`.
+pub fn hidden_frame(id: isize, max: f64, known: u64) -> anyhow::Result<(u64, Option<Vec<u8>>)> {
     let picture = || {
         see_real_pixels();
         ensure!(exists(Win(id)) && !minimized(Win(id)), "no picture");
-        Ok(capture::jpeg(&capture::fit(&capture::shoot(Win(id))?.image, max).0, 74))
+        Ok(capture::live(&capture::shoot(Win(id))?.image, max, known))
     };
     desk::own().and_then(|d| d.with(picture)).unwrap_or_else(|| Err(anyhow::anyhow!("no hidden desktop")))
 }
@@ -266,7 +267,7 @@ impl Hand {
             .await;
     }
 
-    async fn frame(&self, max: f64) -> anyhow::Result<Vec<u8>> {
+    async fn frame(&self, max: f64, known: u64) -> anyhow::Result<(u64, Option<Vec<u8>>)> {
         let t = self.current.lock().unwrap().ok_or_else(|| anyhow::anyhow!("nothing attached"))?;
         let (spot, desk) = (self.cursor.spot.clone(), self.desk);
         let picture = move || {
@@ -283,7 +284,7 @@ impl Hand {
                     }
                 }
             }
-            Ok(capture::jpeg(&capture::fit(&shot.image, max).0, 74))
+            Ok(capture::live(&shot.image, max, known))
         };
         tokio::task::spawn_blocking(move || match desk {
             Some(d) => d.with(picture).unwrap_or_else(|| Err(anyhow::anyhow!("no hidden desktop"))),

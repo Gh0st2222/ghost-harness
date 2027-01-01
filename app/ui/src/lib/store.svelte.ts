@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { forget } from './pictures';
-import type { AccountView, Ask, Changes, Command, CopyState, Entry, Job, Leg, Meta, Mode, Model, Note, Service, Settings, Shot, Skill, Spare, Stage, Waiting, Update, Upload, Win } from './types';
+import type { AccountView, Ask, Changes, Command, CopyState, Early, Entry, Job, Leg, Meta, Mode, Model, Note, Service, Settings, Shot, Skill, Spare, Stage, Waiting, Update, Upload, Win } from './types';
 
 /** What a session is doing right now. Kept for every session, so switching back shows it. */
 export const ESC_HINT = 'Press Esc again to stop the agent.';
@@ -15,7 +15,10 @@ export class Live {
   text = $state('');
   writing = $state<{ name: string; size: number } | null>(null);
   notice = $state('');
-  active = $state<Record<string, { name: string; args: any }>>({});
+  /** When the last step was written down, and when the open question came. */
+  at = $state(Date.now());
+  asked = $state(Date.now());
+  active = $state<Record<string, { name: string; args: any; at: number }>>({});
   output = $state<Record<string, string>>({});
   helpers = $state<Record<string, string[]>>({});
   asks = $state<Ask[]>([]);
@@ -35,6 +38,10 @@ export class Live {
   }
 }
 
+const NONE: Early = { count: 0, files: [], turn: null, pictures: [], said: [] };
+/** So many entries are shown at most while the end is in view. Then only the newest part stays. */
+const MOST = 1500;
+
 /** Counting on needs the start, not the age at the time of the message. */
 const timed = (l: Job[]) => l.map((j) => ({ ...j, since: Date.now() - j.seconds * 1000 }));
 
@@ -51,7 +58,13 @@ class Store {
   meta = $state<Meta | null>(null);
   /** The message whose go-back card is open. */
   back = $state('');
+  /** The newest part of the chat, and what is known of the rest. */
   entries = $state.raw<Entry[]>([]);
+  early = $state.raw<Early>(NONE);
+  /** The end of the chat is in view. */
+  atEnd = true;
+  /** The card that shows where the time went. */
+  hours = $state(false);
   skills = $state.raw<Skill[]>([]);
   commands = $state.raw<Command[]>([]);
   project = $state('');
@@ -97,6 +110,7 @@ class Store {
   #lives = new Map<string, Live>();
   #empty = new Live();
   #loading = '';
+  #reaching = false;
   #late: Entry[] = [];
   #pending = new Map<Live, { r: string; t: string }>();
   #frame = 0;
@@ -238,6 +252,7 @@ class Store {
     this.meta = s.meta;
     this.project = home(s.meta);
     this.entries = [...s.entries, ...this.#late.filter((e) => !known.has(e.id))];
+    this.early = s.early;
     this.#loading = '';
     const l = this.live(s.meta.id);
     l.running = s.running;
@@ -249,12 +264,51 @@ class Store {
     l.windows = s.windows;
     this.stageTurn = null;
     this.back = '';
+    this.hours = false;
     this.loadExtras();
+  }
+
+  /** Loads the part before, or everything back to an entry. False when there is nothing more or it's on its way. */
+  async older(to?: string): Promise<boolean> {
+    const [m, first] = [this.meta, this.entries[0]];
+    if (!m || !first || !this.early.count || this.#reaching) return false;
+    this.#reaching = true;
+    const r = await this.do<{ entries: Entry[]; early: Early }>('earlier', { id: m.id, before: first.id, to: to ?? null });
+    this.#reaching = false;
+    if (!r?.entries.length || this.meta?.id !== m.id || this.entries[0] !== first) return false;
+    this.entries = [...r.entries, ...this.entries];
+    this.early = r.early;
+    return true;
+  }
+
+  /** Loads the newest part anew. That lets go of the older one, so a session that runs for days stays quick. */
+  async #shorten(always = false) {
+    const id = this.meta!.id;
+    if (this.#loading || this.#reaching) return;
+    this.#loading = id;
+    this.#late = [];
+    const s = await this.do<any>('open_session', { id });
+    if (this.#loading !== id) return;
+    this.#loading = '';
+    if (!s || this.meta?.id !== id || (!always && (!this.atEnd || this.back))) return;
+    const known = new Set(s.entries.map((e: Entry) => e.id));
+    this.entries = [...s.entries, ...this.#late.filter((e) => !known.has(e.id))];
+    this.early = s.early;
+  }
+
+  /** The user's last message, also when it isn't loaded. */
+  async lastSaid(): Promise<string | undefined> {
+    const u = this.entries.findLast((e) => e.type === 'user' && !e.auto);
+    if (u) return u.id;
+    const id = this.early.said.at(-1)?.[0];
+    return id && (await this.older(id)) ? id : undefined;
   }
 
   home_() {
     this.meta = null;
     this.entries = [];
+    this.early = NONE;
+    this.hours = false;
     this.stage = null;
   }
 
@@ -389,6 +443,8 @@ class Store {
     const r = await this.do<{ text: string; images: string[]; stages: Leg[]; restored: string[]; kept: string[] }>('rewind', { id: this.meta!.id, entry, from: files?.from ?? '', now: files?.now ?? '', paths: files?.paths ?? null });
     if (!r) return false;
     this.entries = this.entries.slice(0, this.entries.findIndex((e) => e.id === entry));
+    // What came before it wasn't loaded.
+    if (!this.entries.length && this.early.count) await this.#shorten(true);
     if (this.meta) ((this.meta.plan = []), (this.meta.stages = r.stages));
     this.draft = { text: r.text, images: await this.#shots(r.images) };
     this.say(files ? `Went back and restored ${count(r.restored)}.${kept(r.kept)}` : 'Went back. Files were left as they are.');
@@ -454,7 +510,7 @@ class Store {
         break;
       case 'started':
         l.running = true;
-        l.since = Date.now();
+        l.since = l.at = Date.now();
         if (row) row.running = true;
         break;
       case 'reasoning':
@@ -476,6 +532,7 @@ class Store {
         l.writing = { name: e.name, size: e.size };
         break;
       case 'entry':
+        l.at = Date.now();
         if (e.entry.type === 'assistant') l.clear();
         if (e.entry.type !== 'user' || !e.entry.auto) l.notice = '';
         if (e.entry.type === 'tool') {
@@ -486,11 +543,12 @@ class Store {
         if (this.#loading === e.session) this.#late.push(e.entry);
         if (here) {
           this.entries = [...this.entries, e.entry];
+          if (this.entries.length > MOST && this.atEnd && e.entry.type !== 'assistant') this.#shorten();
           if (e.entry.type === 'turn' && e.entry.files.length && !this.stage) this.#follow(e.session, 'changes');
         }
         break;
       case 'running':
-        l.active[e.call] = { name: e.name, args: e.args };
+        l.active[e.call] = { name: e.name, args: e.args, at: Date.now() };
         if (e.name === 'browser') this.#follow(e.session, 'browser');
         break;
       case 'output': {
@@ -505,6 +563,7 @@ class Store {
         if (here) ((this.meta!.plan = e.steps), (this.meta!.stages = e.stages));
         break;
       case 'ask':
+        if (!l.asks.length) l.asked = Date.now();
         l.asks = [...l.asks, e.ask];
         if (row) row.waiting = true;
         break;

@@ -93,6 +93,9 @@ fn main() {
             if let WindowEvent::Focused(true) = e {
                 w.state::<App>().notices.clear();
             }
+            if let WindowEvent::Resized(_) | WindowEvent::Focused(_) = e {
+                w.state::<App>().engine.unseen.store(w.is_minimized().unwrap_or(false), Ordering::Relaxed);
+            }
             if let WindowEvent::CloseRequested { api, .. } = e {
                 let engine = &w.state::<App>().engine;
                 let jobs = engine.jobs();

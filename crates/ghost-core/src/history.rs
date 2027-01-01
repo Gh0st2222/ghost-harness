@@ -1,13 +1,14 @@
 //! What happened in a session, stored as one JSON line per event and never rewritten while the session grows.
 //! Requests are built from it, so an unchanged history means an unchanged prefix and a cache hit.
 
-use crate::config::{write_atomic, Mode};
+use crate::config::{replace, write_atomic, Mode};
 use crate::util::{home, now_ms};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct ToolCall {
@@ -192,6 +193,8 @@ pub struct Away {
     pub rounds: u32,
     /// Until when it waits, for example because the provider can't be reached.
     pub rest: i64,
+    /// What it needs from the user while it waits, in its words.
+    pub need: String,
 }
 
 impl Meta {
@@ -213,7 +216,16 @@ impl Meta {
 pub struct Session {
     pub meta: Meta,
     pub entries: Vec<Entry>,
+    /// When the safe copy of `meta` was last written.
+    safe: std::cell::Cell<Option<Instant>>,
+    /// The log ends in the middle of a line, which the next one mustn't be glued to.
+    torn: bool,
 }
+
+/// `meta.json` is written several times in every step, too often to wait for the disk each time. After a power cut it can
+/// be empty, so now and then a second one is written that surely arrives.
+const SAFE: &str = "meta.safe.json";
+const SAFE_GAP: Duration = Duration::from_secs(60);
 
 pub fn dir(id: &str) -> PathBuf {
     home().join("sessions").join(id)
@@ -221,27 +233,46 @@ pub fn dir(id: &str) -> PathBuf {
 
 impl Session {
     pub fn load(id: &str) -> anyhow::Result<Self> {
-        let mut meta: Meta = serde_json::from_slice(&std::fs::read(dir(id).join("meta.json"))?)?;
+        let dir = dir(id);
+        let mut meta = read_meta(&dir).ok_or_else(|| anyhow::anyhow!("This session is no longer there."))?;
         // Nothing starts to work by itself after the app was closed.
         meta.away = None;
         meta.tick(false);
-        let log = std::fs::read_to_string(dir(id).join("log.jsonl")).unwrap_or_default();
-        // A crash can leave half a line at the end. Skip what doesn't parse.
-        let mut entries: Vec<Entry> = log.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+        let log = std::fs::read(dir.join("log.jsonl")).unwrap_or_default();
+        let mut entries: Vec<Entry> = whole(&log).collect();
         close_open_calls(&mut entries);
-        Ok(Self { meta, entries })
+        Ok(Self { torn: log.last().is_some_and(|b| *b != b'\n'), ..Self::new(meta, entries) })
+    }
+
+    pub fn new(meta: Meta, entries: Vec<Entry>) -> Self {
+        Self { meta, entries, safe: Default::default(), torn: false }
     }
 
     pub fn save_meta(&self) -> anyhow::Result<()> {
-        std::fs::create_dir_all(dir(&self.meta.id))?;
-        write_atomic(&dir(&self.meta.id).join("meta.json"), &serde_json::to_vec(&self.meta)?)
+        let dir = dir(&self.meta.id);
+        std::fs::create_dir_all(&dir)?;
+        let data = serde_json::to_vec(&self.meta)?;
+        if self.safe.get().is_none_or(|t| t.elapsed() > SAFE_GAP) {
+            replace(&dir.join(SAFE), &data, true)?;
+            self.safe.set(Some(Instant::now()));
+        }
+        replace(&dir.join("meta.json"), &data, false)
     }
 
     pub fn push(&mut self, entry: Entry) -> anyhow::Result<()> {
         std::fs::create_dir_all(dir(&self.meta.id))?;
         let mut line = serde_json::to_vec(&entry)?;
         line.push(b'\n');
-        std::fs::OpenOptions::new().create(true).append(true).open(dir(&self.meta.id).join("log.jsonl"))?.write_all(&line)?;
+        if std::mem::take(&mut self.torn) {
+            line.insert(0, b'\n');
+        }
+        let mut log = std::fs::OpenOptions::new().create(true).append(true).open(dir(&self.meta.id).join("log.jsonl"))?;
+        log.write_all(&line)?;
+        // What the user wrote, and where the work stood at the end, shouldn't be lost with the power.
+        if matches!(entry, Entry::User { .. } | Entry::Summary { .. } | Entry::Turn { .. }) {
+            log.sync_data()?;
+            self.safe.set(None);
+        }
         self.entries.push(entry);
         self.meta.updated = now_ms();
         self.save_meta()
@@ -264,6 +295,7 @@ impl Session {
         }
         std::fs::create_dir_all(dir(&self.meta.id))?;
         write_atomic(&dir(&self.meta.id).join("log.jsonl"), &data)?;
+        self.safe.set(None);
         self.save_meta()
     }
 
@@ -301,6 +333,49 @@ impl Session {
     }
 }
 
+/// The lines of a log that are whole. A crash can leave half a line, and a power cut also zeros or rubbish.
+fn whole(log: &[u8]) -> impl Iterator<Item = Entry> + '_ {
+    log.split(|b| *b == b'\n').filter_map(|l| {
+        let from = l.iter().position(|b| *b != 0)?;
+        serde_json::from_slice(&l[from..]).ok()
+    })
+}
+
+/// What is known about a session. If its file was damaged, the safe copy counts, and without one what the log still tells.
+fn read_meta(dir: &Path) -> Option<Meta> {
+    let read = |name: &str| serde_json::from_slice::<Meta>(&std::fs::read(dir.join(name)).ok()?).ok().filter(|m| !m.id.is_empty());
+    // While it's being replaced it can't be read for a moment.
+    for _ in 0..3 {
+        if let Some(m) = read("meta.json") {
+            return Some(m);
+        }
+        if !dir.join("meta.json").exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    if let Some(m) = read(SAFE) {
+        return Some(m);
+    }
+    let log = std::fs::read(dir.join("log.jsonl")).ok()?;
+    let entries: Vec<Entry> = whole(&log).collect();
+    let (first, last) = (entries.first()?, entries.last()?);
+    let mut m = Meta { id: dir.file_name()?.to_string_lossy().into(), title: "Recovered session".into(), created: first.ts(), updated: last.ts(), ..Default::default() };
+    for e in &entries {
+        match e {
+            Entry::User { text, context, auto: false, .. } if m.project.is_empty() => {
+                m.title = crate::util::clip(text.lines().next().unwrap_or("").trim(), 60);
+                m.project = context.lines().find_map(|l| l.strip_prefix("Project folder: ")).unwrap_or("").into();
+            }
+            Entry::Turn { cost, .. } => m.total.cost += cost,
+            _ => {}
+        }
+    }
+    // Reading the whole log for every look at the list would be slow.
+    let _ = replace(&dir.join(SAFE), &serde_json::to_vec(&m).ok()?, true);
+    Some(m)
+}
+
 /// Sessions whose conversation contains the words, newest first, each with the place it was found.
 pub fn search(words: &str) -> Vec<(String, String)> {
     let want = words.trim().to_lowercase();
@@ -309,7 +384,8 @@ pub fn search(words: &str) -> Vec<(String, String)> {
         return out;
     }
     for m in list() {
-        let Ok(log) = std::fs::read_to_string(dir(&m.id).join("log.jsonl")) else { continue };
+        let Ok(log) = std::fs::read(dir(&m.id).join("log.jsonl")) else { continue };
+        let log = String::from_utf8_lossy(&log);
         let hit = log.lines().rev().filter(|l| l.starts_with("{\"type\":\"user\"") || l.starts_with("{\"type\":\"assistant\"")).find_map(|l| {
             let text = match serde_json::from_str(l).ok()? {
                 Entry::User { text, auto: false, .. } | Entry::Assistant { text, .. } => text,
@@ -339,8 +415,8 @@ pub fn spent() -> [f64; 3] {
     let from = [midnight, midnight - chrono::Duration::days(6), midnight - chrono::Duration::days(now.day0() as i64)].map(|t| t.timestamp_millis());
     let mut sum = [0.0; 3];
     for m in list().into_iter().take_while(|m| m.updated >= from[1].min(from[2])) {
-        let log = std::fs::read_to_string(dir(&m.id).join("log.jsonl")).unwrap_or_default();
-        for l in log.lines().filter(|l| l.starts_with("{\"type\":\"turn\"")) {
+        let log = std::fs::read(dir(&m.id).join("log.jsonl")).unwrap_or_default();
+        for l in String::from_utf8_lossy(&log).lines().filter(|l| l.starts_with("{\"type\":\"turn\"")) {
             if let Ok(Entry::Turn { ts, cost, .. }) = serde_json::from_str(l) {
                 (0..3).filter(|i| ts >= from[*i]).for_each(|i| sum[i] += cost);
             }
@@ -354,7 +430,7 @@ pub fn list() -> Vec<Meta> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|d| serde_json::from_slice(&std::fs::read(d.path().join("meta.json")).ok()?).ok())
+        .filter_map(|d| read_meta(&d.path()))
         .map(|mut m: Meta| {
             // The list doesn't need these, and they are large.
             m.system.clear();

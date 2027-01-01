@@ -22,8 +22,12 @@ export interface Meta {
   /** Set when the session works in its own copy of `of`. Then `project` is the folder in the copy. */
   copy: { of: string; root: string; branch: string } | null;
   /** The user is asleep and Ghost goes on by itself. `goal` is what has to be reached, empty for everything asked for. `limit` and `start` are dollars, `rest` is when it goes on after a pause. */
-  away: { since: number; goal: string; limit: number; start: number; rounds: number; rest: number } | null;
+  away: { since: number; goal: string; limit: number; start: number; rounds: number; rest: number; /** What it needs from the user while it rests. */ need: string } | null;
 }
+/** Where the time went, in milliseconds. `top` is what took longest: name, time and how often. */
+export interface Hours { think: number; wait: number; run: number; idle: number; condense: number; other: number; top: [string, number, number][]; until: number }
+/** What is known of the part of a long chat that isn't loaded. `said` are the user's messages. */
+export interface Early { count: number; files: string[]; turn: string | null; pictures: { entry: Entry; call?: Call }[]; said: [id: string, text: string][] }
 export interface Call { id: string; name: string; args: string }
 export interface FileStat { path: string; added: number; removed: number; kind: string }
 /** A file this session changed. `mixed` says why undoing it would also take back somebody else's work. */

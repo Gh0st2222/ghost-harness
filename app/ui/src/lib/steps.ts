@@ -38,7 +38,7 @@ export function label(name: string, a: any, r?: ToolEntry, running = false, seen
     case 'edit': return { icon: 'pencil', verb: t(r && !r.ok ? "Couldn't edit" : 'Edited', 'Editing'), what: a.path ?? '', code: true };
     case 'write': return { icon: 'pencil', verb: t(r?.view?.created ? 'Created' : 'Wrote', 'Writing'), what: a.path ?? '', code: true };
     case 'shell': return a.about ? { icon: 'terminal', verb: a.about, what: '' } : { icon: 'terminal', verb: t('Ran', 'Running'), what: a.command ?? '', code: true };
-    case 'process': return { icon: 'terminal', verb: a.action === 'stop' ? t('Stopped a background command', 'Stopping a background command') : t('Checked a background command', 'Watching a background command'), what: '' };
+    case 'process': return { icon: 'terminal', verb: a.action === 'stop' ? t('Stopped a background command', 'Stopping a background command') : a.action === 'wait' ? t('Waited for a background command', 'Waiting for a background command') : t('Checked a background command', 'Watching a background command'), what: a.action === 'wait' && a.until ? `“${a.until}”` : '' };
     case 'plan': {
       const v = r?.view, line = v?.lines?.[0], s = v?.score;
       if (line) return { icon: 'flag', verb: !line.before ? 'Set a finish line' : line.after ? 'Changed a finish line' : 'Dropped a finish line', what: line.after ? `Done when ${line.after}` : line.stage };
@@ -46,7 +46,7 @@ export function label(name: string, a: any, r?: ToolEntry, running = false, seen
       return { icon: 'list', verb: 'Updated the plan', what: '' };
     }
     case 'ask': return { icon: 'question', verb: t('Asked you', 'Asking you'), what: a.question ?? '' };
-    case 'finish': return { icon: 'moon', verb: r && !r.ok ? 'Wanted to finish, but steps were still open' : a.state === 'blocked' ? 'Stopped, because the rest needs you' : t('Finished everything', 'Finishing'), what: '' };
+    case 'finish': return { icon: 'moon', verb: r && !r.ok ? 'Wanted to finish, but steps were still open' : r?.output.startsWith('Not finished yet') ? 'Looked back at what you asked for' : a.state === 'blocked' ? 'Stopped, because the rest needs you' : t('Finished everything', 'Finishing'), what: '' };
     case 'agent': return { icon: 'split', verb: t('Helper finished', 'Helper working'), what: a.title ?? '' };
     case 'skill': return a.name ? { icon: 'book', verb: t('Read the guide', 'Reading the guide'), what: a.name, code: true } : { icon: 'book', verb: 'Looked for a guide', what: a.search ?? a.category ?? '' };
     case 'fetch': return { icon: 'globe', verb: t('Read', 'Reading'), what: host(a.url ?? '') + (a.find ? ` for “${a.find}”` : '') };
