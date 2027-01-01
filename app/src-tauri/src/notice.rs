@@ -159,14 +159,18 @@ pub async fn tell(app: AppHandle, e: Event) {
     let n = match &e.kind {
         Kind::Answered { ask } => return state.notices.remove(ask),
         Kind::Started => return state.notices.remove(&e.session),
-        Kind::Ask { .. } | Kind::Ended { .. } | Kind::Standing { .. } => &e.kind,
+        Kind::Ask { .. } | Kind::Ended { .. } | Kind::Standing { .. } | Kind::Told { .. } => &e.kind,
         _ => return,
     };
     if !state.engine.settings().notify || looking(&app) {
         return;
     }
     let Ok(live) = state.engine.open(&e.session) else { return };
-    let name = live.peek(|s| s.meta.title.clone());
+    let (name, team) = live.peek(|s| (s.meta.title.clone(), s.meta.team.is_some()));
+    // The members of a team stop and begin all the time. The user hears when all of it is done.
+    if team && matches!(n, Kind::Ended { .. }) {
+        return;
+    }
     let name = if name.is_empty() { "Ghost".into() } else { name };
     let (tag, notice) = match n {
         Kind::Ask { ask } => (ask.id.clone(), Some(of_ask(&e.session, &name, ask))),
@@ -179,6 +183,7 @@ pub async fn tell(app: AppHandle, e: Event) {
             (e.session.clone(), live.peek(|s| of_end(&e.session, &name, *ok, ghost_core::road::open(&s.meta.stages), &s.entries)))
         }
         Kind::Standing { title, text } => (format!("{}-score", e.session), Some(Notice { title: title.clone(), text: format!("{text} Ghost knows and decides itself how to go on."), foot: clip(&name, 60), ..Default::default() })),
+        Kind::Told { title, text } => (format!("{}-team", e.session), Some(Notice { title: title.clone(), text: clip(text, 400), ..Default::default() })),
         _ => return,
     };
     let Some(notice) = notice else { return };

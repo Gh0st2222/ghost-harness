@@ -247,12 +247,12 @@ fn general(s: State, mut v: ui.View<Msg>) {
     let k = s.k
     title(mut v, k, "h1", "Theme")
     v.row("themes", ui.Box { gap: 10.0, pad: ui.Insets.xy(0.0, 6.0) }) { v =>
-        for t in [("blood", "Blood", 0u8), ("graphite", "Graphite", 1u8), ("paper", "Paper", 2u8)] {
+        for t in [("blood", "Blood", 0u8), ("graphite", "Graphite", 1u8), ("glass", "Glass", 3u8), ("paper", "Paper", 2u8)] {
             let on = theme_of(s.set("theme")) == t.2
             let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(color(k, .Hover)), border: .Some(color(k, if on { .Light } else { .Line })), border_w: 1.0, radius: k.r(.Card) })
             v.col(t.0, ui.Box { style: st, w: .Fixed(128.0), gap: 7.0, pad: ui.Insets.all(8.0) }) { v =>
                 v.on_click(.Do("set:theme=${t.0}"))
-                let look = Look { theme: t.2 }
+                let look = Look { theme: t.2, solid: k.theme != 3 }
                 let page = v.style(ui.Style { bg: .Some(color(look, .Bg)), border: .Some(color(look, .Strong)), border_w: 1.0, radius: k.r(.Row) })
                 let (a, b, c) = (v.style(ui.Style { bg: .Some(color(look, .Text)), radius: 2.5 }), v.style(ui.Style { bg: .Some(color(look, .Faint)), radius: 2.5 }), v.style(ui.Style { bg: .Some(color(look, .Light)), radius: 5.5 }))
                 v.col("pv", ui.Box { style: page, h: .Fixed(58.0), gap: 6.0, pad: ui.Insets.all(9.0) }) { v => v.rect("a", ui.Box { style: a, w: .Fixed(62.0), h: .Fixed(5.0) }); v.rect("b", ui.Box { style: b, w: .Fixed(44.0), h: .Fixed(5.0) }); v.rect("c", ui.Box { style: c, w: .Fixed(24.0), h: .Fixed(11.0) }) }
@@ -272,7 +272,7 @@ fn general(s: State, mut v: ui.View<Msg>) {
     }
     if s.can_switch() {
         title(mut v, k, "h4", "Window")
-        v.row("old", line_box()) { v => about(mut v, k, "The earlier window", "This one is new and written in Blood. The earlier one has the see-through theme and takes files you drop on it. Your sessions are the same in both"); button(mut v, k, "b", "Use the earlier one", .Plain, !s.any_running(), "old_window") }
+        v.row("old", line_box()) { v => about(mut v, k, "The earlier window", "This one is written in Blood. If something doesn’t work in it, the earlier one is still here. Your sessions are the same in both"); button(mut v, k, "b", "Use the earlier one", .Plain, !s.any_running(), "old_window") }
         if s.any_running() { note(mut v, k, "why", "Ghost restarts for this, so it has to be done with its work first.") }
     }
 }
@@ -516,6 +516,7 @@ pub fn dialogs(s: State, mut v: ui.View<Msg>) {
                 v.row("b", ui.Box { gap: 8.0 }) { v => button(mut v, k, "a", "Delete, keep the copy", .Danger, true, "delete_now"); button(mut v, k, "b", "Delete both", .Danger, true, "delete_now:copy"); air(mut v, "s"); button(mut v, k, "c", "Cancel", .Quiet, true, "close") }
             } else { v.row("b", ui.Box { gap: 8.0 }) { v => button(mut v, k, "a", "Delete", .Danger, true, "delete_now"); button(mut v, k, "c", "Cancel", .Quiet, true, "close") } }
         }
+        "team_delete" => team_gone_card(s, mut v, b)
         "closing" => v.col("closing", b) { v =>
             v.on_click(.Fresh)
             let c = s.got("closing")

@@ -1,0 +1,256 @@
+/// A team as the window knows it: who is in it, the tasks, and where each of them stands on the map.
+namespace ghost_ui
+
+pub struct Mate {
+    pub id: str = "", pub name: str = "", pub lead: bool = false, pub hue: u64 = 0, pub about: str = "", pub model: str = "", pub effort: str = ""
+    pub state: str = "", pub doing: str = "", pub since: i64 = 0, pub task: i64 = 0, pub did: u64 = 0, pub running: bool = false
+    pub cost: f64 = 0.0, pub context: f64 = 0.0, pub read: f64 = 0.0, pub cached: f64 = 0.0, pub wrote: f64 = 0.0
+    /// Its card, and the two ends of the line that leads to it from the orchestrator.
+    pub x: f32 = 0.0, pub y: f32 = 0.0, pub w: f32 = 0.0, pub h: f32 = 0.0
+    pub ax: f32 = 0.0, pub ay: f32 = 0.0, pub bx: f32 = 0.0, pub by: f32 = 0.0
+}
+pub struct Job {
+    pub id: i64 = 0, pub title: str = "", pub state: str = "", pub needs: Vec<i64> = [], pub owner: str = "", pub wanted: str = "", pub first: bool = false
+    pub files: i64 = 0, pub added: i64 = 0, pub removed: i64 = 0, pub ms: i64 = 0, pub since: i64 = 0, pub tries: i64 = 0, pub note: str = ""
+    pub col: u64 = 0, pub x: f32 = 0.0, pub y: f32 = 0.0, pub seen: bool = true
+}
+pub struct Told { pub n: i64, pub ts: i64, pub from: str, pub to: str, pub kind: str, pub text: str, pub task: i64 }
+/// A place on the path that stands for several tasks.
+@derive(Copy, Eq) pub struct Heap { pub n: u64 = 0, pub x: f32 = 0.0, pub y: f32 = 0.0 }
+
+/// A line between two tasks. `b` is one past the last for the final one. Where others are in its way, it goes past them at `lane`.
+@derive(Copy, Eq) pub struct Tie { pub a: u64, pub b: u64, pub lane: f32 = 0.0 }
+
+pub struct Crew {
+    pub id: str = "", pub name: str = "", pub goal: str = "", pub project: str = "", pub git: bool = false, pub state: str = "", pub note: str = "", pub mode: str = "", pub limit: f64 = 0.0
+    pub ms: i64 = 0, pub since: i64 = 0, pub cost: f64 = 0.0, pub rules: str = "", pub report: str = ""
+    pub mates: Vec<Mate> = [], pub jobs: Vec<Job> = [], pub last: Job = Job {}, pub told: Vec<Told> = []
+    pub ask: str = "", pub ask_text: str = "", pub options: Vec<(str, str)> = []
+    pub landed: bool = false, pub commits: i64 = 0, pub into: str = "", pub files: i64 = 0, pub added: i64 = 0, pub removed: i64 = 0
+    /// How high the map and the path are, how large a task is, the lines between them, and what is folded.
+    pub map_h: f32 = 0.0, pub path_h: f32 = 0.0, pub job_w: f32 = 0.0, pub job_h: f32 = JOB_LOW, pub last_w: f32 = 168.0, pub small: bool = false, pub ties: Vec<Tie> = [], pub before: Heap = Heap {}, pub after: Heap = Heap {}
+}
+
+pub const MATE_H: f32 = 76.0
+pub const LEAD_H: f32 = 92.0
+/// A task with one line for its title, and with two where there is room.
+const JOB_LOW: f32 = 46.0
+const JOB_TALL: f32 = 62.0
+/// What is folded at either end of the path.
+pub const HEAP_W: f32 = 62.0
+pub const LAST_H: f32 = 74.0
+/// Room for the lines between the orchestrator and the agents.
+const SKY: f32 = 52.0
+
+fn job_of(v: std.json.Value) -> Job {
+    let stat = jv(v, "stat")
+    Job { id: ji(v, "id"), title: js(v, "title"), state: js(v, "state"), needs: jl(v, "needs").map { n => n.as_i64() ?? 0 }, owner: js(v, "owner"), wanted: js(v, "wanted"), first: jb(v, "first")
+        files: ji(stat, "files"), added: ji(stat, "added"), removed: ji(stat, "removed"), ms: ji(v, "ms"), since: ji(v, "since"), tries: ji(v, "tries"), note: js(v, "note") }
+}
+
+pub fn crew_of(v: std.json.Value) -> Crew {
+    let (ask, landed) = (jv(v, "ask"), jv(v, "landed"))
+    let c = Crew { id: js(v, "id"), name: js(v, "name"), goal: js(v, "goal"), project: js(v, "project"), git: jb(v, "git"), state: js(v, "state"), note: js(v, "note"), mode: js(v, "mode"), limit: jf(v, "limit")
+        ms: ji(v, "ms"), since: ji(v, "since"), cost: jf(v, "cost"), rules: js(v, "rules"), report: js(v, "report"), last: job_of(jv(v, "last")), ask: js(ask, "title"), ask_text: js(ask, "text")
+        landed: landed.is_object(), commits: ji(landed, "commits"), into: js(landed, "into"), files: ji(jv(landed, "stat"), "files"), added: ji(jv(landed, "stat"), "added"), removed: ji(jv(landed, "stat"), "removed") }
+    for o in jl(ask, "options") { let p = paths(o); if p.len() > 1 { c.options.push((p[0].clone(), p[1].clone())) } }
+    for m in jl(v, "members") {
+        let t = jl(m, "tokens").map { n => n.as_f64() ?? 0.0 }
+        if t.len() < 3 { t = [0.0, 0.0, 0.0] }
+        c.mates.push(Mate { id: js(m, "id"), name: js(m, "name"), lead: jb(m, "lead"), hue: ji(m, "hue").to_u64(), about: js(m, "about"), model: js(m, "model"), effort: js(m, "effort"), state: js(m, "state"), doing: js(m, "doing"), since: ji(m, "since"), task: ji(m, "task"), did: ji(m, "did").to_u64(), running: jb(m, "running")
+            cost: jf(m, "cost"), context: jf(m, "context"), read: t[0], cached: t[1], wrote: t[2] })
+    }
+    for t in jl(v, "tasks") { c.jobs.push(job_of(t)) }
+    for p in jl(v, "posts") { c.told.push(Told { n: ji(p, "n"), ts: ji(p, "ts"), from: js(p, "from"), to: js(p, "to"), kind: js(p, "kind"), text: js(p, "text"), task: ji(p, "task") }) }
+    move c
+}
+
+pub fn Crew.mate_at(c: Crew, id: str) -> Option<u64> { if id.is_empty() { return .None }; for i in 0..c.mates.len() { if c.mates[i].id == id { return .Some(i) } }; .None }
+pub fn Crew.job_at(c: Crew, id: i64) -> Option<u64> { for i in 0..c.jobs.len() { if c.jobs[i].id == id { return .Some(i) } }; .None }
+pub fn Crew.lead_id(c: Crew) -> str { for m in c.mates { if m.lead { return m.id.clone() } }; "" }
+pub fn Crew.name_of(c: Crew, id: str) -> str { if c.mate_at(id) is .Some(i) { c.mates[i].name.clone() } else { match id { "user" => "You", "all" => "everybody", "" => "", _ => "an agent that left" } } }
+pub fn Crew.done(c: Crew) -> u64 { let n: u64 = 0; for j in c.jobs { if j.state == "done" { n += 1 } }; n }
+pub fn Crew.agents(c: Crew) -> u64 { c.mates.len().saturating_sub(1) }
+/// How long the team has worked until now.
+pub fn Crew.worked(c: Crew, now: i64) -> i64 { c.ms + if c.since > 0 { std.num.max(now - c.since, 0) } else { 0 } }
+pub fn Job.took(j: Job, now: i64) -> i64 { j.ms + if j.since > 0 { std.num.max(now - j.since, 0) } else { 0 } }
+/// What a task needs that isn't done yet.
+pub fn Crew.open_needs(c: Crew, j: Job) -> Vec<i64> { let out: Vec<i64> = []; for n in j.needs { if c.job_at(n) is .Some(i) && c.jobs[i].state != "done" { out.push(n) } }; move out }
+
+/// The orchestrator in the middle and the agents around it, clockwise from the left.
+pub fn Crew.place_mates(mut c: Crew, w: f32) {
+    let all: Vec<u64> = []
+    let lead: u64 = c.mates.len()
+    for i in 0..c.mates.len() { if c.mates[i].lead { lead = i } else { all.push(i) } }
+    if lead == c.mates.len() { c.map_h = 0.0; return }
+    let n = all.len()
+    let card = std.f32.round(std.num.clamp((w - 290.0) / 2.0, 132.0, 228.0))
+    let tall = MATE_H
+    let mid = std.f32.round(std.num.clamp(w - 2.0 * card - 70.0, 166.0, 224.0))
+    // Beside an open chat there is no room at the sides, so all of them stand above and below.
+    let sides: u64 = if n >= 2 && w >= 2.0 * card + mid + 40.0 { 2 } else { 0 }
+    let gap: f32 = 14.0
+    let per = std.num.max(((w + gap) / (card + gap)).to_u64(), 1)
+    // A few fit in one row above, which leaves the height for the tasks.
+    let over = if n - sides <= std.num.min(per, 3) { n - sides } else { (n - sides + 1) / 2 }
+    let under = n - sides - over
+    // A large team gets small cards, so that it stays in as few rows as possible.
+    c.small = over > per
+    if c.small { tall = 54.0; card = std.num.min(card, 156.0); per = std.num.max(((w + gap) / (card + gap)).to_u64(), 1) }
+    let line = tall + gap
+    let (rows, low) = ((over + per - 1) / per, (under + per - 1) / per)
+    let top = if rows > 0 { rows.to_f32() * line - gap + SKY } else { 0.0 }
+    let left = std.f32.round((w - mid) / 2.0)
+    c.mates[lead].x = left; c.mates[lead].y = top; c.mates[lead].w = mid; c.mates[lead].h = LEAD_H
+    for at in 0..n {
+        let i = all[at]
+        c.mates[i].w = card
+        c.mates[i].h = tall
+        if sides == 2 && (at == 0 || at == over + 1) {
+            let first = at == 0
+            c.mates[i].x = if first { 0.0 } else { w - card }
+            c.mates[i].y = top + (LEAD_H - tall) / 2.0
+            c.mates[i].ax = if first { left } else { left + mid }
+            c.mates[i].bx = if first { card } else { w - card }
+            c.mates[i].ay = top + LEAD_H / 2.0
+            c.mates[i].by = top + LEAD_H / 2.0
+            continue
+        }
+        let high = at < over + sides / 2
+        let seat = if high { at - sides / 2 } else { n - 1 - at }
+        let many = if high { over } else { under }
+        // The row next to the orchestrator is filled first.
+        let row = seat / per
+        let here = std.num.min(many - row * per, per)
+        let space = std.num.clamp((w - here.to_f32() * card) / (here + 1).to_f32(), gap, 64.0)
+        let from = (w - here.to_f32() * card - (here - 1).to_f32() * space) / 2.0
+        let place = seat % per
+        c.mates[i].x = std.f32.round(from + place.to_f32() * (card + space))
+        c.mates[i].y = if high { top - SKY - tall - row.to_f32() * line } else { top + LEAD_H + SKY + row.to_f32() * line }
+        c.mates[i].ax = left + mid * (place + 1).to_f32() / (here + 1).to_f32()
+        c.mates[i].ay = if high { top } else { top + LEAD_H }
+        c.mates[i].bx = c.mates[i].x + card / 2.0
+        c.mates[i].by = if high { c.mates[i].y + tall } else { c.mates[i].y }
+    }
+    c.map_h = top + LEAD_H + if low > 0 { SKY + low.to_f32() * line - gap } else { 0.0 }
+}
+
+/// How wide so many columns and folded ends get.
+fn span_of(show: u64, ends: u64, least: f32, space: f32) -> f32 { show.to_f32() * (least + space) + ends.to_f32() * (HEAP_W + space) }
+
+/// The tasks from left to right as they need each other, with the final one at the end. What doesn't fit is folded: what is done at the left, what comes much later at the right.
+pub fn Crew.place_jobs(mut c: Crew, w: f32) {
+    let n = c.jobs.len()
+    c.ties.clear(); c.before = Heap {}; c.after = Heap {}
+    c.job_w = 150.0
+    if n == 0 { c.path_h = LAST_H; c.last.x = std.num.max((w - c.last_w) / 2.0, 0.0); c.last.y = 0.0; return }
+    // In which step a task can begin at the earliest.
+    let moved = true
+    let round: u64 = 0
+    for i in 0..n { c.jobs[i].col = 0; c.jobs[i].seen = true }
+    while moved && round <= n {
+        moved = false
+        round += 1
+        for i in 0..n { for m in c.jobs[i].needs.clone() { if c.job_at(m) is .Some(j) && c.jobs[i].col < c.jobs[j].col + 1 { c.jobs[i].col = c.jobs[j].col + 1; moved = true } } }
+    }
+    let cols: u64 = 1
+    for j in c.jobs { cols = std.num.max(cols, j.col + 1) }
+    // Folding.
+    c.last_w = if w < 620.0 { 128.0 } else { 168.0 }
+    let (least, space): (f32, f32) = (if w < 620.0 { 124.0 } else { 148.0 }, 24.0)
+    let all = w - c.last_w
+    let skip: u64 = 0
+    while skip + 1 < cols && span_of(cols - skip, std.num.min(skip, 1), least, space) > all {
+        let over = true
+        for j in c.jobs { if j.col == skip && j.state != "done" { over = false } }
+        if !over { break }
+        skip += 1
+    }
+    let lead = std.num.min(skip, 1)
+    let show = cols - skip
+    let late = span_of(show, lead, least, space) > all
+    while late && show > 1 && span_of(show, lead + 1, least, space) > all { show -= 1 }
+    if show == cols - skip { late = false }
+    let ends = lead + if late { 1 } else { 0 }
+    let free = w - c.last_w - ends.to_f32() * (HEAP_W + space)
+    c.job_w = std.f32.floor(std.num.clamp(free / show.to_f32() - space, 110.0, 214.0))
+    let air = std.num.clamp((w - c.last_w - ends.to_f32() * HEAP_W - show.to_f32() * c.job_w) / (show + ends).to_f32(), 16.0, 72.0)
+    let step = c.job_w + air
+    let left = std.num.max((w - c.last_w - ends.to_f32() * (HEAP_W + air) - show.to_f32() * step) / 2.0, 0.0)
+    let first = left + lead.to_f32() * (HEAP_W + air)
+    // The order within a step follows what they need, so that few lines cross.
+    let most: u64 = 0
+    for at in 0..show { let many: u64 = 0; for j in c.jobs { if j.col == skip + at { many += 1 } }; most = std.num.max(most, many) }
+    c.job_h = if most <= 5 { JOB_TALL } else { JOB_LOW }
+    let line = c.job_h + 10.0
+    let high = LAST_H
+    let columns: Vec<Vec<u64>> = []
+    for at in 0..show {
+        let l: Vec<(f32, u64)> = []
+        for i in 0..n {
+            if c.jobs[i].col != skip + at { continue }
+            let (sum, many): (f32, f32) = (0.0, 0.0)
+            for m in c.jobs[i].needs.clone() { if c.job_at(m) is .Some(j) && c.jobs[j].col >= skip { sum += c.jobs[j].y; many += 1.0 } }
+            l.push((if many > 0.0 { sum / many } else { i.to_f32() * 0.01 }, i))
+        }
+        for a in 1..std.num.max(l.len(), 1) { let b = a; while b > 0 && l[b - 1].0 > l[b].0 { let (p, q) = (l[b - 1], l[b]); l[b - 1] = q; l[b] = p; b -= 1 } }
+        let order: Vec<u64> = []
+        for m in 0..l.len() { c.jobs[l[m].1].y = m.to_f32() * line; order.push(l[m].1) }
+        high = std.num.max(high, l.len().to_f32() * line - 10.0)
+        columns.push(move order)
+    }
+    for at in 0..columns.len() {
+        let from = std.f32.round((high - columns[at].len().to_f32() * line + 10.0) / 2.0)
+        for i in columns[at].clone() { c.jobs[i].x = std.f32.round(first + at.to_f32() * step); c.jobs[i].y += from }
+    }
+    c.before = Heap { n: 0, x: std.f32.round(left), y: std.f32.round((high - c.job_h) / 2.0) }
+    c.after = Heap { n: 0, x: std.f32.round(first + show.to_f32() * step), y: std.f32.round((high - c.job_h) / 2.0) }
+    for i in 0..n {
+        if c.jobs[i].col < skip { c.before.n += 1; c.jobs[i].x = c.before.x; c.jobs[i].y = c.before.y; c.jobs[i].seen = false }
+        if c.jobs[i].col >= skip + show { c.after.n += 1; c.jobs[i].x = c.after.x; c.jobs[i].y = c.after.y; c.jobs[i].seen = false }
+    }
+    c.last.x = std.f32.round(first + show.to_f32() * step + if late { HEAP_W + air } else { 0.0 })
+    c.last.y = std.f32.round((high - LAST_H) / 2.0)
+    c.path_h = high
+    // The lines. One that only repeats what others say already is left out.
+    let used: Vec<bool> = Vec.filled(n, false)
+    for i in 0..n {
+        let needs: Vec<u64> = []
+        for m in c.jobs[i].needs.clone() { if c.job_at(m) is .Some(j) { needs.push(j); used[j] = true } }
+        for a in needs { let twice = false; for b in needs { if a != b && c.leads(a, b) { twice = true } }; if !twice { c.tie(a, i) } }
+    }
+    for i in 0..n { if !used[i] { c.tie(i, n) } }
+}
+/// Whether the second task needs the first one, also by way of others.
+fn Crew.leads(c: Crew, a: u64, b: u64) -> bool {
+    let id = c.jobs[a].id
+    let (todo, seen): (Vec<u64>, Vec<u64>) = ([b], [])
+    let at: u64 = 0
+    while at < todo.len() {
+        let x = todo[at]
+        at += 1
+        for m in c.jobs[x].needs { if m == id { return true }; if c.job_at(m) is .Some(j) && !seen.contains(j) { seen.push(j); todo.push(j) } }
+    }
+    false
+}
+/// Joins two places, once.
+fn Crew.tie(mut c: Crew, a: u64, b: u64) {
+    let (ax, ay) = (c.jobs[a].x, c.jobs[a].y)
+    let (bx, by) = if b < c.jobs.len() { (c.jobs[b].x, c.jobs[b].y) } else { (c.last.x, c.last.y) }
+    if ax == bx && ay == by { return }
+    for t in c.ties { let same = t.b == b || b < c.jobs.len() && t.b < c.jobs.len() && c.jobs[t.b].x == bx && c.jobs[t.b].y == by; if same && c.jobs[t.a].x == ax && c.jobs[t.a].y == ay { return } }
+    // What stands between the two and would hide the line.
+    let (from, to) = (ay + c.job_h / 2.0, by + if b < c.jobs.len() { c.job_h / 2.0 } else { LAST_H / 2.0 })
+    let between: Vec<f32> = []
+    for j in c.jobs { if j.seen && j.x > ax + 1.0 && j.x < bx - 1.0 { between.push(j.y) } }
+    let lane = from
+    if between.any({ y => from > y - 4.0 && from < y + c.job_h + 4.0 }) {
+        let best: f32 = 1000000.0
+        for y in between { for at in [y - 5.0, y + c.job_h + 5.0] {
+            if between.any({ z => at > z - 4.0 && at < z + c.job_h + 4.0 }) { continue }
+            let way = std.f32.abs(at - from) + std.f32.abs(at - to)
+            if way < best { best = way; lane = at }
+        } }
+    }
+    c.ties.push(Tie { a, b, lane })
+}

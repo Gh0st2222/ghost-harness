@@ -14,14 +14,24 @@ Ghost's whole window, written again in [Blood](https://blood-lang.org). Ghost op
 | `chat.blood`, `steps.blood` | the conversation and each step in it |
 | `box.blood`, `menus.blood`, `frame.blood` | the message box, menus, the session list |
 | `panes.blood` | changes, GitHub, browser, windows, terminals, background commands, gallery |
+| `crew.blood`, `teams.blood` | teams: what the engine says about one and where each card stands, then everything drawn of it |
+| `writing.blood`, `script.blood` | places to write in, with emoji and text from right to left |
+| `drop.blood`, `win/drop.c` | files dropped on the window |
 | `settings.blood`, `account.blood` | settings and dialogs, services, sign-in and plans |
 | `text.blood`, `page.blood`, `look.blood` | measuring and laying out text, drawing it, colours and icons |
 
 Names of actions are shared by all files. A new one has to be new everywhere.
 
-## What it can't do yet
+## What Ghost does by itself
 
-Blood's own library for windows has these limits on Windows: files can't be dropped on the window, emoji have one colour, text from right to left isn't laid out, and a window can't be see-through, so Glass looks like Graphite.
+Blood's own library for windows doesn't take dropped files, draws emoji in one colour, doesn't lay out text from right to left, and has no see-through windows. Ghost adds these four:
+
+- `win/drop.c` takes the dropped files from Windows.
+- Emoji are small pictures, which the engine draws with the fonts of Windows. Only the window has them. A model gets the characters, as before.
+- `script.blood` puts text from right to left in order. Fields of one line, such as a search, still use the library.
+- For Glass, Windows blurs what is behind the window.
+
+`win/drop.c` is the only part in C. A change to it needs `blood check` too, because `package.blood` lists its functions.
 
 ## Build
 

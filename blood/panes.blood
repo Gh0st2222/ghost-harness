@@ -28,7 +28,8 @@ pub fn stage(s: State, mut v: ui.View<Msg>) {
     let edge = v.style(ui.Style { bg: .Some(if s.rim() > 0.0 { ui.Color.clear() } else { color(k, .Line) }), hover_bg: .Some(color(k, if s.rim() > 0.0 { .Strong } else { .Light })), radius: 4.0 })
     if s.w >= 1000.0 {
         v.rect("grip", ui.Box { style: edge, w: .Fixed(s.grip()), h: .Fill })
-        v.on_input(|move e| match move e.kind { .Down { .. } => .Take, .Move => .Send(.Size { what: "stage", x: e.rect.x + e.x, ends: false }), .Up { .. } => .Send(.Size { what: "stage", x: e.rect.x + e.x, ends: true }), _ => .Pass })
+        // Only while the button is held, and from where it was taken hold of.
+        v.on_drag { e => .Some(.Size { what: "stage", x: e.rect.x + s.grip() - 3.0 + e.dx, ends: e.kind == .End || e.kind == .Cancel }) }
         v.cursor(.ResizeEW)
     }
     let st = if s.rim() > 0.0 { framed_as(mut v, k, .Bg, .Line, .Panel) } else { ground(mut v, k, .Side) }
@@ -482,12 +483,6 @@ pub fn tick(mut v: ui.View<Msg>, k: Look, on: bool) {
     let st = v.style(ui.Style { bg: .Some(color(k, if on { .Button } else { .Raise })), border: .Some(color(k, if on { .Button } else { .Strong })), border_w: 1.0, radius: 5.0 })
     v.col("tick", ui.Box { style: st, w: .Fixed(15.0), h: .Fixed(15.0), align: .Center, justify: .Center }) { v => if on { icon(mut v, k, "c", "check", 11.0, .ButtonText) } }
 }
-/// Several lines of text to write.
-pub fn area(s: State, mut v: ui.View<Msg>, name: str, hint: str) {
-    let k = s.k
-    let st = v.style(ui.Style { bg: .Some(color(k, .Raise)), hover_bg: .Some(color(k, .Raise)), pressed_bg: .Some(color(k, .Raise)), border: .Some(color(k, .Strong)), border_w: 1.0, radius: k.r(.Card), pad: ui.Insets.all(10.0), font: font(k, .Ui, k.ui()), color: .Some(color(k, if s.written(name).is_empty() { .Faint } else { .Text })), caret_ink: .Some(color(k, .Light)) })
-    if s.paper_at(name) is .Some(i) { v.editor("area", hint, s.papers[i].doc, s.papers[i].owner, ui.EditorSpec { h: .Fill, style: st }, |move change| .Edit { name: name.clone(), change: move change }) }
-}
 /// Why something has to wait, while Ghost works.
 fn wait(s: State, mut v: ui.View<Msg>) {
     if !s.live().running { return }
@@ -886,17 +881,17 @@ fn lay_term(mut s: State, mut g: Widths, mut p: Pen) {
 /// Lays out what the open pane shows as text.
 pub fn State.lay_pane(mut s: State) {
     s.pane_stale = false
-    if s.stage.is_empty() { return }
+    if s.stage.is_empty() && !s.paneled() { return }
     let g = std.mem.replace(mut s.g, Widths { k: s.k })
     let p = Pen { w: s.stage_px() - 24.0 }
-    match s.stage {
+    if s.board { lay_team(s, mut g, mut p) } else { match s.stage {
         "changes" => lay_changes(mut s, mut g, mut p)
         "jobs" => lay_jobs(mut s, mut g, mut p)
         "gallery" => lay_gallery(mut s, mut g, mut p)
         "terminal" => lay_term(mut s, mut g, mut p)
         "browser" => for l in (s.got("console").as_str() ?? "").split("\n") { p.say(mut g, l, .Mono, s.k.fs * 0.86, .Soft) }
         _ => {}
-    }
+    } }
     s.pages[PANE].w = p.w
     s.pages[PANE].set(0, move p.out)
     s.g = move g

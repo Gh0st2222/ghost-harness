@@ -27,10 +27,10 @@ pub fn State.menu_items(s: State) -> Vec<Item> {
             if has.is_empty() { has = ["low", "high", "max"] }
             for e in has { out.push(it(effort_name(e), match e { "minimal" => "Hardly thinks at all", "low" => "Fast, for simple requests", "medium" => "For everyday requests", "high" => "The normal choice", "xhigh" => "For long and difficult work", "max" => "Slower and costs more, for hard problems", _ => "" }, "", e == s.effort_id(), "effort:$e")) }
         }
-        "model" | "default_model" => {
-            let now = if name == "model" { s.model_id() } else { s.set("model") }
+        "model" | "default_model" | "team_model" => {
+            let now = if name == "model" { s.model_id() } else if name == "team_model" { s.hired(a).model } else { s.set("model") }
             let q = s.val("find_model").trim().lower()
-            let verb = if name == "model" { "model:" } else { "set:model=" }
+            let verb = if name == "model" { "model:" } else if name == "team_model" { "team_pick:$a=" } else { "set:model=" }
             for group in 0..2 {
                 // What belongs to the plan and what the makers recommend comes first.
                 let last = ""
@@ -82,7 +82,7 @@ pub fn State.menu_items(s: State) -> Vec<Item> {
             if jf(m, "factor") > 1.0 { out.push(Item { name: "Busy hours: prices are ${trimmed(jf(m, "factor"))} times higher right now.", head: true }) }
             if !s.live().running { out.push(it("Condense it now", "Makes room, and keeps what matters", "book", false, "compact")) }
         }
-        _ => s.more_items(name, a, mut out)
+        _ => if !s.team_items(name, a, mut out) { s.more_items(name, a, mut out) }
     }
     move out
 }
@@ -91,7 +91,7 @@ pub fn menu(s: State, mut v: ui.View<Msg>) {
     let k = s.k
     let l = s.menu_items()
     let (name, _a) = cut_at(s.menu)
-    let find = name == "model" || name == "default_model"
+    let find = name == "model" || name == "default_model" || name == "team_model"
     let sleep = name == "sleep"
     let w: f32 = if find { 360.0 } else if sleep { 320.0 } else { 300.0 }
     // How high it gets, to open upward where there is no room below.
@@ -146,15 +146,16 @@ fn item(s: State, mut v: ui.View<Msg>, i: u64, x: Item, w: f32) {
 
 /// Everything one can go to, for Ctrl+K.
 pub fn State.places(s: State) -> Vec<Item> {
-    let all: Vec<Item> = [it("New session", "Ctrl N", "plus", false, "new"), it("Settings", "Ctrl ,", "gear", false, "settings"), it("Show or hide sessions", "Ctrl B", "side", false, "sidebar")]
+    let all: Vec<Item> = [it("New session", "Ctrl N", "plus", false, "new"), it("New team", "several agents on one goal", "team", false, "team_new"), it("Settings", "Ctrl ,", "gear", false, "settings"), it("Show or hide sessions", "Ctrl B", "side", false, "sidebar")]
     if s.on() {
         for x in [("Show changes", "diff", "stage_on:changes"), ("Show GitHub", "branch", "stage_on:github"), ("Show the browser", "globe", "stage_on:browser"), ("Show the window it uses", "cursor", "stage_on:screen"), ("Show the gallery", "image", "stage_on:gallery"), ("Open a terminal here", "terminal", "stage_on:terminal"), ("Show background commands", "terminal", "stage_on:jobs")] { all.push(it(x.0, "", x.1, false, x.2)) }
         all.push(it("Save this conversation as Markdown", "", "file", false, "export:${s.id()}"))
         all.push(it(if jb(s.meta, "archived") { "Bring this session back" } else { "Archive this session" }, "", "archive", false, "archive:${s.id()}"))
         all.push(it("Open the project folder", "", "folder", false, "path:${js(s.meta, "project")}"))
     }
-    for x in [("Theme: Blood", "black and red", "blood"), ("Theme: Graphite", "dark", "graphite"), ("Theme: Paper", "light", "paper")] { all.push(it(x.0, x.1, "window", false, "set:theme=${x.2}")) }
+    for x in [("Theme: Blood", "black and red", "blood"), ("Theme: Graphite", "dark", "graphite"), ("Theme: Glass", "see-through", "glass"), ("Theme: Paper", "light", "paper")] { all.push(it(x.0, x.1, "window", false, "set:theme=${x.2}")) }
     for m in s.sessions { all.push(it(js(m, "title"), base(home_of(m)), "right", false, "session:${js(m, "id")}")) }
+    for t in s.teams { all.push(it(js(t, "name"), "team in ${base(js(t, "project"))}", "team", false, "team_open:${js(t, "id")}")) }
     let q = s.val("palette").lower()
     let out: Vec<Item> = []
     for x in all {

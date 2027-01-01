@@ -161,3 +161,40 @@ pub fn stop_key(hit: impl Fn() + Send + 'static) -> bool {
     });
     got.recv().unwrap_or(false)
 }
+
+/// An emoji in colours, as Windows draws it, on nothing.
+pub fn emoji(t: &str, n: u32) -> windows::core::Result<Vec<u8>> {
+    use windows::core::HSTRING;
+    use windows::Win32::Graphics::{Direct2D::{Common as d2c, *}, DirectWrite::*, Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM, Imaging::*};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let map = wic.CreateBitmap(n, n, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad)?;
+        let d2: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+        let how = D2D1_RENDER_TARGET_PROPERTIES { pixelFormat: d2c::D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: d2c::D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0, ..Default::default() };
+        let to = d2.CreateWicBitmapRenderTarget(&map, &how)?;
+        let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+        // The typeface says that an emoji is 1.373 times as wide as its size.
+        let size = n as f32 / 1.373;
+        let font = dw.CreateTextFormat(&HSTRING::from("Segoe UI Emoji"), None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &HSTRING::from("en-us"))?;
+        let w: Vec<u16> = t.encode_utf16().collect();
+        font.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+        font.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        font.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        let ink = to.CreateSolidColorBrush(&d2c::D2D1_COLOR_F { r: 0.6, g: 0.6, b: 0.6, a: 1.0 }, None)?;
+        to.BeginDraw();
+        to.Clear(Some(&d2c::D2D1_COLOR_F::default()));
+        let all = d2c::D2D_RECT_F { left: 0.0, top: 0.0, right: n as f32, bottom: n as f32 };
+        to.DrawText(&w, &font, &all, &ink, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL);
+        to.EndDraw(None, None)?;
+        let mut px = vec![0u8; (n * n * 4) as usize];
+        map.CopyPixels(std::ptr::null(), n * 4, &mut px)?;
+        for p in px.chunks_exact_mut(4) {
+            let a = p[3] as u32;
+            let un = |c: u8| if a == 0 { 0 } else { (c as u32 * 255 / a).min(255) as u8 };
+            (p[0], p[1], p[2]) = (un(p[2]), un(p[1]), un(p[0]));
+        }
+        Ok(px)
+    }
+}

@@ -12,7 +12,7 @@ use crate::undo::{self, Other, Touch};
 use crate::check::{self, Problem};
 use crate::disk;
 use crate::types::{self, Types};
-use crate::{git, hours, page, instructions, keep, mcp, notes, perm, reader, road, said, score, secrets, spare, stuck, upload};
+use crate::{git, hours, team, page, instructions, keep, mcp, notes, perm, reader, road, said, score, secrets, spare, stuck, upload};
 use ghost_browser::Browser;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -68,6 +68,10 @@ pub enum Kind {
     Uploads { list: Vec<upload::State> },
     /// The agent's score stands still, or its commits lead nowhere, although it was already told so once.
     Standing { title: String, text: String },
+    /// Something about a team that the user should know, also when they don't look.
+    Told { title: String, text: String },
+    /// A team as the window shows it. The event's `session` is the team.
+    Team { view: Value },
     Ended { ok: bool },
 }
 
@@ -175,6 +179,10 @@ pub struct Live {
     measuring: AtomicBool,
     /// What came of it, for the agent's next step.
     facts: Mutex<Vec<String>>,
+    /// What others in the team wrote, and whether it should start the work.
+    mail: Mutex<Vec<(String, bool)>>,
+    /// Its task is handed in, so the turn ends with this step.
+    over: AtomicBool,
 }
 
 /// The user wants the agent to stop at the next safe point.
@@ -323,7 +331,7 @@ fn slow(session: &str, parts: &[(&str, Duration)]) {
 }
 
 /// Errors that no waiting will solve.
-fn hopeless(error: &str) -> bool {
+pub(crate) fn hopeless(error: &str) -> bool {
     ["API key", "no credit left", "Global region"].iter().any(|w| error.contains(w))
 }
 
@@ -392,6 +400,31 @@ impl Live {
     pub fn has_mail(&self) -> bool {
         !self.queue.lock().unwrap().is_empty()
     }
+    pub(crate) fn mail(&self, text: &str, wake: bool) {
+        self.mail.lock().unwrap().push((text.into(), wake));
+    }
+    /// Whether somebody in the team wrote something that should start it.
+    pub(crate) fn has_team_mail(&self) -> bool {
+        self.mail.lock().unwrap().iter().any(|m| m.1)
+    }
+    pub(crate) fn forget_mail(&self) {
+        self.mail.lock().unwrap().clear();
+    }
+    fn take_mail(&self) -> Option<String> {
+        let all = std::mem::take(&mut *self.mail.lock().unwrap());
+        (!all.is_empty()).then(|| all.into_iter().map(|m| m.0).collect::<Vec<_>>().join("\n\n"))
+    }
+    /// The turn ends after the calls that run now.
+    pub(crate) fn end_turn(&self) {
+        self.over.store(true, Ordering::SeqCst);
+    }
+    pub(crate) fn asks_open(&self) -> bool {
+        !self.asks.lock().unwrap().is_empty()
+    }
+    /// How many calls the last turn made, and the error it ended with.
+    pub(crate) fn last_calls(&self) -> (usize, Option<String>) {
+        self.peek(|s| { let r = last_round(&s.entries); (r.calls, r.error) })
+    }
     /// Whether the user wants it to stop soon.
     pub fn winding(&self) -> bool {
         self.wind.lock().unwrap().as_ref().is_some_and(|w| !w.off)
@@ -442,6 +475,10 @@ pub struct Engine {
     pub unseen: AtomicBool,
     /// When the space a project takes was last looked at, and what the agent was told about it.
     disks: Mutex<HashMap<PathBuf, (Option<Instant>, u64)>>,
+    pub(crate) teams: Mutex<HashMap<String, Arc<team::Desk>>>,
+    /// Everything stops for a new version, so nothing may begin.
+    pub(crate) updating: AtomicBool,
+    me: OnceLock<std::sync::Weak<Engine>>,
 }
 
 /// The second copy on another drive: what waits to be copied, and how it went.
@@ -542,7 +579,7 @@ impl Engine {
         let account = crate::config::account_token().map(|token| crate::account::Session { token, user: crate::account::load_saved().map(|v| v.user).unwrap_or_default() });
         let provider = Provider::new();
         provider.set_pro_parallel(pro_parallel(saved.as_ref()));
-        Arc::new(Self {
+        let me = Arc::new(Self {
             models: RwLock::new(crate::models::saved(&settings)),
             settings: RwLock::new(settings),
             provider,
@@ -563,7 +600,16 @@ impl Engine {
             account: Mutex::new(account),
             unseen: AtomicBool::new(false),
             disks: Default::default(),
-        })
+            teams: Mutex::new(Self::load_teams()),
+            updating: AtomicBool::new(false),
+            me: OnceLock::new(),
+        });
+        let _ = me.me.set(Arc::downgrade(&me));
+        me
+    }
+
+    pub(crate) fn me(&self) -> Option<Arc<Self>> {
+        self.me.get()?.upgrade()
     }
 
     /// Drops undo data nobody can use any more. Safe to call at any time; each project is cleaned at most once a day.
@@ -584,7 +630,9 @@ impl Engine {
     }
 
     pub fn emit(&self, session: &str, kind: Kind) {
-        (self.sink)(Event { session: session.into(), kind });
+        let e = Event { session: session.into(), kind };
+        self.team_hears(&e);
+        (self.sink)(e);
     }
 
     pub fn settings(&self) -> Settings {
@@ -715,6 +763,11 @@ impl Engine {
         Ok(self.keep(session))
     }
 
+    pub(crate) fn keep_session(&self, session: Session) -> anyhow::Result<Arc<Live>> {
+        session.save_meta()?;
+        Ok(self.keep(session))
+    }
+
     fn keep(&self, mut session: Session) -> Arc<Live> {
         // Sessions from before there were several services.
         session.meta.model = self.settings().full(&session.meta.model);
@@ -752,6 +805,8 @@ impl Engine {
             commits: Default::default(),
             measuring: AtomicBool::new(false),
             facts: Default::default(),
+            mail: Default::default(),
+            over: Default::default(),
         });
         self.live.lock().unwrap().insert(live.id.clone(), live.clone());
         live
@@ -796,6 +851,7 @@ impl Engine {
         let live = self.live.lock().unwrap();
         history::list()
             .into_iter()
+            .filter(|m| !team::is_member(m))
             .map(|m| {
                 let l = live.get(&m.id);
                 let mut v = json!(m);
@@ -870,7 +926,7 @@ impl Engine {
     }
 
     /// There may be new commits, which the second copy and the remote follow.
-    fn keep_up(self: &Arc<Self>, l: &Live) {
+    pub(crate) fn keep_up(self: &Arc<Self>, l: &Live) {
         // Commits of a session's own working copy are in the repository of the project, too.
         let home = l.peek(|s| s.meta.home().to_string());
         self.upload_soon(&home);
@@ -1602,6 +1658,12 @@ impl Engine {
     }
 
     /// Works on everything that waits. False when it already does.
+    /// Starts a member of a team that has mail.
+    pub(crate) fn wake(self: &Arc<Self>, l: &Arc<Live>) {
+        l.held.store(false, Ordering::SeqCst);
+        self.start(l);
+    }
+
     fn start(self: &Arc<Self>, l: &Arc<Live>) -> bool {
         if l.running.swap(true, Ordering::SeqCst) {
             return false;
@@ -1615,11 +1677,12 @@ impl Engine {
             l.with(|s| s.meta.tick(true));
             loop {
                 let ok = me.clone().turn(&l, &cancel).await;
+                l.over.store(false, Ordering::SeqCst);
                 me.wound_down(&l);
                 if awake.is_none() && l.peek(|s| s.meta.away.is_some()) {
                     awake = Some(crate::util::stay_awake());
                 }
-                let more = || !cancel.is_cancelled() && ok && l.waiting() && !l.held.load(Ordering::SeqCst);
+                let more = || !cancel.is_cancelled() && ok && (l.waiting() || l.has_team_mail() && me.team_awake(&l)) && !l.held.load(Ordering::SeqCst);
                 if more() || me.goes_on(&l, &cancel).await {
                     continue;
                 }
@@ -1642,6 +1705,9 @@ impl Engine {
                     me.emit(&l.id, Kind::Started);
                     l.with(|s| s.meta.tick(true));
                     continue;
+                }
+                if l.peek(|s| s.meta.team.is_some()) {
+                    me.team_ended(l).await;
                 }
                 break;
             }
@@ -1673,6 +1739,7 @@ impl Engine {
 
     /// Brings every session that works to a safe point. Can be called again and again until nothing runs.
     pub fn pause_all(&self) {
+        self.updating.store(true, Ordering::SeqCst);
         let all: Vec<Arc<Live>> = self.live.lock().unwrap().values().filter(|l| l.is_running() && !l.winding() && !l.was_stopped()).cloned().collect();
         for l in all {
             let _ = self.wind(&l.id, true, true);
@@ -1686,16 +1753,19 @@ impl Engine {
             let _ = self.wind(&l.id, false, true);
         }
         let _ = std::fs::remove_file(paused_file());
+        self.updating.store(false, Ordering::SeqCst);
         for p in std::mem::take(&mut *self.paused.lock().unwrap()) {
             self.carry_on(p, "The update didn't happen, so nothing has changed: what you left running still runs.");
         }
+        self.teams_go_on(&self.teams_working(), "The update didn't happen, so nothing has changed.");
     }
 
     /// Writes down who goes on after the update. Called right before the app makes way for the installer.
     pub fn keep_paused(&self) -> anyhow::Result<()> {
         let all = self.paused.lock().unwrap().clone();
-        if !all.is_empty() {
-            crate::config::write_atomic(&paused_file(), &serde_json::to_vec(&json!({"at": now_ms(), "from": env!("CARGO_PKG_VERSION"), "build": build(), "sessions": all}))?)?;
+        let teams = self.teams_working();
+        if !all.is_empty() || !teams.is_empty() {
+            crate::config::write_atomic(&paused_file(), &serde_json::to_vec(&json!({"teams": teams, "at": now_ms(), "from": env!("CARGO_PKG_VERSION"), "build": build(), "sessions": all}))?)?;
         }
         Ok(())
     }
@@ -1711,6 +1781,7 @@ impl Engine {
             return;
         }
         let what = if v["from"] == env!("CARGO_PKG_VERSION") && v["build"] == build() { "The app started again, but the update didn't work.".to_string() } else { format!("The app was updated to version {} and has just started again.", env!("CARGO_PKG_VERSION")) };
+        self.teams_go_on(&serde_json::from_value::<Vec<String>>(v["teams"].clone()).unwrap_or_default(), &format!("{what} Background commands, programs and pages you had open have ended."));
         for p in serde_json::from_value::<Vec<Paused>>(v["sessions"].clone()).unwrap_or_default() {
             self.carry_on(p, &format!("{what} Background commands, programs and pages you had open have ended, so start again what you need."));
         }
@@ -1718,7 +1789,8 @@ impl Engine {
 
     fn carry_on(self: &Arc<Self>, p: Paused, what: &str) {
         let Ok(l) = self.open(&p.session) else { return };
-        if l.is_running() {
+        // A team goes on as a whole.
+        if l.is_running() || l.peek(|s| s.meta.team.is_some()) {
             return;
         }
         let asleep = p.away.is_some();
@@ -2004,10 +2076,10 @@ impl Engine {
     }
 
     async fn prepare(&self, l: &Live, cancel: &CancellationToken) {
-        let (project, ready, model, copy) = {
+        let (project, home, ready, model, copy) = {
             let s = l.session.lock().unwrap();
             // A new version of Ghost can have new tools and other advice. Sending those costs one full reading of the history.
-            (PathBuf::from(&s.meta.project), !s.meta.system.is_empty() && s.meta.made == env!("CARGO_PKG_VERSION"), s.meta.model.clone(), s.meta.copy.clone())
+            (PathBuf::from(&s.meta.project), PathBuf::from(s.meta.home()), !s.meta.system.is_empty() && s.meta.made == env!("CARGO_PKG_VERSION"), s.meta.model.clone(), s.meta.copy.clone())
         };
         if ready {
             return;
@@ -2015,6 +2087,11 @@ impl Engine {
         // Fixed from here on, so every later request can reuse the cached start.
         let set = self.settings();
         let mut defs = tools::definitions(self.model(&model).vision, set.web_search);
+        let role = self.team_role(l);
+        if let Some((_, tool, without)) = &role {
+            defs.retain(|t| !without.contains(&t["function"]["name"].as_str().unwrap_or("")));
+            defs.push(tool.clone());
+        }
         if set.mcp.values().any(|c| !c.disabled) {
             self.emit(&l.id, Kind::Clear { notice: "Connecting to your MCP servers".into() });
         }
@@ -2024,7 +2101,7 @@ impl Engine {
             _ = cancel.cancelled() => return,
         }
         self.emit(&l.id, Kind::Clear { notice: String::new() });
-        let system = instructions::system_prompt(&project, copy.as_ref());
+        let system = instructions::system_prompt(&project, &home, copy.as_ref(), role.as_ref().map(|r| &r.0[..]));
         l.with(|s| {
             s.meta.noted = notes::state(Path::new(s.meta.home()));
             s.meta.system = system;
@@ -2209,6 +2286,15 @@ impl Engine {
 
     async fn turn(self: Arc<Self>, l: &Arc<Live>, cancel: &CancellationToken) -> bool {
         let start = Instant::now();
+        let seat = l.peek(|s| s.meta.team.is_some());
+        if seat {
+            if let Err(e) = self.team_place(l).await {
+                let entry = Entry::Error { id: id("err"), ts: now_ms(), text: e.to_string() };
+                l.with(|s| s.push(entry.clone())).ok();
+                self.emit(&l.id, Kind::Entry { entry });
+                return false;
+            }
+        }
         let (project, first) = {
             let s = l.session.lock().unwrap();
             (PathBuf::from(&s.meta.project), !s.entries.iter().any(|e| matches!(e, Entry::User { .. })))
@@ -2235,6 +2321,7 @@ impl Engine {
             n.note = None;
             n.again.take()
         };
+        let again = again.or_else(|| if l.has_mail() { None } else { l.take_mail() });
         match again.filter(|_| !l.has_mail()) {
             Some(text) => {
                 let news = self.news(l);
@@ -2242,7 +2329,7 @@ impl Engine {
             }
             None => drop(self.take_queue(l, &mut t, first, false).await),
         }
-        if first {
+        if first && !seat {
             l.with(|s| s.meta.title = clip(request.lines().next().unwrap_or("New session").trim(), 60));
             self.send_meta(l);
             let (me, l2, r) = (self.clone(), l.clone(), request.clone());
@@ -2486,6 +2573,12 @@ impl Engine {
                     }
                     continue;
                 }
+                if t.helper.is_none() && l.has_team_mail() && !l.winding() && self.team_awake(l) {
+                    if let Some(text) = l.take_mail() {
+                        self.nudge(l, t, &text);
+                        continue;
+                    }
+                }
                 if cut {
                     self.nudge(l, t, "Your message was cut off at the length limit. Continue exactly where it stopped.");
                     continue;
@@ -2500,7 +2593,7 @@ impl Engine {
                 }
                 // Its report comes last, and nobody asks it to write another one.
                 let over = { let n = l.night.lock().unwrap(); n.done || n.closing };
-                if !reminded && settings.final_check && t.helper.is_none() && !l.winding() && !over {
+                if !reminded && settings.final_check && t.helper.is_none() && !l.winding() && !over && l.peek(|s| s.meta.team.is_none()) {
                     let left = self.errors_left(l, project, cancel).await;
                     if cancel.is_cancelled() {
                         return Ok(());
@@ -2555,6 +2648,9 @@ impl Engine {
                 let checked = after.elapsed();
                 self.look_after(l, project);
                 slow(&l.id, &[("before", ready), ("beside", beside), ("checks", checked), ("commits", after.elapsed() - checked)]);
+                if let Some(text) = l.take_mail() {
+                    news.push_str(&format!("\n\n[Ghost: {text}]"));
+                }
                 for f in std::mem::take(&mut *l.facts.lock().unwrap()) {
                     news.push_str(&format!("\n\n[Ghost: {f}]"));
                 }
@@ -2633,7 +2729,7 @@ impl Engine {
             if stuck {
                 anyhow::bail!("Ghost stopped the run because the model repeated the same step five times with the same result. A hint about what to try instead usually helps.");
             }
-            if cancel.is_cancelled() || over {
+            if cancel.is_cancelled() || over || t.helper.is_none() && l.over.load(Ordering::SeqCst) {
                 return Ok(());
             }
             if t.helper.is_none() && self.take_queue(l, t, false, true).await {
@@ -2771,7 +2867,7 @@ impl Engine {
     }
 
     /// Looks once more at everything edited in this turn, because edits in one file can break another.
-    async fn errors_left(self: &Arc<Self>, l: &Arc<Live>, project: &Path, cancel: &CancellationToken) -> String {
+    pub(crate) async fn errors_left(self: &Arc<Self>, l: &Arc<Live>, project: &Path, cancel: &CancellationToken) -> String {
         let edited: Vec<(PathBuf, Had)> = l.edited.lock().unwrap().iter().map(|(p, h)| (p.clone(), h.clone())).collect();
         if edited.is_empty() || !self.settings().code_check {
             return String::new();
@@ -2944,6 +3040,7 @@ impl Engine {
         if plan.iter().any(|p| p.status != "done") {
             text.push_str(&format!("\n\n## Your task list, as the user sees it\n\n{}", plan.iter().map(|p| format!("- [{}] {}", p.status, p.text)).collect::<Vec<_>>().join("\n")));
         }
+        text.push_str(&self.team_section(l));
         if self.pushes(l) {
             text.push_str(&format!("\n\n## Commits of this project\n\n{}", upload::NOTE));
         }
@@ -2969,6 +3066,26 @@ impl Engine {
         });
         self.send_meta(l);
         Ok(())
+    }
+
+    /// Begins a member's next task without what was said about the last one. The chat still shows all of it.
+    pub(crate) fn begin_fresh(&self, l: &Live, text: String) {
+        let entry = Entry::Summary { id: id("sum"), ts: now_ms(), text, kept: vec![] };
+        l.with(|s| {
+            s.meta.plan.clear();
+            let _ = s.push(entry.clone());
+            s.meta.context = 0;
+        });
+        // It has to read a file again before it replaces it.
+        l.files.lock().unwrap().clear();
+        self.emit(&l.id, Kind::Entry { entry });
+        self.emit(&l.id, Kind::Plan { steps: vec![], stages: vec![] });
+        self.send_meta(l);
+    }
+
+    /// Nothing holds on to this folder any more.
+    pub(crate) async fn leave_folder(&self, root: &Path) {
+        self.types.leave(root).await;
     }
 
     /// Condenses on request, between turns.
@@ -3129,7 +3246,7 @@ impl Engine {
     }
 
     /// Refuses while another session works in this folder.
-    fn free(&self, me: &str, project: &str) -> anyhow::Result<()> {
+    pub(crate) fn free(&self, me: &str, project: &str) -> anyhow::Result<()> {
         let busy = self.live.lock().unwrap().values().find(|o| o.id != me && o.running.load(Ordering::SeqCst) && o.peek(|s| s.meta.project.eq_ignore_ascii_case(project))).cloned();
         if let Some(o) = busy {
             anyhow::bail!("“{}” is working in this project. Stop it or wait until it's done.", o.peek(|s| s.meta.title.clone()));

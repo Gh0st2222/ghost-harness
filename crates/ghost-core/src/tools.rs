@@ -34,7 +34,7 @@ impl Output {
         self.images = images;
         self
     }
-    fn view(mut self, v: Value) -> Self {
+    pub(crate) fn view(mut self, v: Value) -> Self {
         self.view = v;
         self
     }
@@ -55,7 +55,7 @@ pub struct Ctx {
     pub looks_only: bool,
 }
 
-fn tool(name: &str, about: &str, props: Value, required: &[&str]) -> Value {
+pub(crate) fn tool(name: &str, about: &str, props: Value, required: &[&str]) -> Value {
     json!({"type": "function", "function": {"name": name, "description": about, "parameters": {"type": "object", "properties": props, "required": required}}})
 }
 
@@ -158,6 +158,7 @@ pub async fn run(c: &Ctx, name: &str, a: &Value) -> Output {
         "remember" => remember(c, a),
         "recall" => recall(c, a).await,
         "browser" => browser(c, a).await,
+        "team" => Ok(c.engine.clone().team_tool(c, a).await),
         "screen" => screen(c, a).await,
         n if n.starts_with("mcp__") => mcp(c, n, a).await,
         n => Err(Output::fail(format!("There is no tool called \"{n}\"."))),
@@ -526,6 +527,7 @@ fn diff(before: &str, after: &str) -> (String, usize, usize) {
 }
 
 async fn save(c: &Ctx, path: &Path, before: &str, doc: Doc, created: bool) -> Out {
+    c.engine.team_claims(&c.live, path).map_err(Output::fail)?;
     let shown = show(path, &c.project);
     let (patch, add, del) = diff(before, &doc.text);
     let view = json!({"path": shown, "patch": clip(&patch, 60_000), "added": add, "removed": del, "created": created});

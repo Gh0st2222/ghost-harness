@@ -121,6 +121,12 @@ fn pixels(img: image::DynamicImage, w: u32, h: u32) -> (u32, u32, Vec<u8>) {
 /// A picture as plain pixels: from a `data:` address or a file, not larger than asked for.
 fn picture(a: &Value) -> Result<(Value, Vec<u8>), String> {
     let src = a["src"].as_str().unwrap_or("");
+    // "emoji:20:😀" is that emoji, 20 pixels wide.
+    if let Some((size, t)) = src.strip_prefix("emoji:").and_then(|e| e.split_once(':')) {
+        let n = size.parse().unwrap_or(20u32).clamp(8, 256);
+        let px = system::emoji(t, n).map_err(|e| e.message())?;
+        return Ok((json!({"w": n, "h": n, "full_w": n, "full_h": n}), px));
+    }
     let bytes = match src.split_once(";base64,") {
         Some((_, b)) => STANDARD.decode(b).map_err(|e| e.to_string())?,
         None => {
@@ -215,6 +221,7 @@ async fn own(h: &AppHandle, name: &str, a: &Value) -> Option<Result<(Value, Vec<
             system::minimize();
             plain(Value::Null)
         }
+        "team" => Some(h.state::<App>().engine.team_call(a).await.map(|v| (v, vec![])).map_err(|e| e.to_string())),
         "busy" => {
             let e = &h.state::<App>().engine;
             plain(json!({"running": e.running(), "jobs": e.jobs()}))
@@ -253,6 +260,11 @@ mod tests {
         let (v, px) = picture(&json!({"src": "128x128.png", "w": 64, "h": 64, "project": icons})).unwrap();
         assert_eq!((v["w"].as_u64(), v["full_w"].as_u64(), px.len()), (Some(64), Some(128), 64 * 64 * 4));
         assert!(picture(&json!({"src": "nope.png", "project": icons})).is_err());
+        let (v, px) = picture(&json!({"src": "emoji:40:🍎"})).unwrap();
+        assert_eq!((v["w"].as_u64(), px.len()), (Some(40), 40 * 40 * 4));
+        // A red apple on nothing.
+        let at = (24 * 40 + 20) * 4;
+        assert!(px[at] > 150 && px[at] > px[at + 2] && px[at + 3] == 255 && px[3] == 0, "{:?}", &px[at..at + 4]);
         assert!(picture(&json!({"src": r"\\other\share\a.png", "project": icons})).is_err());
         assert!(picture(&json!({"src": "Cargo.toml", "project": env!("CARGO_MANIFEST_DIR")})).is_err());
     }
@@ -275,7 +287,7 @@ async fn main() {
     let engine = Engine::new(Arc::new(move |e: Event| {
         let _in = rt.enter();
         tell(&hh, &e);
-        if matches!(e.kind, Kind::Ask { .. } | Kind::Answered { .. } | Kind::Started | Kind::Ended { .. } | Kind::Standing { .. }) {
+        if matches!(e.kind, Kind::Ask { .. } | Kind::Answered { .. } | Kind::Started | Kind::Ended { .. } | Kind::Standing { .. } | Kind::Told { .. }) {
             // Reads the session, so it must not run inside the engine's own call.
             tokio::spawn(notice::tell(hh.clone(), e));
         }

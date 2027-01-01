@@ -76,10 +76,10 @@ pub fn act(mut s: State, what: str, mut cmds: ui.Cmds<Msg>) {
     match verb {
         "" | "close_menu" => {}
         "open" => { if s.opened(a) { s.open.remove(a) } else { s.open.insert(a.clone(), true) }; s.stale = 2u8; s.pages[CHAT].follow = false; s.pane_stale = true }
-        "session" => { s.dialog = ""; s.visit(a) }
-        "new" => { s.dialog = ""; if !a.is_empty() { s.project = a.clone() }; s.go_home(); s.extras() }
-        "new_apart" => { s.project = a.clone(); s.apart = true; s.go_home(); s.extras() }
-        "project" => { s.project = a.clone(); s.extras(); s.focus = "draft" }
+        "session" => { s.dialog = ""; if s.board { s.board = false; s.again() }; s.full = false; s.visit(a) }
+        "new" => { s.dialog = ""; s.board = false; s.full = false; if !a.is_empty() { s.project = a.clone() }; s.go_home(); s.extras() }
+        "new_apart" => { s.board = false; s.full = false; s.project = a.clone(); s.apart = true; s.go_home(); s.extras() }
+        "project" => { s.project = a.clone(); s.extras(); if s.board { s.ask_place() } else { s.focus = "draft" } }
         "focus" => s.focus = a.clone()
         "idea" => { s.write("draft", a); s.focus = "draft" }
         "where" => s.apart = a == "copy"
@@ -141,9 +141,9 @@ pub fn act(mut s: State, what: str, mut cmds: ui.Cmds<Msg>) {
             if !last.is_empty() && !s.live().running { act(mut s, "back:$last", mut cmds); s.pages[CHAT].follow = true }
         }
         "mode" => if s.on() { s.change(id, obj([("mode", text(a))])) } else { s.mode = a.clone() }
-        "effort" => if s.on() { s.change(id, obj([("effort", text(a))])) } else { s.effort = a.clone() }
-        "model" => if s.on() { s.change(id, obj([("model", text(a))])) } else { s.model = a.clone() }
-        "next_mode" => { let m = s.mode_id(); let to = match m { "plan" => "ask", "ask" => "auto", _ => "plan" }; act(mut s, "mode:$to", mut cmds) }
+        "effort" => if s.teamed() { s.act_team("team_effort", "m:$id=$a") } else if s.on() { s.change(id, obj([("effort", text(a))])) } else { s.effort = a.clone() }
+        "model" => if s.teamed() { s.act_team("team_pick", "m:$id=$a") } else if s.on() { s.change(id, obj([("model", text(a))])) } else { s.model = a.clone() }
+        "next_mode" => if !s.teamed() { let m = s.mode_id(); let to = match m { "plan" => "ask", "ask" => "auto", _ => "plan" }; act(mut s, "mode:$to", mut cmds) }
         "sleep" => {
             if a == "off" { if s.on() { s.tell("set_away", obj([("id", text(id)), ("limit", NIL), ("goal", text(""))])) } else { s.asleep = NIL }; return }
             let typed = s.val("amount").replace("$$", "").replace(",", ".").trim().clone()
@@ -231,7 +231,7 @@ pub fn act(mut s: State, what: str, mut cmds: ui.Cmds<Msg>) {
         "quit_now" => { s.tell("quit", NIL); s.quit = true }
         "freshen" => s.freshen()
         "fetch" => { s.want(a, a, s.mine()) }
-        _ => s.act_more(verb, a, mut cmds)
+        _ => if verb.starts_with("team") { s.act_team(verb, a) } else { s.act_more(verb, a, mut cmds) }
     }
 }
 
@@ -250,5 +250,7 @@ pub fn State.escape(mut s: State) {
     if s.live().running {
         if s.now - s.esc < 900 { s.tell("stop", s.mine()) } else { s.say("Press Esc again to stop the agent.", false) }
         s.esc = s.now
+        return
     }
+    if s.board && !s.seat.is_empty() { s.seat = ""; s.again() }
 }

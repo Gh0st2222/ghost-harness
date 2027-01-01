@@ -12,7 +12,7 @@
 
 <h2 id="get-it"><img src="docs/pictures/title-get-it.webp" width="100%" alt="Get it"></h2>
 
-1. **[Download Ghost for Windows](https://github.com/Gh0st2222/ghost-harness/releases/latest)** and run `Ghost_0.2.0_x64-setup.exe`. It needs no administrator.
+1. **[Download Ghost for Windows](https://github.com/Gh0st2222/ghost-harness/releases/latest)** and run `Ghost_0.2.1_x64-setup.exe`. It needs no administrator.
 2. Bring your own model: paste a key, or pick one that runs on your computer. Without either, [Ghost Pro](#ghost-pro) has the AI included.
 3. Choose a folder and say what you want.
 
@@ -23,6 +23,10 @@ Needs 64-bit Windows, tested on Windows 11. [Git](https://git-scm.com) gives you
 <sub>On OpenCode you make the key in the Console, under API keys. If it refuses DeepSeek, switch on the Global region there, under Settings, Privacy.</sub>
 
 <h2 id="what-it-does"><img src="docs/pictures/title-what-it-does.webp" width="100%" alt="What it does"></h2>
+
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/pictures/team.png"><img src="docs/pictures/team.webp" width="100%" alt="An orchestrator stands in the middle of three agents. Lights run between them while ten tasks turn green on their way to the goal, and a click on one agent opens its chat."></picture>
+
+**A whole team for a big goal.** An orchestrator cuts the goal into tasks, and up to 12 agents work on them at the same time, each in its own copy. Every result is checked before it counts. Click anyone to talk to them, and add or take out agents while it runs. [How teams work](docs/GUIDE.md#teams)
 
 | | |
 |---|---|
@@ -49,7 +53,7 @@ Needs 64-bit Windows, tested on Windows 11. [Git](https://git-scm.com) gives you
 
 **Four looks.** Blood is the first, after the [Blood language](https://blood-lang.org). Graphite, Paper and Glass are in the settings.
 
-**The window itself is written in Blood.** New in 0.2.0: it opens in under a second, draws itself without a web page, and scrolls through months of work. The earlier window is still inside, one click away in the settings. [How it is built](blood/README.md)
+**The window itself is written in Blood.** It opens in under a second, draws itself without a web page, and scrolls through months of work. The earlier window is still inside, one click away in the settings. [How it is built](blood/README.md)
 
 <h2 id="your-pc-stays-yours"><img src="docs/pictures/title-your-pc-stays-yours.webp" width="100%" alt="Your PC stays yours"></h2>
 
@@ -97,8 +101,8 @@ Plans open right in the app. Cancel any time, and the plan runs to the end of th
 <h2 id="good-to-know"><img src="docs/pictures/title-good-to-know.webp" width="100%" alt="Good to know"></h2>
 
 - **An early version.** Day to day, Ghost has been used with DeepSeek on OpenCode Go. The tests use a scripted model that plays the part of DeepSeek and of the other services.
-- **The clips show the real app** with that scripted model, the first one in the new window and the others in the earlier one. The stage times and the score in the night clip are filled in.
-- **The new window is young,** and so is Blood. What it can't do yet: take files dropped on it (use the plus or Ctrl+V), the see-through Glass look, emoji in colour, and text from right to left. The earlier window does all of that.
+- **The clips show the real app** with that scripted model, the first one, the team and the four looks in the new window, and the four small ones in the earlier one. The stage times and the score in the night clip are filled in.
+- **The new window is young,** and so is Blood. The earlier window stays inside the app in case the new one can't open. Teams are only in the new one.
 - Some apps, mostly games, ignore input from the background. Programs that run as administrator and password managers are off limits.
 
 <h2 id="build-it"><img src="docs/pictures/title-build-it.webp" width="100%" alt="Build it"></h2>

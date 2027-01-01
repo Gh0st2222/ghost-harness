@@ -7,7 +7,7 @@ pub fn Page.act_at(p: Page, g: Widths, x: f32, y: f32) -> str {
     let i = p.line_at(y + p.scroll)
     for s in p.lines[i].segs {
         if s.act.is_empty() { continue }
-        let w = if s.w > 0.0 { s.w } else { g.text(s.text, s.face, s.size) }
+        let w = if s.w > 0.0 { s.w } else { g.seg(s) }
         if x >= s.x - 4.0 && x <= s.x + w + 4.0 { return s.act.clone() }
     }
     p.lines[i].act.clone()
@@ -43,7 +43,7 @@ pub fn paper(s: State, mut v: ui.View<Msg>, n: u64, key: str, w: f32, h: f32) {
         // A page that follows what is written stands on its last line.
         v.col("sheet", ui.Box { h: .Fill, justify: if p.follow && p.total > h { .End } else { .Start } }) { v =>
             v.list("lines", ui.Box { w: .Fixed(w), h: .Fixed(if p.follow && p.total > h { tall } else { s.h }) }, ui.ListAt { first, end, anchor: first, top: if p.follow && p.total > h { 0.0 } else { top }, sticky: .None, count: p.lines.len() }) { v =>
-                for i in first..end { line(s, n, i, mut v) }
+                for i in first..end { line(s, p, i, mut v) }
             }
         }
         if p.total > h + 1.0 {
@@ -94,8 +94,7 @@ fn round_band(mut v: ui.View<Msg>, k: Look, key: str, i: Ink, x: f32, w: f32, r:
     v.col(key, ui.Box { h: .Fill, pad: ui.Insets { left: x } }) { v => v.rect("r", ui.Box { style: st, w: .Fixed(std.num.max(w, 0.0)), h: .Fill }) }
 }
 
-fn line(s: State, n: u64, i: u64, mut v: ui.View<Msg>) {
-    let p = s.pages[n]
+pub fn line(s: State, p: Page, i: u64, mut v: ui.View<Msg>) {
     let l = p.lines[i]
     let k = s.k
     v.stack_ix(i, ui.Box { h: .Fixed(l.h) }) { v =>
@@ -112,9 +111,12 @@ fn line(s: State, n: u64, i: u64, mut v: ui.View<Msg>) {
             let b = p.to
             let (lo, hi) = if b.line < a.line || b.line == a.line && b.at < a.at { (b, a) } else { (a, b) }
             if i >= lo.line && i <= hi.line && l.segs.len() > 0 && l.join != .Skip {
-                let x0 = if i == lo.line { x_of(s.g, l, lo.at) } else { x_of(s.g, l, 0) }
-                let x1 = if i == hi.line { x_of(s.g, l, hi.at) } else { x_of(s.g, l, 1_000_000) + 4.0 }
-                if x1 > x0 { band(mut v, k, "s", .Select, x0, x1 - x0, .Fill, false) }
+                let n: u64 = 0
+                for b in l.bands(s.g, if i == lo.line { lo.at } else { 0 }, if i == hi.line { hi.at } else { 1_000_000 }) {
+                    let more: f32 = if i == hi.line || n > 0 { 0.0 } else { 4.0 }
+                    if b.1 + more > 0.0 { band(mut v, k, "s$n", .Select, b.0, b.1 + more, .Fill, false) }
+                    n += 1
+                }
             }
         }
         for m in 0..l.segs.len() {
@@ -122,13 +124,14 @@ fn line(s: State, n: u64, i: u64, mut v: ui.View<Msg>) {
             let hot = p.over == i && !g.act.is_empty() && p.over_seg == m
             match g.kind {
                 .Words | .Mute => {
-                    let wide = s.g.text(g.text, g.face, g.size)
+                    let wide = s.g.seg(g)
                     if g.bg != .Clear {
                         let st = round_ground(mut v, k, g.bg, k.r(.Chip) - 1.0)
                         v.row_ix(1000 + m, ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: std.num.max(g.x - 3.0, 0.0) } }) { v => v.rect("c", ui.Box { style: st, w: .Fixed(wide + 6.0), h: .Fixed(std.f32.round(g.size * 1.45)) }) }
                     }
                     let st = if g.rgb > 0 { v.style(ui.Style { font: font(k, g.face, g.size), color: .Some(ui.Color.from_rgb(g.rgb & 0xFFFFFFu32, 1.0)) }) } else { ink_style(mut v, k, g.face, g.size, if hot { .Text } else { g.ink }) }
-                    v.row_ix(m, ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: g.x } }) { v => v.text_box("t", g.text, .Fixed(wide + 24.0), .Hug, st) }
+                    if !g.turned && !special(g.text).0 { v.row_ix(m, ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: g.x } }) { v => v.text_box("t", g.text, .Fixed(wide + 24.0), .Hug, st) } }
+                    else { mixed(s.g, mut v, m, if g.turned { seen(g.text, true) } else { g.text }, g.x, g.face, g.size, st) }
                 }
                 .Block => { let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(g.rgb & 0xFFFFFFu32, 1.0)) }); v.row_ix(m, ui.Box { h: .Fill, pad: ui.Insets { left: g.x } }) { v => v.rect("r", ui.Box { style: st, w: .Fixed(g.w), h: .Fill }) } }
                 .Icon => v.row_ix(m, ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: g.x } }) { v => icon(mut v, k, "i", g.text, g.w, if hot { .Text } else { g.ink }) }
@@ -140,6 +143,19 @@ fn line(s: State, n: u64, i: u64, mut v: ui.View<Msg>) {
                 }
                 .Picture => v.row_ix(m, ui.Box { h: .Fill, align: .Start, pad: ui.Insets { left: g.x } }) { v => photo(s, mut v, "p", g.text, g.w, g.h) }
             }
+        }
+    }
+}
+
+/// Words with emoji between them, each at its place.
+fn mixed(g: Widths, mut v: ui.View<Msg>, key: u64, t: str, x: f32, f: Face, size: f32, st: ui.StyleId) {
+    v.stack_ix(key, ui.Box { h: .Fill }) { v =>
+        let (at, i): (f32, u64) = (x, 0)
+        for p in pieces(t) {
+            let wide = if p.1 { size * EMOJI } else { g.text(p.0, f, size) }
+            v.row_ix(i, ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: at } }) { v => if p.1 { emoji(mut v, g.k, "e", p.0, size) } else { v.text_box("t", p.0, .Fixed(wide + 24.0), .Hug, st) } }
+            at += wide
+            i += 1
         }
     }
 }
@@ -165,6 +181,13 @@ pub fn photo(s: State, mut v: ui.View<Msg>, key: str, src: str, w: f32, h: f32) 
         icon(mut v, k, "i", "image", 18.0, .Faint)
         if bad { word(mut v, k, "t", if src.starts_with("data:") { "Can’t be shown" } else { "Can’t be shown: ${short(base(src), 40)}" }, .Ui, k.small(), .Faint) }
     }
+}
+
+/// Words with emoji from a height on, with their size.
+pub fn Page.odd_words(p: Page, from: f32, h: f32, mut out: Vec<(str, f32)>) {
+    if p.lines.is_empty() { return }
+    let i = p.line_at(from)
+    while i < p.lines.len() && p.tops[i] < from + h { for s in p.lines[i].segs { if s.kind == .Words && special(s.text).0 { out.push((s.text.clone(), s.size)) } }; i += 1 }
 }
 
 /// The pictures a page shows now, so they can be asked for.

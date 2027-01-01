@@ -402,7 +402,7 @@ pub async fn copy_state(c: &Copy) -> anyhow::Result<CopyState> {
     Ok(CopyState { exists, uncommitted: loose?.map_or(0, |r| r.files.len() as u32), ahead: ahead.ok().and_then(|n| n.trim().parse().ok()).unwrap_or(0), target: target.ok().map(|t| t.trim().into()) })
 }
 
-#[derive(Serialize, Clone, Debug, Default)]
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct Merged {
     pub into: String,
     /// Files both sides changed in the same place. Then nothing was merged.
@@ -470,6 +470,152 @@ pub async fn copy_remove(copies: &Path, c: &Copy) -> anyhow::Result<()> {
         let _ = git(of, &["branch", "-D", &c.branch]).await;
     }
     Ok(())
+}
+
+// ---- a team's shared version
+
+/// What one task changed.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Stat {
+    pub files: u32,
+    pub added: u32,
+    pub removed: u32,
+}
+
+/// What became of a task's work when it was brought into the shared version.
+#[derive(Clone, Debug, Default)]
+pub struct Taken {
+    /// None when there was nothing to commit.
+    pub commit: Option<String>,
+    /// Files both sides changed in the same place. Then nothing was brought in.
+    pub conflicts: Vec<String>,
+}
+
+pub async fn head(dir: &Path) -> anyhow::Result<String> {
+    Ok(git(dir, &["rev-parse", "HEAD"]).await?.trim().to_string())
+}
+
+/// Whether teams and copies can work on this folder: it's in a repository that has a commit.
+pub async fn has_commit(dir: &Path) -> bool {
+    git(dir, &["rev-parse", "--verify", "-q", "HEAD"]).await.is_ok()
+}
+
+/// Files that are still in conflict.
+async fn unmerged(dir: &Path) -> Vec<String> {
+    git(dir, &["diff", "--name-only", "--diff-filter=U"]).await.unwrap_or_default().lines().map(String::from).collect()
+}
+
+/// Files of an unfinished merge that still hold both versions.
+pub async fn still_marked(dir: &Path) -> Vec<String> {
+    let marked = |f: &String| std::fs::read(dir.join(f)).is_ok_and(|b| b.split(|c| *c == b'\n').any(|l| l.starts_with(b"<<<<<<< ") || l.starts_with(b">>>>>>> ")));
+    unmerged(dir).await.into_iter().filter(marked).collect()
+}
+
+/// New files that nobody committed yet, and how large they are together.
+pub async fn new_files(dir: &Path) -> (Vec<String>, u64) {
+    let all: Vec<String> = git(dir, &["ls-files", "--others", "--exclude-standard", "-z"]).await.unwrap_or_default().split('\0').filter(|f| !f.is_empty()).map(String::from).collect();
+    let size = all.iter().filter_map(|f| std::fs::metadata(dir.join(f)).ok()).map(|m| m.len()).sum();
+    (all, size)
+}
+
+/// Commits everything in a team's copy, and finishes a merge that waits there. Returns where the copy then stands.
+/// The user's hooks run when the work goes into the shared version, not for these steps in between.
+pub async fn keep_all(dir: &Path, message: &str) -> anyhow::Result<String> {
+    said(run(dir, &["add", "-A"], None, LONG).await?)?;
+    let merging = git(dir, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).await.is_ok();
+    if merging || !run(dir, &["diff", "--cached", "--quiet"], None, LONG).await?.ok {
+        said(run(dir, &["commit", "-q", "--no-verify", "-F", "-"], Some(message.into()), LONG).await?)?;
+    }
+    head(dir).await
+}
+
+/// Brings another state into a copy. Returns the files that now hold both versions, for the agent to solve.
+pub async fn catch_up(dir: &Path, with: &str) -> anyhow::Result<Vec<String>> {
+    let r = run(dir, &["merge", "--no-edit", "--no-verify", "-q", with], None, LONG).await?;
+    if r.ok {
+        return Ok(vec![]);
+    }
+    let both = unmerged(dir).await;
+    if both.is_empty() {
+        let _ = git(dir, &["merge", "--abort"]).await;
+        said(r)?;
+    }
+    Ok(both)
+}
+
+/// Sets a copy to a state. Whatever it held must have been kept before.
+pub async fn go_to(dir: &Path, state: &str) -> anyhow::Result<()> {
+    said(run(dir, &["reset", "-q", "--hard", state], None, LONG).await?).map(|_| ())
+}
+
+/// Brings a task's work into the shared version as one commit.
+pub async fn take(dir: &Path, work: &str, message: &str) -> anyhow::Result<Taken> {
+    let try_it = run(dir, &["merge-tree", "--write-tree", "--name-only", "--no-messages", "HEAD", work], None, QUICK * 3).await?;
+    if !try_it.ok {
+        let conflicts: Vec<String> = try_it.out.lines().skip(1).filter(|l| !l.is_empty()).map(String::from).collect();
+        ensure!(!conflicts.is_empty(), "The merge couldn’t be tried. {}", clip(try_it.err.trim(), 400));
+        return Ok(Taken { conflicts, ..Default::default() });
+    }
+    let done = async {
+        said(run(dir, &["merge", "-q", "--squash", work], None, LONG).await?)?;
+        if run(dir, &["diff", "--cached", "--quiet"], None, LONG).await?.ok {
+            return anyhow::Ok(None);
+        }
+        said(run(dir, &["commit", "-q", "-F", "-"], Some(message.into()), LONG).await?)?;
+        head(dir).await.map(Some)
+    };
+    match done.await {
+        Ok(commit) => Ok(Taken { commit, conflicts: vec![] }),
+        Err(e) => {
+            // For example, a hook refused the commit. The shared version stays as it was.
+            let _ = git(dir, &["reset", "-q", "--hard", "HEAD"]).await;
+            Err(e)
+        }
+    }
+}
+
+/// What a state changed since it left another one.
+pub async fn stat(dir: &Path, from: &str, to: &str) -> Stat {
+    let mut s = Stat::default();
+    for l in run(dir, &["diff", "--numstat", &format!("{from}...{to}")], None, LONG).await.map(|r| r.out).unwrap_or_default().lines() {
+        let mut w = l.split('\t').map(|n| n.parse().unwrap_or(0u32));
+        s.files += 1;
+        s.added += w.next().unwrap_or(0);
+        s.removed += w.next().unwrap_or(0);
+    }
+    s
+}
+
+/// The changes between two states as text: a list of files, then the patch.
+pub async fn changes(dir: &Path, from: &str, to: &str, paths: &[String]) -> anyhow::Result<(String, String)> {
+    let range = format!("{from}...{to}");
+    let with = |first: &[&str]| -> Vec<String> { first.iter().map(|s| s.to_string()).chain([range.clone(), "--".into()]).chain(paths.iter().cloned()).collect() };
+    let (list, patch) = (with(&["diff", "--stat=100", "--stat-count=60"]), with(&["diff"]));
+    let (list, patch): (Vec<&str>, Vec<&str>) = (list.iter().map(String::as_str).collect(), patch.iter().map(String::as_str).collect());
+    let (a, b) = tokio::join!(run(dir, &list, None, LONG), run(dir, &patch, None, LONG));
+    Ok((said(a?)?, said(b?)?))
+}
+
+/// A name for a state, so Git doesn't throw it away.
+pub async fn name_state(dir: &Path, name: &str, state: &str) -> anyhow::Result<()> {
+    git(dir, &["update-ref", &format!("refs/ghost/{name}"), state]).await.map(|_| ())
+}
+
+pub async fn drop_states(dir: &Path, under: &str) {
+    for r in git(dir, &["for-each-ref", "--format=%(refname)", &format!("refs/ghost/{under}/")]).await.unwrap_or_default().lines() {
+        let _ = git(dir, &["update-ref", "-d", r]).await;
+    }
+}
+
+/// An agent's branch is only where it works. What counts is in the shared version, or has a name of its own.
+pub async fn drop_branch(dir: &Path, branch: &str) {
+    let _ = git(dir, &["branch", "-D", branch]).await;
+}
+
+/// How many commits `to` has that `from` doesn't.
+pub async fn between(dir: &Path, from: &str, to: &str) -> u32 {
+    git(dir, &["rev-list", "--count", &format!("{from}..{to}")]).await.ok().and_then(|n| n.trim().parse().ok()).unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -661,5 +807,70 @@ mod tests {
         copy_remove(&dir, &d).await.unwrap();
         assert!(git(&p, &["rev-parse", "--verify", "-q", &d.branch]).await.is_err());
         assert!(copy_remove(&dir, &Copy { root: p.to_string_lossy().into(), ..d }).await.is_err() && p.exists());
+    }
+
+    /// Two agents, one shared version: what fits goes in as one commit each, what doesn't is left for its agent.
+    #[tokio::test]
+    async fn a_team_brings_its_work_together() {
+        let (t, p) = repo().await;
+        let copies = t.path().join("copies");
+        let (lead, shared) = copy_add(&copies, &p, "Tide team").await.unwrap();
+        let (mia, a) = copy_add(&copies, &lead, "Mia tide team").await.unwrap();
+        let (leo, b) = copy_add(&copies, &lead, "Leo tide team").await.unwrap();
+        assert_eq!(a.of, shared.root);
+
+        put(&mia, "a.txt", "one\nmia\nthree\n");
+        keep_all(&mia, "half").await.unwrap();
+        put(&mia, "new/c.txt", "c\n");
+        let first = keep_all(&mia, "rest").await.unwrap();
+        put(&leo, "a.txt", "one\nleo\nthree\n");
+        assert_eq!(new_files(&leo).await.0.len(), 0);
+        put(&leo, "d.txt", "d\n");
+        assert_eq!(new_files(&leo).await, (vec!["d.txt".to_string()], 2));
+        let second = keep_all(&leo, "work").await.unwrap();
+        assert_eq!(keep_all(&leo, "nothing new").await.unwrap(), second);
+
+        assert_eq!(stat(&lead, "HEAD", &first).await, Stat { files: 2, added: 2, removed: 1 });
+        let (list, patch) = changes(&lead, "HEAD", &first, &["new".into()]).await.unwrap();
+        assert!(list.contains("new/c.txt") && !list.contains("a.txt") && patch.contains("+c"), "{list}{patch}");
+        let before = head(&lead).await.unwrap();
+        assert!(take(&lead, &first, "Mia's part").await.unwrap().commit.is_some());
+        assert_eq!((between(&lead, &before, "HEAD").await, std::fs::read_to_string(lead.join("new/c.txt")).unwrap()), (1, "c\n".into()));
+
+        // The same line on both sides: the shared version isn't touched.
+        let now = head(&lead).await.unwrap();
+        assert_eq!(take(&lead, &second, "Leo's part").await.unwrap().conflicts, ["a.txt"]);
+        assert_eq!(head(&lead).await.unwrap(), now);
+        assert!(status(&lead).await.unwrap().unwrap().files.is_empty());
+        assert_eq!(catch_up(&leo, &now).await.unwrap(), ["a.txt"]);
+        assert_eq!(still_marked(&leo).await, ["a.txt"]);
+        put(&leo, "a.txt", "one\nmia and leo\nthree\n");
+        assert!(still_marked(&leo).await.is_empty());
+        let solved = keep_all(&leo, "both").await.unwrap();
+        name_state(&leo, "team_x/2", &solved).await.unwrap();
+
+        // Leo's folder goes, the work has a name.
+        copy_remove(&copies, &b).await.unwrap();
+        drop_branch(&p, &b.branch).await;
+        assert!(take(&lead, "refs/ghost/team_x/2", "Leo's part").await.unwrap().commit.is_some());
+        assert!(take(&lead, "refs/ghost/team_x/2", "Leo's part").await.unwrap().commit.is_none());
+        drop_states(&p, "team_x").await;
+        assert!(git(&p, &["for-each-ref", "refs/ghost"]).await.unwrap().is_empty());
+
+        // The next task starts from what everybody has.
+        go_to(&mia, &head(&lead).await.unwrap()).await.unwrap();
+        assert_eq!(std::fs::read_to_string(mia.join("a.txt")).unwrap(), "one\nmia and leo\nthree\n");
+        assert_eq!(copy_merge(&shared).await.unwrap(), Merged { into: "main".into(), conflicts: vec![] });
+        assert_eq!((between(&p, &before, "HEAD").await, std::fs::read_to_string(p.join("d.txt")).unwrap()), (2, "d\n".into()));
+
+        // A hook of the user that says no leaves the shared version as it was.
+        let hooks = p.join(".git/hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        std::fs::write(hooks.join("pre-commit"), "#!/bin/sh\necho not like this\nexit 1\n").unwrap();
+        put(&mia, "e.txt", "e\n");
+        let third = keep_all(&mia, "more").await.unwrap();
+        let e = take(&lead, &third, "More").await.unwrap_err().to_string();
+        assert!(e.contains("not like this") && !lead.join("e.txt").exists(), "{e}");
+        copy_remove(&copies, &a).await.unwrap();
     }
 }

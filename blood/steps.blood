@@ -104,6 +104,21 @@ pub fn label(name: str, a: std.json.Value, r: std.json.Value, running: bool, see
                 lb("flag", if !b.is_object() { "Chose a score" } else if e.is_object() { "Changed the score" } else { "Dropped the score" }, if e.is_object() { js(e, "name") } else { js(b, "name") }, false)
             } else { lb("list", "Updated the plan", "", false) }
         }
+        "team" => {
+            let (act, n) = (js(a, "action"), any(a, "task").replace("#", ""))
+            let bad = got && !ok
+            match act {
+                "plan" => lb("list", tense(running, if bad { "Couldn’t change the board" } else { "Put tasks on the board" }, "Planning the tasks"), "", false)
+                "look" => lb("search", tense(running, "Looked at task", "Looking at task"), "#$n", false)
+                "accept" => lb("check", tense(running, if bad { "Couldn’t accept task" } else { "Accepted task" }, "Accepting task"), "#$n", false)
+                "back" => lb("undo", tense(running, if bad { "Couldn’t send back task" } else { "Sent back task" }, "Sending back task"), "#$n", false)
+                "tell" => lb("comment", tense(running, if bad { "Couldn’t write to" } else { "Wrote to" }, "Writing to"), "${if js(a, "to").lower() == "all" { "everybody" } else { js(a, "to") }}: ${js(a, "text")}", false)
+                "done" => lb("check", tense(running, if bad { "Not handed in yet" } else { "Handed in the task" }, "Handing in the task"), "", false)
+                "stuck" => lb("question", "Gave the task back", js(a, "text"), false)
+                "finish" => lb("flag", tense(running, if bad { "Not finished yet" } else { "Brought the result into the project" }, "Bringing the result into the project"), "", false)
+                _ => lb("list", "Looked at the board", "", false)
+            }
+        }
         "ask" => lb("question", tense(running, "Asked you", "Asking you"), js(a, "question"), false)
         "finish" => lb("moon", if got && !ok { "Wanted to finish, but steps were still open" } else if js(r, "output").starts_with("Not finished yet") { "Looked back at what you asked for" } else if js(a, "state") == "blocked" { "Stopped, because the rest needs you" } else { tense(running, "Finished everything", "Finishing") }, "", false)
         "agent" => lb("split", tense(running, "Helper finished", "Helper working"), js(a, "title"), false)

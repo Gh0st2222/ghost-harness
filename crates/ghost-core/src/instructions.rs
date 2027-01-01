@@ -283,10 +283,12 @@ pub fn memory_file(project: Option<&Path>) -> PathBuf {
     }
 }
 
-/// `copy` is set when `project` is a session's own working copy.
-pub fn system_prompt(project: &Path, copy: Option<&crate::git::Copy>) -> String {
+/// `home` is the folder the user chose. `copy` is set when `project` is a session's own working copy of it. `team` says what a member of a team does, and where.
+pub fn system_prompt(project: &Path, home: &Path, copy: Option<&crate::git::Copy>, team: Option<&str>) -> String {
     let mut out = String::from(HARNESS);
-    if let Some(c) = copy {
+    if let Some(t) = team {
+        out.push_str(t);
+    } else if let Some(c) = copy {
         out.push_str(&format!(
             "\n\n# You work in a separate copy\n\nThe project folder of this session is a Git worktree of {} on its own branch, `{}`, so your work and the user's don't get in each other's way. Work only in this copy, never in the original folder. It started from the last commit: files Git ignores, such as installed packages, build output and `.env`, aren't here, so install what you need. Don't link folders of the original into it. The user commits and merges in the app, so don't do that unless they ask.",
             c.of, c.branch
@@ -304,7 +306,7 @@ pub fn system_prompt(project: &Path, copy: Option<&crate::git::Copy>) -> String 
             out.push_str(&format!("\n# Instructions of this project ({})\n\n{}\n", f.display(), clip(text.trim(), 40_000)));
         }
     }
-    out.push_str(&crate::notes::section(copy.map_or(project, |c| Path::new(&c.of))));
+    out.push_str(&crate::notes::section(home));
     out
 }
 
@@ -359,7 +361,7 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let s = skills(t.path());
         assert!(s.iter().any(|s| s.name == "debugging" && s.description.contains("cause")));
-        assert!(system_prompt(t.path(), None).contains("`graphic-design`"));
+        assert!(system_prompt(t.path(), t.path(), None, None).contains("`graphic-design`"));
     }
 
     #[test]
@@ -372,7 +374,7 @@ mod tests {
             std::fs::write(d2.join("SKILL.md"), format!("---\nname: {n}\ndescription: {d}\n---\nBODY OF {n}")).unwrap();
         }
         let all = skills(t.path());
-        let shown = system_prompt(t.path(), None);
+        let shown = system_prompt(t.path(), t.path(), None, None);
         assert!(shown.contains("- data: csv-cleaning, postgres-slow-queries"));
         assert!(!shown.contains("Repair messy tables") && !shown.contains("BODY OF"));
         assert_eq!(find_skills(&all, "slow query in postgres")[0].name, "postgres-slow-queries");

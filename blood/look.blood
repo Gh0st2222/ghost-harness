@@ -7,10 +7,14 @@ namespace ghost_ui
     Add, AddWash, AddMark, Del, DelWash, DelMark, Warn, Danger, Select, Code, CodeBg, Keyword, Quote, Number, Name
 }
 
-/// `theme`: 0 Blood, 1 Graphite, 2 Paper. `fs` is the text size the person chose, `zone` what their clock is ahead, in milliseconds.
-@derive(Copy, Eq) pub struct Look { pub theme: u8 = 0u8, pub fs: f32 = 14.0, pub zone: i64 = 0 }
+/// `theme`: 0 Blood, 1 Graphite, 2 Paper, 3 Glass. `fs` is the text size the person chose, `zone` what their clock is ahead, in milliseconds.
+@derive(Copy, Eq) pub struct Look { pub theme: u8 = 0u8, pub fs: f32 = 14.0, pub zone: i64 = 0, pub px: f32 = 1.0
+    /// Glass where Windows can't blur what is behind a window, so nothing is see-through.
+    pub solid: bool = false
+    /// The emoji that are on the graphics card, each at the place of its picture.
+    pub em: [u32; 240] = [0u32; 240] }
 
-pub fn theme_of(name: str) -> u8 { match name { "paper" => 2u8, "blood" => 0u8, _ => 1u8 } }
+pub fn theme_of(name: str) -> u8 { match name { "paper" => 2u8, "blood" => 0u8, "glass" => 3u8, _ => 1u8 } }
 
 pub fn hue(k: Look, i: Ink) -> u32 {
     match i {
@@ -48,9 +52,33 @@ pub fn hue(k: Look, i: Ink) -> u32 {
         .Name => three(k, 0xffffffu32, 0x8fc1eau32, 0x17639cu32)
     }
 }
-fn three(k: Look, blood: u32, graphite: u32, paper: u32) -> u32 { if k.theme == 0 { blood } else if k.theme == 1 { graphite } else { paper } }
+fn three(k: Look, blood: u32, graphite: u32, paper: u32) -> u32 { if k.theme == 0 { blood } else if k.theme == 2 { paper } else { graphite } }
 
-pub fn color(k: Look, i: Ink) -> ui.Color { if i == .Clear { ui.Color.clear() } else { ui.Color.from_rgb(hue(k, i), 1.0) } }
+pub fn color(k: Look, i: Ink) -> ui.Color {
+    if i == .Clear { return ui.Color.clear() }
+    let (c, a): (u32, f32) = if k.theme == 3 { glass(k, i) } else { (hue(k, i), 1.0) }
+    ui.Color.from_rgb(c, a)
+}
+/// Glass is Graphite with see-through grounds and brighter writing, since what is behind it shows.
+fn glass(k: Look, i: Ink) -> (u32, f32) {
+    // The library mixes light, not numbers, so a little white goes a long way.
+    let white = 0xffffffu32
+    match i {
+        .Bg => if k.solid { (0x161717u32, 1.0) } else { (0x141515u32, 0.62) }
+        .Side => if k.solid { (0x101111u32, 1.0) } else { (0x0a0b0bu32, 0.42) }
+        .Raise => (white, 0.014)
+        .Hover => (white, 0.02)
+        .Press => (white, 0.034)
+        .CodeBg => (white, 0.024)
+        .Line => (white, 0.022)
+        .Strong => (white, 0.062)
+        .Float => (0x232525u32, 1.0)
+        .Text => (0xf4f4f2u32, 1.0)
+        .Soft => (0xcbcac6u32, 1.0)
+        .Faint => (0xaeada8u32, 1.0)
+        _ => (hue(k, i), 1.0)
+    }
+}
 
 /// `Ui` is for labels and buttons, `Prose` for what people read. In Blood, labels look like a terminal.
 @derive(Copy, Eq) pub enum Face { Ui, UiBold, Prose, Bold, Mono, MonoBold, Title }
@@ -76,6 +104,14 @@ pub fn slot(k: Look, f: Face) -> u8 {
     }
 }
 pub fn font(k: Look, f: Face, size: f32) -> ui.Font { ui.Font.sized(size, slot(k, f)) }
+/// How high a line is where one writes. It is a whole number of pixels, because a text that scrolls by a part of one gets blurry.
+/// The library keeps sixteenths, so on a screen with a scale of 125% not every number will do.
+pub fn Look.pitch(k: Look, size: f32) -> f32 {
+    let n = std.num.max(std.f32.ceil(size * 1.36 * k.px), 1.0)
+    for i in 0..12 { let h = (n + i.to_f32()) / k.px; if std.f32.abs(h * 16.0 - std.f32.round(h * 16.0)) < 0.01 { return h } }
+    n / k.px
+}
+pub fn written(k: Look, f: Face, size: f32) -> ui.Font { let a = font(k, f, size); a.line_height = k.pitch(size); a.trim_line_height = false; a }
 /// The size of labels. Smaller ones are for what matters less.
 pub fn Look.ui(k: Look) -> f32 { if k.theme == 0 { k.fs - 1.0 } else { k.fs } }
 pub fn Look.small(k: Look) -> f32 { if k.theme == 0 { k.fs - 2.0 } else { k.fs - 1.5 } }
@@ -91,7 +127,24 @@ pub fn framed_as(mut v: ui.View<Msg>, k: Look, i: Ink, edge: Ink, b: Bend) -> ui
 pub fn live(mut v: ui.View<Msg>, k: Look, on: bool) -> ui.StyleId { live_as(mut v, k, on, .Row) }
 pub fn live_as(mut v: ui.View<Msg>, k: Look, on: bool, b: Bend) -> ui.StyleId { v.style(ui.Style { radius: k.r(b), bg: .Some(if on { color(k, .Press) } else { ui.Color.clear() }), hover_bg: .Some(color(k, .Hover)), pressed_bg: .Some(color(k, .Press)) }) }
 
-pub fn word(mut v: ui.View<Msg>, k: Look, key: str, t: str, f: Face, size: f32, i: Ink) { let st = ink_style(mut v, k, f, size, i); v.text(key, t, st) }
+pub fn word(mut v: ui.View<Msg>, k: Look, key: str, t: str, f: Face, size: f32, i: Ink) {
+    let st = ink_style(mut v, k, f, size, i)
+    let (some, back) = special(t)
+    if !some && !back { v.text(key, t, st); return }
+    let s = if back { seen(t, backward(t)) } else { t.clone() }
+    if !some { v.text(key, s, st); return }
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center }) { v =>
+        let n: u64 = 0
+        for p in pieces(s) { if p.1 { emoji(mut v, k, "e$n", p.0, size) } else { v.text("t$n", p.0, st) }; n += 1 }
+    }
+}
+/// One emoji in a text of this size. Its picture comes from the engine and is there a moment later.
+pub fn emoji(mut v: ui.View<Msg>, k: Look, key: str, t: str, size: f32) {
+    let w = size * EMOJI
+    let tag = emoji_tag(emoji_name(t, size, k.px))
+    for i in 0..240 { if k.em[i] == tag { v.image(key, ui.Size { w, h: w }, ui.ImageId { raw: EMOJI_FROM + i.to_u32() }); return } }
+    v.spacer(key, .Fixed(w), .Fixed(w))
+}
 /// Text that goes over several lines where it has to.
 pub fn words(mut v: ui.View<Msg>, k: Look, key: str, t: str, f: Face, size: f32, i: Ink) { let st = ink_style(mut v, k, f, size, i); v.text_box(key, t, .Fill, .Hug, st) }
 pub fn caption(mut v: ui.View<Msg>, k: Look, key: str, t: str, i: Ink) { word(mut v, k, key, t, .Ui, k.ui(), i) }
@@ -228,6 +281,8 @@ pub fn path_of(name: str) -> str {
         "pin" => "M6 2.5h4l-.5 4 2 2v1h-7v-1l2-2zM8 9.5v4"
         "exit" => "M6 3H3.5v10H6M10 5.2L12.8 8 10 10.8M12.8 8H6.5"
         "person" => "M8 8a2.5 2.5 0 100-5 2.5 2.5 0 000 5zM3.5 13.5c.3-2.5 2.2-3.7 4.5-3.7s4.2 1.2 4.5 3.7"
+        "team" => "M8 6a2 2 0 100-4 2 2 0 000 4zM4 13.5a2 2 0 100-4 2 2 0 000 4zM12 13.5a2 2 0 100-4 2 2 0 000 4zM7.1 5.8L4.9 9.7M8.9 5.8l2.2 3.9"
+        "pause" => "M5.5 4v8M10.5 4v8"
         "trash" => "M3 4.5h10M6.5 4.5v-2h3v2M4.2 4.5l.6 9h6.4l.6-9"
         "dots" => "M3.5 8h.1M8 8h.1M12.5 8h.1"
         "reload" => "M13 8a5 5 0 11-1.5-3.6L13 6M13 2.5V6H9.5"

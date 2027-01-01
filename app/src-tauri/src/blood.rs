@@ -100,8 +100,7 @@ fn start(ui: &Path) -> bool {
     // Shift while it starts opens this one, in case the other can't draw on a computer.
     let shift = std::env::var_os("GHOST_QUIET").is_none() && unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) } < 0;
     let s = ghost_core::config::Settings::load();
-    // Glass is see-through, which only this window can do. Whoever chose it keeps it, until they choose the other window.
-    if shift || s.window == "web" || s.window.is_empty() && s.theme == "glass" {
+    if shift || s.window == "web" {
         return false;
     }
     let Ok(mut c) = std::process::Command::new(ui).spawn() else { return false };

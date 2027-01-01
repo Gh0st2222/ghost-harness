@@ -179,6 +179,8 @@ pub struct Meta {
     pub away: Option<Away>,
     /// What the last night brought, until the user has read it.
     pub slept: Option<crate::night::Slept>,
+    /// Set for the members of a team.
+    pub team: Option<crate::team::Seat>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -202,6 +204,9 @@ pub struct Away {
 impl Meta {
     /// The folder the user chose. Memory and permissions belong to it, also while the work happens in a copy.
     pub fn home(&self) -> &str {
+        if let Some(t) = &self.team {
+            return &t.home;
+        }
         self.copy.as_ref().map_or(&self.project, |c| &c.of)
     }
 
@@ -385,7 +390,7 @@ pub fn search(words: &str) -> Vec<(String, String)> {
     if want.is_empty() {
         return out;
     }
-    for m in list() {
+    for m in list().into_iter().filter(|m| m.team.is_none()) {
         let Ok(log) = std::fs::read(dir(&m.id).join("log.jsonl")) else { continue };
         let log = String::from_utf8_lossy(&log);
         let hit = log.lines().rev().filter(|l| l.starts_with("{\"type\":\"user\"") || l.starts_with("{\"type\":\"assistant\"")).find_map(|l| {

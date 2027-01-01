@@ -14,6 +14,10 @@ pub enum Msg {
     Wheel { page: u64, dy: f32, h: f32 }
     Leave(u64)
     Size { what: str, x: f32, ends: bool }
+    /// The pointer where one writes several lines, see `pen`.
+    /// The writing area with this id gets the focus.
+    Into(ui.Id)
+    Pen { name: str, id: ui.Id, what: u8, x: f32, y: f32, w: f32, h: f32, clicks: u32 }
     /// What the person does on the page or in a terminal: an event as the engine takes it.
     Hand(str)
     Key { key: ui.KeyIn, mods: ui.Mods }
@@ -23,7 +27,6 @@ pub enum Msg {
 
 struct Wait { id: u64, tag: str, arg: str }
 pub struct Input { pub name: str, pub f: ui.TextField }
-pub struct Paper { pub name: str, pub doc: ui.SharedDocument, pub owner: ui.authority.Owner }
 /// A picture on the graphics card. `state`: 0 asked for, 1 there, 2 not possible.
 pub struct Photo { pub src: str, pub id: u32, pub w: f32 = 0.0, pub h: f32 = 0.0, pub full_w: f32 = 0.0, pub full_h: f32 = 0.0, pub state: u8 = 0u8 }
 pub struct Pixels { pub id: u32, pub w: u64, pub h: u64, pub bytes: Vec<u8> }
@@ -59,11 +62,17 @@ pub struct State {
     pub sidebar: bool = true, pub stage: str = "", pub stage_turn: str = "", pub stage_w: f32 = 0.46, pub sizing: str = "", pub kept_closed: bool = false
     pub dialog: str = "", pub section: str = "account", pub over_all: str = "", pub menu: str = "", pub menu_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     pub pick: u64 = 0, pub hours: bool = false, pub plan_open: bool = false
+    /// A text that was put in has to be drawn before it can get the focus, so that waits for so many rounds.
+    pub wrote: u64 = 0
+    /// Whether something is held above the window to be dropped.
+    pub dropping: bool = false
     pub toast: str = "", pub toast_bad: bool = false, pub toast_until: i64 = 0
     pub zoom: str = "", pub zoom_around: Vec<str> = []
 
     pub inputs: Vec<Input> = [], pub papers: Vec<Paper> = [], seed: u64 = 1
     pub photos: Vec<Photo> = [], pub pixels: Vec<Pixels> = [], pub gone: Vec<u32> = [], next_photo: u32 = 10u32
+    /// The emoji the engine was asked for.
+    emoji: Vec<(str, i64)> = [], emoji_next: u64 = 0
     pub terms: Vec<Term> = [], pub term: u64 = 0, pub term_on: bool = false, pub page_on: bool = false
     // The message box.
     pub shots: Vec<std.json.Value> = [], pub pop: Vec<Item> = [], pub pop_from: u64 = 0, pub sending: bool = false, pub esc: i64 = 0, pub recall: i64 = -1
@@ -76,6 +85,14 @@ pub struct State {
     pub sure: str = "", pub card: str = "", pub picks: Map<str, bool> = Map.new(), pub picked: i64 = 0
     /// What `git` runs for, when something was last asked for, the window that is watched, and when a command was last seen running.
     pub doing: str = "", pub beats: Map<str, i64> = Map.new(), pub watching: str = "", pub job_over: i64 = 0
+    // Teams, see `teams`. `seat` is what stands beside the map: "m:" and a member, "t:" and a task, or a word. `full` is the chat of a member over the whole window.
+    pub board: bool = false, pub full: bool = false, pub crew: Crew = Crew {}, pub teams: Vec<std.json.Value> = [], pub seat: str = "", pub seat_tab: str = "", pub panel: f32 = 0.42, pub making: bool = false, pub as_list: bool = false
+    /// The session to go back to, the newest message that was seen, those on their way over the map, and whether the fields of a task wait for it.
+    pub before: str = "", pub told_to: i64 = 0, pub sparks: Vec<Spark> = [], pub filling: bool = false
+    /// A new team, the orchestrator first, and who joins one that works.
+    pub staff: Vec<Hire> = [], pub team_mode: str = "auto", pub hire: Hire = Hire {}, pub hires: u64 = 1
+    /// Whether the last line from the engine changes nothing that can be seen.
+    pub calm: bool = false
     // For the loop.
     pub copy: Option<str> = .None, pub paste: bool = false, pub looked: bool = false, pub quit: bool = false, pub prefs: std.json.Value = NIL, pub prefs_at: i64 = 0, pub focus: str = "", pub polls: Vec<(i64, str)> = []
 }
@@ -119,9 +136,12 @@ pub fn State.written(s: State, name: str) -> str { if s.paper_at(name) is .Some(
 /// Each text is a document of its own, so undo never brings back what was sent.
 pub fn State.write(mut s: State, name: str, t: str) {
     s.seed += 1
+    s.wrote = 2
     let .Some(doc) = ui.SharedDocument.new(ui.key("paper-${s.seed}"), t.clone(), ui.doc.HistoryLimit {}, 1) else { return }
     let .Some(owner) = doc.mount(ui.key(name), 1) else { return }
-    if s.paper_at(name) is .Some(i) { s.papers[i].doc = move doc; s.papers[i].owner = owner } else { s.papers.push(Paper { name: name.clone(), doc: move doc, owner }) }
+    // One goes on writing at the end.
+    let _ = doc.position(owner, doc.rev(), ui.doc.Selection { anchor: t.len(), caret: t.len() }, 0.0)
+    if s.paper_at(name) is .Some(i) { s.papers[i].doc = move doc; s.papers[i].owner = owner; s.papers[i].forget() } else { s.papers.push(Paper { name: name.clone(), doc: move doc, owner }) }
 }
 
 // Settings of the window itself.
@@ -159,11 +179,11 @@ pub fn State.tall(s: State) -> f32 { s.h - 2.0 * s.rim() }
 /// The line between them, which can be moved. The width of the side pane counts 3 of it.
 pub fn State.grip(s: State) -> f32 { std.num.max(s.rim(), 3.0) }
 pub fn State.stage_px(s: State) -> f32 { if s.stage.is_empty() { 0.0 } else if s.w < 1000.0 { s.both_w() } else { std.f32.round(s.both_w() * s.stage_w) } }
-pub fn State.chat_w(s: State) -> f32 { s.both_w() - s.stage_px() - if s.stage.is_empty() { 0.0 } else { s.grip() - 3.0 } }
-pub fn State.column(s: State) -> f32 { std.num.max(std.num.min(s.chat_w() - 56.0, if s.on() { 760.0 } else { 680.0 }), 200.0) }
+pub fn State.chat_w(s: State) -> f32 { if s.board { return s.panel_px() }; s.both_w() - s.stage_px() - if s.stage.is_empty() { 0.0 } else { s.grip() - 3.0 } }
+pub fn State.column(s: State) -> f32 { std.num.max(std.num.min(s.chat_w() - if s.board { 36.0 } else { 56.0 }, if s.on() { 760.0 } else { 680.0 }), 200.0) }
 
 /// Lays everything out anew.
-pub fn State.again(mut s: State) { s.stale = 2u8; s.pane_stale = true }
+pub fn State.again(mut s: State) { s.stale = 2u8; s.pane_stale = true; if s.board { s.set_out() } }
 pub fn State.look(mut s: State) {
     s.k.theme = theme_of(s.set("theme"))
     let size = jf(s.settings, "text_size").to_f32()
@@ -233,7 +253,7 @@ fn State.show(mut s: State, r: std.json.Value) {
     s.forget_near()
     s.meta = jv(r, "meta")
     s.unstash()
-    s.project = home_of(s.meta)
+    if !s.teamed() { s.project = home_of(s.meta) }
     s.take_entries(r)
     s.loading = ""
     let id = s.id()
@@ -256,11 +276,13 @@ fn State.show(mut s: State, r: std.json.Value) {
     s.pages[CHAT].from = .None
     // What isn't about a session stays.
     let old: Vec<str> = []
-    for key in s.data.keys() { if key != "avatar" && key != "plans" && key != "your_browser" { old.push(key.clone()) } }
+    for key in s.data.keys() { if key != "avatar" && key != "plans" && key != "your_browser" && !key.starts_with("team_") { old.push(key.clone()) } }
     for key in old { s.data.remove(key) }
     s.extras()
     s.again()
     s.freshen()
+    // The chat of a member belongs beside its team.
+    if s.teamed() && (!s.board || s.crew.id != js(jv(s.meta, "team"), "team") || s.seat != "m:$id") { s.seat_by_session() }
 }
 fn State.take_entries(mut s: State, r: std.json.Value) {
     s.entries = jl(r, "entries")
@@ -300,6 +322,8 @@ pub fn State.change(mut s: State, id: str, change: std.json.Value) {
 }
 
 pub fn State.show_stage(mut s: State, what: str, turn: str) {
+    // Beside the map is no room for it, so the chat of the member gets the window.
+    if s.board { if s.mate() is .None || !s.on() { return }; s.full = true; s.board = false }
     s.stage = what.clone()
     if what == "terminal" { s.focus = "term" }
     s.stage_turn = turn.clone()
@@ -311,7 +335,7 @@ pub fn State.show_stage(mut s: State, what: str, turn: str) {
 }
 /// Brings up what the agent is using, unless the user closed the pane or is in the terminal.
 fn State.follow(mut s: State, id: str, what: str) {
-    if s.id() == id && !s.kept_closed && s.stage != "terminal" && s.w > 1000.0 && s.stage != what { s.stage = what.clone(); s.stage_turn = ""; s.again(); s.freshen() }
+    if s.id() == id && !s.board && !s.kept_closed && s.stage != "terminal" && s.w > 1000.0 && s.stage != what { s.stage = what.clone(); s.stage_turn = ""; s.again(); s.freshen() }
 }
 /// Asks for what the open pane shows.
 pub fn State.freshen(mut s: State) {
@@ -352,18 +376,45 @@ pub fn State.term_size(s: State) -> (u16, u16) {
 
 /// The picture for a source, asked for the first time it is needed.
 pub fn State.photo(s: State, src: str) -> Option<u64> { for i in 0..s.photos.len() { if s.photos[i].src == src { return .Some(i) } }; .None }
+/// A number for a picture. They go around, because the graphics card only knows so many.
+fn State.new_photo(mut s: State) -> u32 {
+    s.next_photo = if s.next_photo >= 700u32 { 11u32 } else { s.next_photo + 1u32 }
+    while s.photos.any({ p => p.id == s.next_photo }) { s.next_photo = if s.next_photo >= 700u32 { 11u32 } else { s.next_photo + 1u32 } }
+    s.next_photo
+}
 pub fn State.need(mut s: State, src: str, most: i64) {
     if src.is_empty() || s.photo(src) is .Some(_) { return }
     if s.photos.len() > 60 { s.gone.push(s.photos[0].id); let _ = s.photos.remove(0) ?? Photo { src: "", id: 0u32 } }
-    s.next_photo += 1u32
-    s.photos.push(Photo { src: src.clone(), id: s.next_photo })
+    let id = s.new_photo()
+    s.photos.push(Photo { src: src.clone(), id })
     s.call("picture", obj([("src", text(src)), ("w", num(most)), ("h", num(most)), ("project", jv(s.meta, "project"))]), "picture", src)
+}
+/// Asks for the emoji of a text in the sizes it may be shown in, each once.
+pub fn State.want_emoji(mut s: State, t: str, sizes: Vec<f32>) {
+    for e in emojis(t) { for z in sizes {
+        let name = emoji_name(e, z, s.k.px)
+        if s.emoji.any({ x => x.0 == name }) { continue }
+        let i = s.emoji_next
+        // When all places are taken, the oldest makes room, unless it was just asked for.
+        if i < s.emoji.len() { if s.now - s.emoji[i].1 < 10000 { return }; s.emoji[i] = (name.clone(), s.now) } else { s.emoji.push((name.clone(), s.now)) }
+        s.emoji_next = (i + 1) % 240
+        s.k.em[i] = emoji_tag(name)
+        s.g.k = s.k
+        s.call("picture", obj([("src", text(name))]), "emoji", "$i")
+    } }
+}
+/// Those in the lines that can be seen now.
+pub fn State.want_seen(mut s: State) {
+    let l: Vec<(str, f32)> = []
+    for p in s.pages { p.odd_words(p.scroll, p.h + 300.0, mut l) }
+    for p in s.papers { if p.odd { p.page.odd_words(0.0, 1000000.0, mut l) } }
+    for x in l { s.want_emoji(x.0, [x.1]) }
 }
 /// The same picture for the whole window, beside the small one.
 pub fn State.need_big(mut s: State, src: str) {
     if s.photo("big|$src") is .Some(_) { return }
-    s.next_photo += 1u32
-    s.photos.push(Photo { src: "big|$src", id: s.next_photo })
+    let id = s.new_photo()
+    s.photos.push(Photo { src: "big|$src", id })
     s.call("picture", obj([("src", text(src)), ("w", num(2400)), ("h", num(2400)), ("project", jv(s.meta, "project"))]), "picture", "big|$src")
 }
 /// The agent may have drawn a picture anew under the same name.
@@ -388,7 +439,7 @@ pub fn State.frame(mut s: State, d: std.json.Value, move bytes: Vec<u8>) {
     if js(d, "session") != s.id() { return }
     let of = js(d, "of")
     let (w, h) = (ji(d, "iw"), ji(d, "ih"))
-    let at = if s.photo("live:$of") is .Some(i) { i } else { s.next_photo += 1u32; s.photos.insert(0, Photo { src: "live:$of", id: s.next_photo }) ?? {}; 0 }
+    let at = if s.photo("live:$of") is .Some(i) { i } else { let id = s.new_photo(); s.photos.insert(0, Photo { src: "live:$of", id }) ?? {}; 0 }
     s.photos[at].w = w.to_f32(); s.photos[at].h = h.to_f32(); s.photos[at].state = 1u8
     if of == "page" { let l = s.li; s.lives[l].pw = jf(d, "width").to_f32(); s.lives[l].ph = jf(d, "height").to_f32() }
     s.pixels.push(Pixels { id: s.photos[at].id, w: w.to_u64(), h: h.to_u64(), bytes: move bytes })
@@ -411,7 +462,7 @@ pub fn State.hear(mut s: State, v: std.json.Value, move bytes: Vec<u8>) {
             let error = jv(v, "error")
             if error is .Null { let ok = jv(v, "ok"); s.answer(w.tag, w.arg, ok, move bytes) } else { s.failed(w.tag, w.arg, js(v, "error")) }
         }
-        "ghost" => { let d = jv(v, "data"); s.event(d) }
+        "ghost" => { let d = jv(v, "data"); if js(d, "kind") == "team" { let t = jv(d, "view"); s.team_came(t); return }; s.event(d); let (who, what) = (js(d, "session"), js(d, "kind")); s.calm = who != s.id() && (what == "text" || what == "reasoning" || what == "writing" || what == "output" || what == "running" || what == "entry") }
         "frame" => { let d = jv(v, "data"); s.frame(d, move bytes) }
         "terminal" => { let d = jv(v, "data"); s.term_data(d) }
         "update" => s.update = jv(v, "data")
@@ -468,6 +519,9 @@ fn State.answer(mut s: State, tag: str, arg: str, v: std.json.Value, move bytes:
             if jv(s.prefs, "sidebar") is .Bool { .. } { s.sidebar = jb(s.prefs, "sidebar") }
             let w = jf(s.prefs, "stage").to_f32()
             if w > 0.2 { s.stage_w = std.num.clamp(w, 0.28, 0.7) }
+            let w = jf(s.prefs, "team_panel").to_f32()
+            if w > 0.1 { s.panel = std.num.clamp(w, 0.2, 0.8) }
+            s.as_list = jb(s.prefs, "team_list")
             s.plan_open = jb(s.prefs, "plan_open")
             s.fill("amount", js(s.prefs, "amount"))
             if s.written("draft").is_empty() && !s.on() { s.write("draft", js(jv(s.prefs, "drafts"), "home")) }
@@ -493,6 +547,7 @@ fn State.answer(mut s: State, tag: str, arg: str, v: std.json.Value, move bytes:
             let on = ""
             for m in s.sessions { if jb(m, "running") { on = js(m, "id") } }
             s.visit(on)
+            s.load_teams("first")
         }
         "saved" => { put_in(mut s.boot, "has_key", v); if arg == "mcp" { s.want("mcp_status", "mcp_status", NIL) } }
         "update" => s.update = v.clone()
@@ -550,11 +605,12 @@ fn State.answer(mut s: State, tag: str, arg: str, v: std.json.Value, move bytes:
         "say" => s.say(arg, false)
         "add" => for p in paths(v) { s.add_file(p) }
         "shot" => { let src = v.as_str() ?? ""; if !src.is_empty() { s.shots.push(obj([("src", text(src)), ("path", if arg.is_empty() { NIL } else { text(arg) })])); s.need(src, 240) } }
+        "emoji" => s.pixels.push(Pixels { id: EMOJI_FROM + (std.num.parse_u64(arg) ?? 0).to_u32(), w: ji(v, "w").to_u64(), h: ji(v, "h").to_u64(), bytes: move bytes })
         "picture" => if s.photo(arg) is .Some(i) {
             s.photos[i].w = jf(v, "w").to_f32(); s.photos[i].h = jf(v, "h").to_f32(); s.photos[i].full_w = jf(v, "full_w").to_f32(); s.photos[i].full_h = jf(v, "full_h").to_f32(); s.photos[i].state = 1u8
             s.pixels.push(Pixels { id: s.photos[i].id, w: ji(v, "w").to_u64(), h: ji(v, "h").to_u64(), bytes: move bytes })
         }
-        "folder" => { let p = first_path(v); if !p.is_empty() { s.project = p.clone(); s.extras() } }
+        "folder" => { let p = first_path(v); if !p.is_empty() { s.project = p.clone(); s.extras(); if s.board { s.ask_place() } } }
         "folder_for" => { let p = first_path(v); if !p.is_empty() { s.act_with(arg, p) } }
         "files" => if arg == s.pop_query() { let l: Vec<Item> = []; for i in 0..v.len() { if v.at_view(i) is .Some(x) { let f = x.as_str() ?? ""; l.push(Item { name: f.clone(), act: "put:$f " }) } }; s.pop = move l; s.pick = 0 }
         "rewound" => {
@@ -584,6 +640,7 @@ fn State.answer(mut s: State, tag: str, arg: str, v: std.json.Value, move bytes:
         "disk_step" => s.disk_came(v)
         "code" => s.signing(arg, v)
         "poll" => s.polled(arg, v)
+        "teams" | "team" | "team_new" | "team_gone" | "team_added" | "team_made" | "team_dropped" | "team_task" | "team_place" => s.team_said(tag, arg, v)
         _ => { let _ = s.busy.remove(tag) }
     }
 }
@@ -693,7 +750,7 @@ fn State.event(mut s: State, e: std.json.Value) {
             if row is .Some(n) { put_in(mut s.sessions[n], "running", flag(false)); put_in(mut s.sessions[n], "waiting", flag(false)) }
             s.kept_closed = false
             if s.toast.starts_with("Press Esc again") { s.toast = "" }
-            s.refresh()
+            if s.crew.mate_at(id) is .None { s.refresh() }
             if here { s.stale = 2u8; s.look_again(); s.freshen() }
         }
         _ => {}

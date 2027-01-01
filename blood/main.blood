@@ -10,6 +10,7 @@ fn draw(_id: Win, s: State, mut v: ui.View<Msg>) {
         v.row("window", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: if s.side_w() > 0.0 { 0.0 } else { s.rim() }, top: s.rim(), right: s.rim(), bottom: s.rim() } }) { v =>
             shortcuts(s, mut v)
             if s.side_w() > 0.0 { sidebar(s, mut v) }
+            if s.board { if !s.paneled() || s.w >= 1000.0 { board(s, mut v) }; if s.paneled() { panel(s, mut v) }; return }
             if s.stage.is_empty() || s.w >= 1000.0 { chat(s, mut v) }
             if !s.stage.is_empty() { stage(s, mut v) }
         }
@@ -40,6 +41,7 @@ fn draw(_id: Win, s: State, mut v: ui.View<Msg>) {
                 }
             }
         }
+        if s.dropping { drop_here(s, mut v) }
         if !s.toast.is_empty() {
             let layer = v.style(ui.Style { overlay: true, blocks_input: false })
             v.col("toast", ui.Box { style: layer, w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 96.0 } }) { v =>
@@ -52,7 +54,7 @@ fn draw(_id: Win, s: State, mut v: ui.View<Msg>) {
 
 fn shortcuts(s: State, mut v: ui.View<Msg>) {
     let ctrl = ui.Mods { cmd: true }
-    for p in [(0x6Bu32, "palette"), (0x2Cu32, "settings"), (0x6Eu32, "new"), (0x62u32, "sidebar"), (0x6Au32, "stage_toggle"), (0x3Du32, "larger"), (0x2Bu32, "larger"), (0x2Du32, "smaller"), (0x30u32, "normal"), (0x76u32, "paste")] { v.key(.Char { ch: p.0 }, ctrl, .Do(p.1.clone())) }
+    for p in [(0x6Bu32, "palette"), (0x2Cu32, "settings"), (0x6Eu32, "new"), (0x62u32, "sidebar"), (0x6Au32, "stage_toggle"), (0x74u32, "teams"), (0x3Du32, "larger"), (0x2Bu32, "larger"), (0x2Du32, "smaller"), (0x30u32, "normal"), (0x76u32, "paste")] { v.key(.Char { ch: p.0 }, ctrl, .Do(p.1.clone())) }
     v.key(.Char { ch: 0x76u32 }, ui.Mods { cmd: true, shift: true }, .Do("paste_picture"))
     let marked = false
     for p in s.pages { if p.from is .Some(_) { marked = true } }
@@ -63,7 +65,7 @@ fn shortcuts(s: State, mut v: ui.View<Msg>) {
 fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .Do(what) => act(mut s, what, mut cmds)
-        .Menu { name, at } => { s.menu = if s.menu == name { "" } else { name.clone() }; s.menu_at = at; if name == "model" || name == "default_model" { s.fill("find_model", ""); s.focus = "find_model" }; if name == "sleep" { s.focus = "goal" } }
+        .Menu { name, at } => { s.menu = if s.menu == name { "" } else { name.clone() }; s.menu_at = at; if name == "model" || name == "default_model" || name.starts_with("team_model") { s.fill("find_model", ""); s.focus = "find_model" }; if name == "sleep" { s.focus = "goal" } }
         .Field { name, change } => {
             if s.field_at(name) is .None { s.fill(name, "") }
             if s.field_at(name) is .Some(i) { let _ = s.inputs[i].f.apply_change(change) }
@@ -74,6 +76,8 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.edited(name)
             if name == "draft" { s.recall = -1; s.look_up(); let id = s.id(); let t = s.written("draft"); s.keep_draft(id, t) }
         }
+        .Into(id) => cmds.focus(id)
+        .Pen { name, id, what, x, y, w, h, clicks } => { s.pen(name, what, x, y, w, h, clicks); if what == 1u8 { cmds.focus(id) } }
         .Wheel { page, dy, h } => { s.fit(page, h); s.pages[page].move_by(dy, page == CHAT); if page == CHAT && s.pages[CHAT].scroll < 800.0 { s.older() } }
         .Press { page, x, y, h, clicks } => {
             s.fit(page, h)
@@ -102,13 +106,13 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             } else if s.pages[page].from is .Some(a) && a == s.pages[page].to { s.pages[page].from = .None }
         }
         .Leave(page) => { s.pages[page].over = 1_000_000; s.pages[page].hot = false }
-        .Size { what, x, ends } => if what == "stage" { s.stage_w = std.num.clamp(1.0 - (x - s.from_x()) / std.num.max(s.both_w(), 1.0), 0.28, 0.7); s.again(); if ends { s.keep("stage", real(s.stage_w.to_f64())) } }
+        .Size { what, x, ends } => if what == "panel" { s.panel = std.num.clamp(1.0 - (x - s.from_x()) / std.num.max(s.both_w(), 1.0), 0.2, 0.8); s.again(); if ends { s.keep("team_panel", real(s.panel.to_f64())) } } else if what == "stage" { s.stage_w = std.num.clamp(1.0 - (x - s.from_x()) / std.num.max(s.both_w(), 1.0), 0.28, 0.7); s.again(); if ends { s.keep("stage", real(s.stage_w.to_f64())) } }
         .Hand(e) => { let v = std.json.Value.parse(e) ?? NIL; s.tell("browser_input", obj([("id", text(s.id())), ("event", v)])) }
         .Key { key, mods } => s.term_key(key, mods)
         .Typed(t) => s.term_type(t)
         .Fresh => {}
     }
-    if !s.focus.is_empty() { let id = s.focus_id(s.focus); cmds.focus(id); s.focus = "" }
+    if !s.focus.is_empty() && s.wrote == 0 { let id = s.focus_id(s.focus); cmds.focus(id); s.focus = "" }
 }
 
 /// What is on the clipboard as text.
@@ -125,7 +129,10 @@ fn wide(host: u64, c: u32, face: u8) -> f32 needs { ui.WindowHost } {
     let t = std.text.from_scalar(c).repeat(32)
     let o: Vec<f32> = [0.0]
     let n = ui.WindowHost.field_offsets(host, std.bytes.of_str(t).view_of(), 50.0, face.to_u64(), [t.len()], mut o.view_of_mut())
-    if n == 0 { 50.0 } else { o[0] / 16.0 }
+    if n > 0 { return o[0] / 16.0 }
+    // It doesn't take letters that run from right to left. This one does.
+    let w = ui.engine.HostText { handle: host }.line(ui.Font.sized(50.0, face), std.bytes.of_str(t), 0u32, t.len().to_u32()).w
+    if w > 0.0 { w / 16.0 } else { 50.0 }
 }
 fn measure(mut s: State, host: u64) needs { ui.WindowHost } {
     if s.g.each.is_empty() {
@@ -134,9 +141,9 @@ fn measure(mut s: State, host: u64) needs { ui.WindowHost } {
     for c in move std.mem.take(mut s.g.ask) { let l: Vec<f32> = []; for i in 0..5 { l.push(wide(host, c, slot_at(i))) }; s.g.more.insert(c, move l) }
 }
 
-pub fn main() -> u8 { provide { std.sys.Host, ui.WindowHost } { run() } }
+pub fn main() -> u8 { provide { std.sys.Host, ui.WindowHost, Drops } { run() } }
 
-fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+fn run() -> u8 needs { ui.WindowHost, Drops, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     // Everything stands beside the program, unless a test says otherwise.
     let here = std.sys.Env.var("GHOST_UI") ?? folder()
     let engine = std.sys.Env.var("GHOST_BRIDGE") ?? "$here\\ghost-bridge.exe"
@@ -151,16 +158,36 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Process, 
     if child is .None { s.trouble = "$engine is missing." } else { s.start() }
     let rest = std.bytes.Bytes.new()
     let second: i64 = 0
-    let ready = false
+    let last: i64 = 0
+    let (ready, drops, tried, tries, glass): (bool, bool, u64, u64, bool) = (false, false, 0, 0, false)
     while r.next(mut s, { s, mut sh => sh.window_with(.Main, "Ghost", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 1200.0, h: 780.0 }, initial_origin: .None, min: .Some(ui.Size { w: 520.0, h: 420.0 }), toolbar: .None, close: .Ask, visible: true }, theme: if s.k.theme == 2 { .Light } else { .Dark } }); sh.on_close(.Do("quit")) }, draw, on) {
         let fresh = false
+        if s.wrote > 0 { s.wrote -= 1 }
         s.now = std.time.wall_ns() / 1000000
         let host = r.window_handle(.Main)
         if r.window(.Main) is .Some(info) {
             if info.w != s.w || info.h != s.h { s.w = info.w; s.h = info.h; s.again(); fresh = true }
+            if info.scale > 0.0 && info.scale != s.k.px { s.k.px = info.scale; s.g.k = s.k; s.again(); fresh = true }
             // Notices are taken back as soon as somebody looks.
             if info.focused != s.looked { s.looked = info.focused; if info.focused && s.ready { s.tell("focused", NIL) } }
             if !ready && s.ready { ready = true; s.again(); s.focus = "draft"; fresh = true }
+        }
+        if !drops && tries < 50 { tries += 1; drops = Drops.start() == 1 }
+        // A test can't move the real pointer, so it says here what would be dropped.
+        let trial = std.sys.Env.var("GHOST_DROPPED") ?? ""
+        let over = Drops.over() == 1 || trial == "over"
+        if over != s.dropping { s.dropping = over; fresh = true }
+        let got = dropped()
+        if got.is_empty() && trial.len() > 4 && s.ready && tried < 8 { tried += 1; if tried == 8 { got = trial.clone() } }
+        if !got.is_empty() { s.drop(got); fresh = true }
+        // Windows blurs what is behind the window, and the see-through colours lie on that.
+        if (s.k.theme == 3) != glass {
+            glass = s.k.theme == 3
+            let knobs = ui.GlassKnobs { glass_opacity: if glass { 1.0 } else { 0.0 }, frost_opacity: 0.0, tint_alpha: 0.0, corner_radius: 0.0, tint_rgb: 0u32, style: .Regular, appearance: .Dark }
+            s.k.solid = ui.WindowHost.set_glass(host, [knobs]) == 0
+            s.g.k = s.k
+            s.again()
+            fresh = true
         }
         // What the engine has said since the last look.
         if move std.mem.replace(mut child, .None) is .Some(c) {
@@ -176,10 +203,12 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Process, 
         if s.stale > 0 || s.pane_stale || s.g.ask.len() > 0 {
             s.pages[CHAT].h = s.space(CHAT)
             if s.g.each.is_empty() || s.g.ask.len() > 0 { let more = !s.g.each.is_empty(); measure(mut s, host); if more { s.again() } }
-            if s.stale > 0 { s.lay_chat(); s.lay_card(); if s.pages[CHAT].scroll < 800.0 { s.older() } }
+            if s.stale > 0 && s.board && s.mate() is .None { s.stale = 0u8 } else if s.stale > 0 { s.lay_chat(); s.lay_card(); if s.pages[CHAT].scroll < 800.0 { s.older() } }
             if s.pane_stale { s.lay_pane() }
             fresh = true
         }
+        if s.ready && s.measure_papers(host) { fresh = true }
+        if fresh { s.want_seen() }
         for n in [CHAT, PANE] { let h = s.space(n); if h != s.pages[n].h { s.pages[n].h = h; s.pages[n].settle(); fresh = true } }
         s.beat()
         // A test gives a picture of its own, so nobody's clipboard is read.
@@ -192,13 +221,23 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Process, 
         }
         if s.prefs_at > 0 && s.now >= s.prefs_at { s.prefs_at = 0; s.call("save_prefs", obj([("prefs", s.prefs.clone())]), "quiet", "") }
         if !s.toast.is_empty() && s.now > s.toast_until { s.toast = ""; fresh = true }
-        let lively = s.live().running || s.live().jobs.len() > 0 || js(s.update, "doing").len() > 0
+        // Messages over the map move with every picture.
+        if s.sparks.len() > 0 { s.sparks.retain({ p => s.now - p.at < FLIGHT }); fresh = true }
+        let team_on = s.board && s.crew.state == "working"
+        let lively = team_on || s.live().running || s.live().jobs.len() > 0 || js(s.update, "doing").len() > 0
         if lively && s.now / 1000 != second { second = s.now / 1000; if s.live().running { s.stale = std.num.max(s.stale, 1u8) }; fresh = true }
         if !s.focus.is_empty() { fresh = true }
         if fresh { let _ = r.send(mut s, .Main, .Fresh, on) }
-        r.set_idle_wait_ms(if s.live().running || s.waits_len() > 0 || s.term_on && s.stage == "terminal" || s.stage == "browser" || s.stage == "screen" { 33 } else { 200 })
+        // What moves on the map asks for the next picture at once. Sixty a second are enough, and a key or the pointer ends the wait.
+        if s.board {
+            let spent = std.time.wall_ns() / 1000000 - last
+            if spent >= 0 && spent < 16 { ui.WindowHost.wait((16 - spent).to_u64()) }
+            last = std.time.wall_ns() / 1000000
+        }
+        r.set_idle_wait_ms(if s.wrote > 0 { 5 } else if s.sparks.len() > 0 { 12 } else if team_on || s.live().running || s.waits_len() > 0 || s.term_on && s.stage == "terminal" || s.stage == "browser" || s.stage == "screen" { 33 } else { 200 })
     }
     if move child is .Some(c) { finish(move c) }
+    Drops.end()
     0
 }
 
@@ -256,9 +295,12 @@ fn listen(mut c: std.sys.IoChild, mut rest: std.bytes.Bytes, mut s: State) -> (b
         let n = ji(v, "bytes").to_u64()
         // The pixels follow their line. They may not be here yet.
         if end + 1 + n > all.len() { break }
+        // Names and titles can have emoji too. They are asked for before they are seen.
+        if end - from < 300000 && all[from..end].any({ b => b == 0xF0 || b == 0xEF }) { let t = std.text.from_utf8_lossy(all[from..end]); let k = s.k; s.want_emoji(t, [k.small(), k.ui()]) }
+        s.calm = false
         s.hear(v, all[end + 1..end + 1 + n].to_vec())
         from = end + 1 + n
-        heard = true
+        if !s.calm { heard = true }
     }
     if from > 0 { rest.consume(from) }
     (heard, over)

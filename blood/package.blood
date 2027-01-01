@@ -2,6 +2,11 @@ Package {
     name: "ghost_ui"
     version: "0.1.0"
     entry: "ghost_ui.main"
+    // Files that are dropped on the window, which the library doesn't take.
+    ffi: .Some { value: Ffi {
+        symbols: ["ghost_drop_start", "ghost_drop_end", "ghost_drop_over", "ghost_drop_take"]
+        windows: Link { c_sources: ["win/drop.c"], c_flags: ["-std=c23", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS"], libs: ["ole32", "shell32", "user32", "uuid"] }
+    } }
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
         Dep { name: "ui.authority", source: .Blood },

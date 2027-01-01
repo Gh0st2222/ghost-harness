@@ -48,6 +48,28 @@ pub fn State.lay_chat(mut s: State) {
     s.g = move g
 }
 
+/// Nicer quotes around the name of a task.
+fn quoted(t: str) -> str { let n = t.find(" \"") ?? t.len(); if n + 2 > t.len() { return t.clone() }; "${t[0..n]} “${t[n + 2..t.len()].strip_suffix("\"") ?? t[n + 2..t.len()].clone()}”" }
+
+/// What a member of a team was told: its task, what others wrote, what you changed. Each is one line.
+fn from_team(t: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for l in t.lines() {
+        let l = l.trim().clone()
+        if l.starts_with("Your task is #") { out.push(("flag", "Task ${l[13..l.len()]}")); break }
+        if l.starts_with("The user's goal for the team") { out.push(("flag", "Your goal for the team")); break }
+        if l.starts_with("Every task on the board is done") { out.push(("flag", "All tasks are done, so the whole is checked against your goal")); break }
+        if l.starts_with("The user changed the goal") { out.push(("flag", "You changed the goal")); break }
+        if l.starts_with("The user ") { let n = l.find(". ") ?? l.len(); out.push(("person", "You ${l[9..n]}".replace("You had", "You had").replace(" wants ", " want ").replace(" they say ", " you say ").replace("their ", "your "))); continue }
+        if l.starts_with("Your task #") && l.contains("still open") { out.push(("check", "Ghost reminded it that ${l[10..l.find(" is ") ?? l.len()]} is still open")); continue }
+        if l.contains(" Go on with your task #") || l.contains("This is the board now") { out.push(("reload", "It went on where it stopped")); break }
+        if l.starts_with("#") && l.contains("\" is ready for your check.") { let n = l.find(" is ready for your check.") ?? l.len(); out.push(("check", "${quoted(l[0..n].clone())} was handed in")); break }
+        if l.starts_with("#") && l.contains("\" is stuck.") { let n = l.find(" is stuck.") ?? l.len(); out.push(("question", "${quoted(l[0..n].clone())} is stuck")); break }
+        if l.contains(" writes to you: ") || l.contains(" writes to everybody: ") { out.push(("comment", l.replace(" writes to you: ", ": ").replace(" writes to everybody: ", " to everybody: "))); continue }
+    }
+    move out
+}
+
 fn sends_on(t: str) -> bool { t.contains("The user is asleep") || t.starts_with("<ghost>\nThe app ") || t.starts_with("<ghost>\nThe update ") }
 
 /// A line for what Ghost told the model by itself.
@@ -89,8 +111,9 @@ fn lay_turn(s: State, mut g: Widths, mut p: Pen, from: u64, to: u64, last: bool)
         match js(e, "type") {
             "user" => if jb(e, "auto") {
                 lay_steps(s, mut g, mut p, mut group, true)
-                let (sign, t) = said(js(e, "text"))
-                p.note(mut g, k, sign, t, .Faint)
+                let heard = if s.teamed() { from_team(js(e, "text")) } else { [] }
+                for n in heard { p.note(mut g, k, n.0, n.1, if n.0 == "flag" { .Text } else { .Soft }) }
+                if heard.is_empty() { let (sign, t) = said(js(e, "text")); p.note(mut g, k, sign, t, .Faint) }
                 p.gap(4.0)
             } else {
                 p.gap(if p.out.is_empty() && from == 0 { 8.0 } else { 26.0 })
@@ -386,7 +409,7 @@ fn lay_step(s: State, mut g: Widths, mut p: Pen, d: Done) {
     if jn(v, "errors") > 0 { notes.push((many(jn(v, "errors"), "new error", "new errors"), .Danger, "")) }
     if jb(v, "refused") { notes.push((if jb(v, "absent") { "needed you" } else { "you refused" }, .Danger, "")) }
     else if jb(v, "skipped") { notes.push(("skipped", .Faint, "")) }
-    else if bad { notes.push((if name == "shell" && !(jv(v, "exit") is .Null) { "exit code ${ji(v, "exit")}" } else { "failed" }, .Danger, "")) }
+    else if bad && name != "team" { notes.push((if name == "shell" && !(jv(v, "exit") is .Null) { "exit code ${ji(v, "exit")}" } else { "failed" }, .Danger, "")) }
     let bg = any(v, "background")
     if !bg.is_empty() && bg != "false" {
         let job = NIL

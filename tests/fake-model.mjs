@@ -81,6 +81,10 @@ const scenarios = {
     { calls: [call('shell', { command: '1..14 | ForEach-Object { "line $_ of the build"; Start-Sleep -Milliseconds 160 }', about: 'Build the project' }), call('read', { path: 'missing.txt' })] },
     { say: 'I went through everything.\n\n1. The first thing\n2. The second thing, with `inline code` and a [link](https://example.com)\n\n> A quoted line\n\n## What is next\n\n- One\n- Two' },
   ],
+  // Emoji, and text that runs from right to left.
+  letters: [
+    { say: 'Done! 🎉 All **4 tests** pass ✅, with one warning ⚠️.\n\n## הנה מה ששיניתי 🛠️\n\nהוספתי את הקובץ `clock.ps1` ובדקתי אותו. הוא מציג את השעה הנכונה, גם ב-Windows 11, והבדיקות עוברות עכשיו בלי שגיאות.\n\n- דבר ראשון: התיקון\n- דבר שני, עם [קישור](https://example.com)\n\n> السلام عليكم، هذا نص عربي طويل مع كلمات English في الوسط.\n\n| שם | Status |\n|---|---|\n| שעון | ✅ done |\n| tide | ❌ failed |' },
+  ],
   window: [
     { calls: [call('screen', { action: 'apps' })] },
     { calls: [call('screen', { action: 'launch', on_screen: true, app: process.env.GHOST_TARGET ?? 'no-test-window-given', args: `"${process.env.GHOST_TARGET}.log"` })] },

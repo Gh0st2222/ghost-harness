@@ -15,7 +15,7 @@ pub fn field(s: State, mut v: ui.View<Msg>, key: str, name: str, hint: str, w: u
 /// Where a field stands in the window, so the cursor can go there.
 pub fn State.focus_id(s: State, name: str) -> ui.Id {
     let path = match name {
-        "draft" => if s.on() { "window main dock box area draft" } else { "window main home mid in dock box area draft" }
+        "draft" => if s.on() { "window main dock box area see lines it text" } else { "window main home mid in dock box area see lines it text" }
         "note" => "window main dock ask acts note"
         "rename" => "window side list rename"
         "find" => "window side acts find"
@@ -25,9 +25,11 @@ pub fn State.focus_id(s: State, name: str) -> ui.Id {
         "term" => "window stage sheet page"
         "find_file" => "window stage find find_file"
         "comment" => "window stage comment r comment"
-        "message" => "window stage git write area"
+        "message" => "window stage git write area see lines it text"
         "filter" => "window stage tools filter"
         "address" => "window stage nav address"
+        "team_goal" => "window board form mid in goal area see lines it text"
+        "task_title" => "window main page n f"
         "pull_title" => "window stage hub pull_title"
         _ => name
     }
@@ -69,10 +71,22 @@ pub fn sidebar(s: State, mut v: ui.View<Msg>) {
             sign(mut v, k, "h", "side", false, "sidebar")
         }
         v.col("acts", ui.Box { pad: ui.Insets.xy(8.0, 2.0), gap: 4.0 }) { v =>
+            let teams = s.board || s.full
+            let st = framed_as(mut v, k, .Raise, .Line, .Button)
+            v.row("which", ui.Box { style: st, h: .Fixed(32.0), pad: ui.Insets.all(2.0), gap: 2.0 }) { v => for x in [("off", "Sessions", !teams), ("on", "Teams", teams)] {
+                let st = live_as(mut v, k, x.2, .Button)
+                v.row(x.0, ui.Box { style: st, h: .Fill, align: .Center, justify: .Center, gap: 6.0 }) { v =>
+                    v.on_click(.Do(if x.2 { "" } else { "teams:${x.0}" }))
+                    word(mut v, k, "t", x.1, .Ui, k.small() + 0.5, if x.2 { .Text } else { .Soft })
+                    if x.0 == "on" && !x.2 { let (ask, work) = (s.teams.any({ t => js(t, "state") == "asking" || jb(t, "asks") }), s.teams.any({ t => js(t, "state") == "working" })); if ask || work { dot(mut v, k, "d", if ask { .Warn } else { .Light }) } }
+                }
+                v.cursor(.Pointer)
+            } }
+            if teams { row(mut v, k, "new", "plus", "New team", "", s.board && s.crew.id.is_empty(), "team_new"); return }
             row(mut v, k, "new", "plus", "New session", "Ctrl N", !s.on(), "new")
             if s.sessions.len() > 5 { field(s, mut v, "find", "find", "Find a session", .Fill, "") }
         }
-        v.scroll("list", ui.Box { h: .Fill, pad: ui.Insets { left: 8.0, right: 8.0, bottom: 8.0 } }) { v => sessions(s, mut v) }
+        v.scroll("list", ui.Box { h: .Fill, pad: ui.Insets { left: 8.0, right: 8.0, bottom: 8.0 } }) { v => if s.board || s.full { team_rows(s, mut v) } else { sessions(s, mut v) } }
         v.col("low", ui.Box { pad: ui.Insets.all(8.0), gap: 2.0 }) { v =>
             for i in 0..s.uploads.len() {
                 let u = s.uploads[i]
@@ -182,6 +196,7 @@ pub fn top(s: State, mut v: ui.View<Msg>) {
     let k = s.k
     v.row("head", ui.Box { h: .Fixed(HEAD), align: .Center, gap: 8.0, pad: ui.Insets { left: if s.side_w() > 0.0 { 20.0 } else { 9.0 }, right: 9.0 } }) { v =>
         if s.side_w() == 0.0 { sign(mut v, k, "side", "side", false, "sidebar"); sign(mut v, k, "new", "plus", false, "new") }
+        if s.teamed() { press(mut v, k, "team", "left", "Team", .Plain, true, .Do("team_back")) }
         let room = s.chat_w() - 260.0
         if s.on() {
             word(mut v, k, "t", s.g.cut(js(s.meta, "title"), .UiBold, k.ui(), std.num.max(room * 0.65, 80.0)), .UiBold, k.ui(), .Text)
@@ -207,15 +222,20 @@ pub fn chat(s: State, mut v: ui.View<Msg>) {
     v.col("main", ui.Box { style: st, w: .Fixed(s.chat_w()), h: .Fill, align: .Center }) { v =>
         top(s, mut v)
         if !s.on() { home(s, mut v); return }
-        v.stack("talk", ui.Box { h: .Fill }) { v =>
-            // The bar stands beside the text, not on it.
-            v.col("in", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 20.0 } }) { v => paper(s, mut v, CHAT, "chat", s.column() + 20.0, s.pages[CHAT].h) }
-            if !s.pages[CHAT].follow && s.pages[CHAT].most() - s.pages[CHAT].scroll > 400.0 {
-                v.col("newest", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 8.0 } }) { v => press(mut v, k, "b", "down", "Newest", .Plain, true, .Do("down")) }
-            }
-        }
-        v.col("dock", ui.Box { w: .Fixed(s.column()), gap: 8.0, pad: ui.Insets { bottom: 14.0 } }) { v => dock(s, mut v) }
+        talk(s, mut v)
     }
+}
+/// The conversation and the message box below it.
+pub fn talk(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    v.stack("talk", ui.Box { h: .Fill }) { v =>
+        // The bar stands beside the text, not on it.
+        v.col("in", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 20.0 } }) { v => paper(s, mut v, CHAT, "chat", s.column() + 20.0, s.pages[CHAT].h) }
+        if !s.pages[CHAT].follow && s.pages[CHAT].most() - s.pages[CHAT].scroll > 400.0 {
+            v.col("newest", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 8.0 } }) { v => press(mut v, k, "b", "down", "Newest", .Plain, true, .Do("down")) }
+        }
+    }
+    v.col("dock", ui.Box { w: .Fixed(s.column()), gap: 8.0, pad: ui.Insets { bottom: 14.0 } }) { v => dock(s, mut v) }
 }
 
 fn home(s: State, mut v: ui.View<Msg>) {

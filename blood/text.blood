@@ -3,7 +3,9 @@ namespace ghost_ui
 
 /// A piece of a line. With `act` it can be clicked. `kind` says whether the text is words, the name of an icon, the source of a picture, a button, or words that are not copied.
 @derive(Copy, Eq) pub enum Part { Words, Icon, Picture, Button, Mute, Block }
-pub struct Seg { pub x: f32, pub text: str, pub face: Face = .Prose, pub size: f32 = 14.0, pub ink: Ink = .Text, pub act: str = "", pub bg: Ink = .Clear, pub kind: Part = .Words, pub w: f32 = 0.0, pub h: f32 = 0.0, pub rgb: u32 = 0u32 }
+pub struct Seg { pub x: f32, pub text: str, pub face: Face = .Prose, pub size: f32 = 14.0, pub ink: Ink = .Text, pub act: str = "", pub bg: Ink = .Clear, pub kind: Part = .Words, pub w: f32 = 0.0, pub h: f32 = 0.0, pub rgb: u32 = 0u32
+    /// Reads from right to left. The text stays as it was written, and is turned when it is drawn.
+    pub turned: bool = false }
 
 /// How a line joins the one before when it is copied.
 @derive(Copy, Eq) pub enum Join { Line, Space, Nothing, Skip }
@@ -26,32 +28,39 @@ pub fn Widths.of(g: Widths, c: u32, face: Face, size: f32) -> f32 {
     let at = place_of(slot(g.k, face))
     if g.each.len() <= at { return size * 0.55 }
     if c < 128 { return g.each[at][c.to_u64()] * size / 100.0 }
+    if silent(c) { return 0.0 }
     if g.more.get_view(c) is .Some(w) { w[at] * size / 100.0 } else { size * if c > 0x2E80 { 1.0 } else { 0.55 } }
 }
 
 /// Notes the letters nobody has measured.
 pub fn Widths.learn(mut g: Widths, s: str) {
-    let i: u64 = 0
+    let (i, back): (u64, bool) = (0, false)
     while i < s.len() {
         if s.byte(i) < 0x80 { i += 1; continue }
-        let (c, n) = scalar(s, i)
+        let (c, n, e) = unit(s, i)
+        if e { i += n; continue }
+        if !back && class(c) == 1u8 { back = true }
         if !g.more.contains(c) && !g.ask.contains(c) { g.ask.push(c) }
         i += n
     }
+    // Arabic letters have another width where they are joined.
+    if back { let t = seen(s, true); let j: u64 = 0; while j < t.len() { let (c, n) = scalar(t, j); if c >= 0xFB50 && !g.more.contains(c) && !g.ask.contains(c) { g.ask.push(c) }; j += n } }
 }
 
 pub fn Widths.text(g: Widths, s: str, face: Face, size: f32) -> f32 {
     let (sum, i): (f32, u64) = (0.0, 0)
-    while i < s.len() { let (c, n) = scalar(s, i); sum += g.of(c, face, size); i += n }
+    while i < s.len() { let (c, n, e) = unit(s, i); sum += if e { size * EMOJI } else { g.of(c, face, size) }; i += n }
     sum
 }
+/// How wide a piece of a line is.
+pub fn Widths.seg(g: Widths, s: Seg) -> f32 { if s.turned { g.text(seen(s.text, true), s.face, s.size) } else { g.text(s.text, s.face, s.size) } }
 
 /// The byte of `s` nearest to `x`, always between two letters.
 pub fn Widths.at(g: Widths, s: str, face: Face, size: f32, x: f32) -> u64 {
     let (sum, i): (f32, u64) = (0.0, 0)
     while i < s.len() {
-        let (c, n) = scalar(s, i)
-        let step = g.of(c, face, size)
+        let (c, n, e) = unit(s, i)
+        let step = if e { size * EMOJI } else { g.of(c, face, size) }
         if x < sum + step / 2.0 { return i }
         sum += step
         i += n
@@ -59,12 +68,25 @@ pub fn Widths.at(g: Widths, s: str, face: Face, size: f32, x: f32) -> u64 {
     s.len()
 }
 
+/// The same in two lines, broken between words.
+pub fn Widths.two(g: Widths, s: str, face: Face, size: f32, w: f32) -> (str, str) {
+    if g.text(s, face, size) <= w { return (s.clone(), "") }
+    let first = ""
+    for p in s.split(" ") {
+        let more = if first.is_empty() { p.clone() } else { "$first $p" }
+        if g.text(more, face, size) > w { break }
+        first = more
+    }
+    if first.is_empty() { return (g.cut(s, face, size, w), "") }
+    let rest = s[first.len()..s.len()].trim().clone()
+    (first, g.cut(rest, face, size, w))
+}
 /// At most as much as fits into `w`, with dots where the rest is missing.
 pub fn Widths.cut(g: Widths, s: str, face: Face, size: f32, w: f32) -> str {
     let one = s[0..s.find("\n") ?? s.len()].clone()
     if g.text(one, face, size) <= w { return one }
     let (sum, i): (f32, u64) = (g.of(0x2026u32, face, size), 0)
-    while i < one.len() { let (c, n) = scalar(one, i); sum += g.of(c, face, size); if sum > w { break }; i += n }
+    while i < one.len() { let (c, n, e) = unit(one, i); sum += if e { size * EMOJI } else { g.of(c, face, size) }; if sum > w { break }; i += n }
     let out = one[0..std.num.min(i, one.len())].trim_end().clone()
     out.push("…")
     move out
@@ -98,7 +120,7 @@ pub fn flow(parts: Vec<Span>, mut g: Widths, x: f32, w: f32) -> Vec<Vec<Seg>> {
             // A word longer than the line is cut where the line ends.
             if wide > w {
                 to = from + g.at(p.text[from..to], p.face, p.size, w - at - 4.0)
-                if to == from { let (_c, n) = scalar(p.text, from); to = from + n }
+                if to == from { let (_c, n, _e) = unit(p.text, from); to = from + n }
                 wide = g.text(p.text[from..to], p.face, p.size)
             }
             let n = line.len()
@@ -109,6 +131,13 @@ pub fn flow(parts: Vec<Span>, mut g: Widths, x: f32, w: f32) -> Vec<Vec<Seg>> {
         }
     }
     out.push(move line)
+    // Code always begins at the left.
+    if parts.any({ p => special(p.text).1 }) {
+        let all = ""
+        for p in parts { all.push(p.text) }
+        let back = parts[0].face != .Mono && backward(all)
+        for l in mut out { arrange(mut l, g, x, w, back) }
+    }
     move out
 }
 
@@ -330,7 +359,11 @@ pub fn Pen.markdown(mut p: Pen, mut g: Widths, text: str, size: f32) {
             let left = deep + if n > 2 { 24.0 } else { 18.0 }
             p.write(mut g, spans(body, size, .Text, .Prose), left, p.w - left, lead, .Clear, 0.0, 0.0)
             g.learn("•▢✓")
-            if from < p.out.len() { p.out[from].segs.insert(0, Seg { x: deep + if n > 2 { 0.0 } else { 4.0 }, text: if !task.is_empty() { move task } else if n > 2 { t[0..n - 1].clone() } else { "•" }, size, ink: if n > 2 { .Faint } else { .Light } }) ?? {} }
+            let sign: str = if !task.is_empty() { move task } else if n > 2 { t[0..n - 1].trim().clone() } else { "•" }
+            let x = deep + if n > 2 { 0.0 } else { 4.0 }
+            // A list that runs from right to left has its marks at the right.
+            if backward(body) { for m in from..p.out.len() { for s in mut p.out[m].segs { s.x -= left } }; x = p.w - x - g.text(sign, .Prose, size) }
+            if from < p.out.len() { p.out[from].segs.insert(0, Seg { x, text: move sign, size, ink: if n > 2 { .Faint } else { .Light } }) ?? {} }
             p.gap(2.0)
             continue
         }
@@ -431,26 +464,51 @@ pub fn Page.line_at(p: Page, y: f32) -> u64 {
 pub fn Page.spot(p: Page, g: Widths, x: f32, y: f32) -> Spot {
     if p.lines.is_empty() { return Spot {} }
     let i = p.line_at(y + p.scroll)
-    let at: u64 = 0
-    for s in p.lines[i].segs {
+    Spot { line: i, at: p.lines[i].byte_at(g, x) }
+}
+/// The place in the text of a line that is nearest to `x`.
+pub fn Line.byte_at(l: Line, g: Widths, x: f32) -> u64 {
+    let (at, best, off): (u64, u64, f32) = (0, 0, 1000000.0)
+    for s in l.segs {
         if s.kind != .Words { continue }
-        if x < s.x { return Spot { line: i, at } }
-        let n = g.at(s.text, s.face, s.size, x - s.x)
-        at += n
-        if n < s.text.len() { return Spot { line: i, at } }
+        let w = g.seg(s)
+        let away = if x < s.x { s.x - x } else if x > s.x + w { x - s.x - w } else { 0.0 }
+        // Of two that touch there, the first one has it.
+        if away < off {
+            off = away
+            best = at + if s.turned { g.at(s.text, s.face, s.size, (s.x + w - x) * g.text(s.text, s.face, s.size) / std.num.max(w, 1.0)) } else { g.at(s.text, s.face, s.size, x - s.x) }
+        }
+        at += s.text.len()
     }
-    Spot { line: i, at }
+    best
 }
 pub fn x_of(g: Widths, l: Line, at: u64) -> f32 {
     let (left, x): (u64, f32) = (at, 0.0)
     for s in l.segs {
         if s.kind != .Words { continue }
         let n = std.num.min(left, s.text.len())
-        x = s.x + g.text(s.text[0..n], s.face, s.size)
+        x = s.inside(g, n)
         if left <= s.text.len() { return x }
         left = left - n
     }
     x
+}
+/// Where the first `n` bytes of a piece end.
+pub fn Seg.inside(s: Seg, g: Widths, n: u64) -> f32 {
+    let t = g.text(s.text[0..n], s.face, s.size)
+    if s.turned { let w = g.seg(s); s.x + w - t * w / std.num.max(g.text(s.text, s.face, s.size), 1.0) } else { s.x + t }
+}
+/// What is marked in a line between two bytes: from where, and how wide. Where a line runs both ways, that can be several pieces.
+pub fn Line.bands(l: Line, g: Widths, from: u64, to: u64) -> Vec<(f32, f32)> {
+    if !l.segs.any({ s => s.turned }) { let a = x_of(g, l, from); return [(a, x_of(g, l, to) - a)] }
+    let (out, at): (Vec<(f32, f32)>, u64) = ([], 0)
+    for s in l.segs {
+        if s.kind != .Words { continue }
+        let (a, b) = (std.num.max(from, at), std.num.min(to, at + s.text.len()))
+        if a < b { let (x, y) = (s.inside(g, a - at), s.inside(g, b - at)); out.push((std.num.min(x, y), std.f32.abs(y - x))) }
+        at += s.text.len()
+    }
+    move out
 }
 /// Marks the word or, with three clicks, the line.
 pub fn Page.mark(mut p: Page, at: Spot, clicks: u32) {

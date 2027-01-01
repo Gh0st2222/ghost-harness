@@ -1,0 +1,48 @@
+/// Files and text that are dropped on the window, see win/drop.c.
+namespace ghost_ui
+
+pub extern service Drops {
+    fn start() -> u64 = "ghost_drop_start"
+    fn end() = "ghost_drop_end"
+    fn over() -> u64 = "ghost_drop_over"
+    fn take(mut out: [u8]) -> u64 = "ghost_drop_take"
+}
+
+/// What was dropped: `F` and a path in each line, or `T` and a text. Nothing when nothing was.
+pub fn dropped() -> str needs { Drops } {
+    // It stays there as long as it doesn't fit, and nothing is as short as this.
+    let none: Vec<u8> = [0u8]
+    let n = Drops.take(mut none.view_of_mut())
+    if n == 0 { return "" }
+    let out: Vec<u8> = Vec.filled(n, 0u8)
+    let _ = Drops.take(mut out.view_of_mut())
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Takes it into the message box: pictures are attached, other files are named and text is put in.
+pub fn State.drop(mut s: State, t: str) {
+    if t.len() < 2 || !s.ready { return }
+    s.dropping = false
+    s.dialog = ""
+    s.menu = ""
+    let rest = t[1..t.len()].clone()
+    if t.byte(0) == 0x46u8 { for p in rest.split("\n") { if !p.is_empty() { s.add_file(p.clone()) } } }
+    else { let d = s.written("draft"); s.write("draft", "$d${if d.is_empty() || d.ends_with(" ") || d.ends_with("\n") { "" } else { " " }}${rest.replace("\r\n", "\n")}") }
+    s.focus = "draft"
+}
+
+/// Shown over everything while something is held above the window.
+pub fn drop_here(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let veil = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(if k.theme == 2 { 0xffffffu32 } else { 0u32 }, 0.6)), overlay: true, blocks_input: false })
+    v.col("drop", ui.Box { style: veil, w: .Fill, h: .Fill, pad: ui.Insets.all(18.0) }) { v =>
+        let edge = v.style(ui.Style { border: .Some(color(k, .Light)), border_w: 2.0, radius: k.r(.Panel) })
+        v.col("edge", ui.Box { style: edge, w: .Fill, h: .Fill, align: .Center, justify: .Center }) { v =>
+            let st = framed(mut v, k, .Float, .Strong)
+            v.row("say", ui.Box { style: st, w: .Hug, gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 13.0) }) { v =>
+                icon(mut v, k, "i", "image", 18.0, .Light)
+                word(mut v, k, "t", "Drop it here to add it to your message", .UiBold, k.ui() + 1.0, .Text)
+            }
+        }
+    }
+}

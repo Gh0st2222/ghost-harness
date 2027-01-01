@@ -1,17 +1,6 @@
 /// The message box, and what stands above it: questions, the plan, where the time went.
 namespace ghost_ui
 
-/// How high the writing may be.
-fn State.area_h(s: State) -> f32 {
-    let t = s.written("draft")
-    let g = s.k.fs * 1.04
-    let w = s.column() - 30.0
-    let n: u64 = 0
-    for l in t.lines() { n += 1 + (s.g.text(l, .Prose, g) / w).to_u64() }
-    if t.ends_with("\n") || n == 0 { n += 1 }
-    std.num.min(n.to_f32() * std.f32.round(g * 1.5) + 8.0, 300.0)
-}
-
 pub fn dock(s: State, mut v: ui.View<Msg>) {
     let k = s.k
     let l = s.live()
@@ -26,8 +15,8 @@ pub fn dock(s: State, mut v: ui.View<Msg>) {
                     let q = l.queue[i]
                     let st = framed(mut v, k, .Raise, .Line)
                     v.row_ix(i, ui.Box { style: st, h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets { left: 12.0, right: 4.0 } }) { v =>
-                        let about = if i == 0 { "Read before the next step" } else { "" }
-                        word(mut v, k, "t", s.g.cut("${js(q, "text")}${if ji(q, "pictures") > 0 { " with ${many(ji(q, "pictures").to_u64(), "picture", "pictures")}" } else { "" }}", .Ui, k.ui(), s.column() - if i == 0 { 290.0 } else { 100.0 }), .Ui, k.ui(), .Text)
+                        let about = if i == 0 && s.column() > 460.0 { "Read before the next step" } else { "" }
+                        word(mut v, k, "t", s.g.cut("${js(q, "text")}${if ji(q, "pictures") > 0 { " with ${many(ji(q, "pictures").to_u64(), "picture", "pictures")}" } else { "" }}", .Ui, k.ui(), s.column() - if !about.is_empty() { 290.0 } else { 100.0 }), .Ui, k.ui(), .Text)
                         air(mut v, "a")
                         word(mut v, k, "s", about, .Ui, k.small(), .Faint)
                         sign(mut v, k, "e", "pencil", false, "take_back:$i")
@@ -70,14 +59,12 @@ pub fn dock(s: State, mut v: ui.View<Msg>) {
             if m.is_object() && !jb(m, "vision") { note(mut v, k, "blind", "${js(m, "name")} can’t see pictures. It only gets their file names. Choose another model below to have it look.") }
         }
         v.stack("area", ui.Box { h: .Fixed(s.area_h()) }) { v =>
-            let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), pad: ui.Insets.zero(), font: font(k, .Prose, k.fs * 1.04), color: .Some(color(k, if t.is_empty() { .Faint } else { .Text })), caret_ink: .Some(color(k, .Light)) })
-            if s.paper_at("draft") is .Some(i) {
-                v.editor("draft", if l.running { "Add something while it works" } else if !s.on() { "What should Ghost do?" } else { "Reply, or type / for commands and @ for files" }, s.papers[i].doc, s.papers[i].owner, ui.EditorSpec { h: .Fill, style: st }, |move change| .Edit { name: "draft", change: move change })
+            writing(s, mut v, "draft", if s.teamed() { if s.mate() is .Some(i) { "Write to ${s.crew.mates[i].name}" } else { "Write to this member" } } else if l.running { "Add something while it works" } else if !s.on() { "What should Ghost do?" } else { "Reply, or type / for commands and @ for files" }, .Fixed(s.draft_w()), .Fill, |mut v| {
                 v.on_key(.Enter, ui.Mods {}, .Do("send"))
                 v.on_key(.Tab, ui.Mods { shift: true }, .Do("next_mode"))
                 if s.pop.len() > 0 { v.on_key(.Down, ui.Mods {}, .Do("pop:down")); v.on_key(.Up, ui.Mods {}, .Do("pop:up")); v.on_key(.Tab, ui.Mods {}, .Do("send")) }
                 else if t.is_empty() || s.recall >= 0 { v.on_key(.Up, ui.Mods {}, .Do("recall")) }
-            }
+            })
         }
         tools(s, mut v, t.trim().is_empty() && s.shots.is_empty())
     }
@@ -89,12 +76,14 @@ fn tools(s: State, mut v: ui.View<Msg>, empty: bool) {
     let wide = s.column() > 600.0
     v.row("bar", ui.Box { h: .Fixed(28.0), align: .Center, gap: 2.0 }) { v =>
         sign(mut v, k, "add", "plus", false, "attach")
-        chooser(mut v, k, "mode", "", mode_name(s.mode_id()), "mode", if s.mode_id() == "full" { .Warn } else { .Soft })
+        // What a member may do and how long it works is up to its team.
+        let free = !s.teamed()
+        if free { chooser(mut v, k, "mode", "", mode_name(s.mode_id()), "mode", if s.mode_id() == "full" { .Warn } else { .Soft }) }
         let m = s.model_of(s.model_id())
         if !m.is_object() || jn(m, "efforts") > 1 { chooser(mut v, k, "effort", "", effort_name(s.effort_id()), "effort", .Soft) }
         if s.models.len() > 1 { chooser(mut v, k, "model", "", s.g.cut(s.model_name(s.model_id()), .Ui, k.small() + 0.5, std.num.max(std.num.min(s.column() - if wide { 490.0 } else { 382.0 } - if l.running && !l.winding { if s.column() > 755.0 { 150.0 } else { 34.0 } } else { 0.0 }, 240.0), 50.0)), "model", .Soft) }
         let away = if s.on() { jv(s.meta, "away") } else { s.asleep.clone() }
-        if !away.is_object() { chooser(mut v, k, "sleep", "moon", if wide { "I’m sleeping" } else { "" }, "sleep", .Soft) }
+        if free && !away.is_object() { chooser(mut v, k, "sleep", "moon", if wide { "I’m sleeping" } else { "" }, "sleep", .Soft) }
         air(mut v, "a")
         let used = jf(s.meta, "context")
         if used > 0.0 {
@@ -111,7 +100,7 @@ fn tools(s: State, mut v: ui.View<Msg>, empty: bool) {
             v.on_input(|move e| opens(move e, "use"))
             v.cursor(.Pointer)
         }
-        if l.running && !l.winding { press(mut v, k, "wind", "flag", if s.column() > 755.0 { "Stop when safe" } else { "" }, .Quiet, true, .Do("wind:on")) }
+        if free && l.running && !l.winding { press(mut v, k, "wind", "flag", if s.column() > 755.0 { "Stop when safe" } else { "" }, .Quiet, true, .Do("wind:on")) }
         let stop = l.running && empty
         press(mut v, k, "go", if stop { "stop" } else { "up" }, "", .Main, stop || !empty && !s.sending, .Do(if stop { "stop" } else { "send" }))
     }
@@ -122,12 +111,14 @@ pub fn State.room(s: State) -> f64 { let c = jf(s.model_of(s.model_id()), "conte
 /// A line with a button at its end.
 pub fn strip(s: State, mut v: ui.View<Msg>, key: str, name: str, t: str, about: str, b: str, act: str) {
     let k = s.k
-    let st = framed(mut v, k, .Wash, .Light)
-    v.row(key, ui.Box { style: st, align: .Center, gap: 9.0, pad: ui.Insets { left: 12.0, right: 5.0, top: 5.0, bottom: 5.0 } }) { v =>
-        icon(mut v, k, "i", name, 14.0, .LightText)
+    let good = name == "check" && act.starts_with("team")
+    let st = framed(mut v, k, if good { .AddWash } else { .Wash }, if good { .Add } else { .Light })
+    let pad: f32 = if b.is_empty() { 9.0 } else { 5.0 }
+    v.row(key, ui.Box { style: st, align: .Center, gap: 9.0, pad: ui.Insets { left: 12.0, right: 5.0, top: pad, bottom: pad } }) { v =>
+        icon(mut v, k, "i", name, 14.0, if good { .Add } else { .LightText })
         words(mut v, k, "t", t, .Ui, k.small() + 0.5, .Text)
         if !about.is_empty() { word(mut v, k, "a", about, .Ui, k.small(), .Soft) }
-        button(mut v, k, "b", b, .Plain, true, act)
+        if !b.is_empty() { button(mut v, k, "b", b, .Plain, true, act) }
     }
 }
 

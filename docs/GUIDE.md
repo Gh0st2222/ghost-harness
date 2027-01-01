@@ -203,6 +203,41 @@ Click **I'm sleeping** below the message box. If you like, say what should be re
 - Each stretch of work has its own time, cost and undo.
 - The computer stays awake, but closing the lid of a laptop or closing Ghost still ends the work.
 
+## Teams
+
+A team is one orchestrator and up to 12 agents that work on one goal at the same time. It is made for work that takes hours. **Teams** is beside **Sessions**, at the top left of the new window.
+
+Write down the goal, choose how many agents there are, and press **Start the team**. Each member can have a model and an effort of its own. A strong model pays off for the orchestrator, because it plans and checks while the agents do the work.
+
+### How they work
+
+1. The orchestrator looks at the project, writes down rules for everybody, such as names and interfaces, and cuts the goal into tasks. Each task says which others must be done before it.
+2. Free agents take the tasks that are ready. Each has its own copy of the project, so nobody breaks the work of another.
+3. An agent that is done hands its task in. The orchestrator looks at the result and either brings it into the team's version or sends it back with a reason.
+4. When all tasks are done, the orchestrator checks the whole. Then the result goes onto your current branch, as commits. It is pushed only if Auto-push is on for the project.
+
+Agents can write to each other and to the orchestrator. They all see the same board and the same rules.
+
+The copies start from your last commit, so commit first what the team should know about. If you changed the same lines while it worked, Ghost asks: let the team bring both together, or leave the result on its own branch. In a folder without Git, all of them work in the same folder and take turns with the files.
+
+### What you see
+
+- **The map.** The orchestrator is in the middle, with what each agent does at this moment around it. A light runs along a line when work or a message passes.
+- **The path.** Every task, what it waits for, and the way to **Final**. A colour shows who works on it. **List** shows the same as rows.
+- **At the top.** The goal, how many tasks are done, what it cost and how long it has worked.
+
+Click a member to read its chat and write to it, or choose **About** to change its name, model or what it is for. Click a task to change it, to say who should do it, or to read its result. The three signs at the top right open the messages between members, new agents, and the goal, the rules and the limit of the team.
+
+### While it runs
+
+- **More agents:** they take tasks that are ready. If there aren't enough, the orchestrator cuts the work anew.
+- **One agent less:** it stops at a safe point. Its work so far stays, and the orchestrator gives the rest to somebody else.
+- **A new goal or a new task:** the orchestrator hears of it and changes the plan.
+- **Pause** lets each of them finish its step. After an update, a crash or a restart, **Go on** continues where the team stopped.
+- **Stop when it cost** pauses the team at an amount you set.
+
+Many agents use up a plan or a balance faster. A Ghost Pro plan allows a number of requests at once, and agents wait for their turn beyond that.
+
 ## Searching the web
 
 Ghost searches by itself, free and without a key. It asks DuckDuckGo and, depending on the question, sources such as Stack Overflow, Microsoft Learn, MDN, npm, crates.io, GitHub, Wikipedia, OpenAlex and arXiv. Then it opens up to eight of the best pages and gives the model the passages that fit, with address and date. Click a search in the conversation to see which pages it used.
@@ -276,10 +311,10 @@ Builds leave gigabytes behind. In Settings, **Storage** shows how full the drive
 
 Ghost opens with its new window, which is written in Blood. It starts faster and needs less memory. Sessions, settings and keys are the same in both, and running work isn't tied to a look.
 
-To change, go to Settings, General, **Window**. Ghost closes and comes back in the other one, so this waits until its work is done. If you chose Glass, the earlier window stays until you change it yourself.
+To change, go to Settings, General, **Window**. Ghost closes and comes back in the other one, so this waits until its work is done. [Teams](#teams) are only in the new window.
 
 - Hold Shift while Ghost starts and the earlier window opens, this one time. Ghost also takes it by itself if the new one can't open.
-- The new window can't take files dropped on it yet: use the plus, `@` or Ctrl+V. Ctrl+Shift+V pastes a picture when there is text in the clipboard too. Emoji have one colour, text from right to left isn't laid out, and Glass looks like Graphite.
+- Files go in with the plus, `@`, Ctrl+V or by dropping them on the window. Ctrl+Shift+V pastes a picture when there is text in the clipboard too.
 
 ## Where things are kept
 

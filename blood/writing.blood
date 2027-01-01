@@ -1,0 +1,200 @@
+/// Where one writes several lines: the message box, notes, descriptions. The library's editor takes the keys and keeps the text.
+/// The box around it scrolls, always by whole pixels, because the editor alone scrolls by parts of one, which blurs the letters.
+/// Text with emoji or from right to left is drawn here as well, since the editor can do neither.
+namespace ghost_ui
+
+@derive(Copy, Eq) struct Was { rev: u64 = 0, a: u64 = 0, b: u64 = 0, w: f32 = 0.0, size: f32 = 0.0 }
+/// A text that is being written. `rows` is how many lines it takes and `row` the one the caret is in.
+pub struct Paper {
+    pub name: str, pub doc: ui.SharedDocument, pub owner: ui.authority.Owner
+    pub at: f32 = 0.0, pub rows: u64 = 1, row: u64 = 0, pub w: f32 = 0.0, pub h: f32 = 0.0
+    /// What was measured last, so the same isn't measured again.
+    was: Was = Was {}
+    /// Whether it has to be drawn here, its lines, and the byte each of them begins at.
+    pub odd: bool = false, pub page: Page = Page {}, starts: Vec<u64> = []
+}
+
+/// The most lines the message box grows to.
+const MOST: u64 = 14
+const INNER: f32 = 10.0
+
+pub fn Paper.forget(mut p: Paper) { p.at = 0.0; p.was = Was {}; p.odd = false; p.rows = 1 }
+
+fn type_of(k: Look, name: str) -> (Face, f32) { if name == "draft" { (.Prose, k.fs * 1.04) } else { (.Ui, k.ui()) } }
+pub fn State.draft_w(s: State) -> f32 { s.column() - 21.0 }
+/// How high the writing in the message box is.
+pub fn State.area_h(s: State) -> f32 {
+    let (_f, size) = type_of(s.k, "draft")
+    let n: u64 = if s.paper_at("draft") is .Some(i) { s.papers[i].rows } else { 1 }
+    std.num.clamp(n, 1, MOST).to_f32() * s.k.pitch(size)
+}
+
+/// The lines a text breaks into, and where each begins. Every byte but the line ends is in one of them.
+pub fn broken(t: str, mut g: Widths, face: Face, size: f32, w: f32, h: f32) -> (Vec<Line>, Vec<u64>) {
+    let (out, starts): (Vec<Line>, Vec<u64>) = ([], [])
+    g.learn(t)
+    let from: u64 = 0
+    while from <= t.len() {
+        let end = t.find_from("\n", from) ?? t.len()
+        let back = backward(t[from..end])
+        let (begin, first) = (from, true)
+        while first || begin < end {
+            let (i, last, sum): (u64, u64, f32) = (begin, begin, 0.0)
+            while i < end {
+                let (c, n, e) = unit(t, i)
+                let step = if e { size * EMOJI } else { g.of(c, face, size) }
+                // Spaces at the end of a line may stand over its edge.
+                if sum + step > w && c != 0x20 && i > begin { break }
+                sum += step
+                i += n
+                if c == 0x20 || c >= 0x2E80 { last = i }
+            }
+            let to = if i < end && last > begin { last } else { i }
+            let segs: Vec<Seg> = [Seg { x: 0.0, text: t[begin..to].clone(), face, size }]
+            if back || special(t[begin..to]).1 { arrange(mut segs, g, 0.0, w, back) }
+            out.push(Line { h, join: if first { .Line } else { .Nothing }, segs: move segs })
+            starts.push(begin)
+            begin = to
+            first = false
+        }
+        from = end + 1
+    }
+    (move out, move starts)
+}
+
+fn Paper.spot_of(p: Paper, byte: u64) -> Spot {
+    let n: u64 = 0
+    while n + 1 < p.starts.len() && p.starts[n + 1] <= byte { n += 1 }
+    Spot { line: n, at: if n < p.starts.len() { byte - p.starts[n] } else { 0 } }
+}
+fn Paper.byte_of(p: Paper, at: Spot) -> u64 { if at.line < p.starts.len() { p.starts[at.line] + at.at } else { 0 } }
+
+/// Reckons the lines of what is written and brings the caret into view. First: whether something changed.
+pub fn State.measure_papers(mut s: State, host: u64) -> bool needs { ui.WindowHost } {
+    let changed = false
+    let k = s.k
+    for i in 0..s.papers.len() {
+        let name = s.papers[i].name.clone()
+        let (face, size) = type_of(k, name)
+        if name == "draft" { s.papers[i].w = s.draft_w() } else if s.papers[i].w <= 0.0 { s.papers[i].w = 400.0 }
+        let w = s.papers[i].w
+        let owner = s.papers[i].owner
+        let pane = s.papers[i].doc.session(owner) ?? ui.doc.EditorSession { owner }
+        let rev = s.papers[i].doc.rev()
+        let now = Was { rev: rev + 1, a: pane.selection.anchor, b: pane.selection.caret, w, size: size * k.px }
+        if now == s.papers[i].was && s.g.ask.is_empty() { continue }
+        s.papers[i].was = now
+        changed = true
+        let t = s.written(name)
+        let pitch = k.pitch(size)
+        let caret = std.num.min(pane.selection.caret, t.len())
+        let (some, back) = special(t)
+        s.papers[i].odd = some || back
+        if some || back {
+            let (lines, starts) = broken(t, mut s.g, face, size, w, pitch)
+            s.papers[i].starts = move starts
+            s.papers[i].page.w = w
+            s.papers[i].page.set(0, move lines)
+            s.papers[i].rows = s.papers[i].page.lines.len()
+            let (a, b) = (s.papers[i].spot_of(std.num.min(pane.selection.anchor, t.len())), s.papers[i].spot_of(caret))
+            s.papers[i].page.from = if a == b { .None } else { .Some(a) }
+            s.papers[i].page.to = b
+            s.papers[i].row = b.line
+        } else {
+            let m = ui.engine.HostText { handle: host }
+            let f = written(k, face, size)
+            let all = std.bytes.of_str(t)
+            // The whole word at the caret counts, since it moves to the next line as one.
+            let to = caret
+            while to < t.len() && t.byte(to) > 0x20 { to += 1 }
+            s.papers[i].rows = std.num.max(std.f32.round(m.wrap(f, all, 0u32, t.len().to_u32(), w).h / pitch).to_u64(), 1)
+            s.papers[i].row = std.f32.round(m.wrap(f, all, 0u32, to.to_u32(), w).h / pitch).to_u64().saturating_sub(1)
+        }
+        let h = if name == "draft" { s.area_h() } else { s.papers[i].h }
+        let top = s.papers[i].row.to_f32() * pitch
+        if top + pitch > s.papers[i].at + h { s.papers[i].at = top + pitch - h }
+        if top < s.papers[i].at { s.papers[i].at = top }
+        s.papers[i].slide(h, pitch, 0.0)
+    }
+    changed
+}
+fn Paper.slide(mut p: Paper, h: f32, pitch: f32, by: f32) { p.at = std.num.clamp(p.at + by, 0.0, std.num.max(p.rows.to_f32() * pitch - h, 0.0)) }
+
+/// The pointer over what is written. `what`: 0 the wheel, 1 down, 2 moved, 3 up, 4 only how large the box is.
+pub fn State.pen(mut s: State, name: str, what: u8, x: f32, y: f32, w: f32, h: f32, clicks: u32) {
+    let .Some(i) = s.paper_at(name) else { return }
+    let (_f, size) = type_of(s.k, name)
+    let pitch = s.k.pitch(size)
+    if what == 0u8 || what == 4u8 { if name != "draft" { s.papers[i].w = w; s.papers[i].h = h } }
+    if what == 0u8 { s.papers[i].slide(h, pitch, std.f32.round(y * s.k.px) / s.k.px) }
+    if what == 4u8 || what == 0u8 || !s.papers[i].odd { return }
+    if what == 3u8 { s.papers[i].page.dragging = false; return }
+    if what == 2u8 && !s.papers[i].page.dragging { return }
+    let at = s.papers[i].page.spot(s.g, x, y)
+    if what == 1u8 { s.papers[i].page.from = .Some(at); s.papers[i].page.dragging = clicks < 2 }
+    s.papers[i].page.to = at
+    if clicks > 1 { s.papers[i].page.mark(at, clicks) }
+    let (a, b) = (s.papers[i].byte_of(s.papers[i].page.from ?? at), s.papers[i].byte_of(s.papers[i].page.to))
+    let (owner, rev) = (s.papers[i].owner, s.papers[i].doc.rev())
+    let _ = s.papers[i].doc.position(owner, rev, ui.doc.Selection { anchor: a, caret: b }, 0.0)
+}
+
+fn held(name: str, id: ui.Id, move e: ui.InputEvent) -> ui.Reply<Msg> {
+    let (x, y, w, h) = (e.x, e.y, e.rect.w, e.rect.h)
+    match move e.kind {
+        .Down { button, clicks } => if button is .Left { .Send(.Pen { name: name.clone(), id, what: 1u8, x, y, w, h, clicks }) } else { .Pass }
+        .Move => .Send(.Pen { name: name.clone(), id, what: 2u8, x, y, w, h, clicks: 0u32 })
+        .Up { .. } => .Send(.Pen { name: name.clone(), id, what: 3u8, x, y, w, h, clicks: 0u32 })
+        _ => .Pass
+    }
+}
+
+/// Where the lines of a writing area stand that is put into this place.
+fn lines_id(v: ui.View<Msg>) -> ui.Id { let id = v.scope_id(); for p in ["see", "lines", "it", "text"] { id = id.child(p) }; id }
+
+/// The box with what is written in it. Keys that do something else are added by `more`.
+pub fn writing(s: State, mut v: ui.View<Msg>, name: str, hint: str, w: ui.Sizing, h: ui.Sizing, more: |mut ui.View<Msg>| -> ()) {
+    let k = s.k
+    let .Some(i) = s.paper_at(name) else { return }
+    let p = s.papers[i]
+    let (face, size) = type_of(k, name)
+    let pitch = k.pitch(size)
+    let empty = p.doc.text().is_empty()
+    let see = v.style(ui.Style { clip_children: true })
+    let none = ui.Color.clear()
+    let st = v.style(ui.Style { bg: .Some(none), hover_bg: .Some(none), pressed_bg: .Some(none), pad: ui.Insets.zero(), font: written(k, face, size), color: .Some(if p.odd { none } else { color(k, if empty { .Faint } else { .Text }) }), caret_ink: .Some(if p.odd { none } else { color(k, .Light) }) })
+    let id = lines_id(v)
+    let tall = std.num.max(p.rows.to_f32() * pitch, pitch)
+    v.stack("see", ui.Box { style: see, w, h }) { v =>
+        v.list("lines", ui.Box { w: .Fill, h: .Fill }, ui.ListAt { first: 0, end: 1, anchor: 0, top: 0.0 - p.at, sticky: .None, count: 1 }) { v =>
+            v.stack("it", ui.Box { h: .Fixed(tall) }) { v =>
+                v.editor("text", hint, p.doc, p.owner, ui.EditorSpec { h: .Hug, style: st }, |move change| .Edit { name: name.clone(), change: move change })
+                more(mut v)
+                if p.odd {
+                    v.col("over", ui.Box { h: .Fixed(tall) }) { v =>
+                        for n in 0..p.page.lines.len() { line(s, p.page, n, mut v) }
+                    }
+                    v.on_input(|move e| held(name, id, move e))
+                    v.cursor(.Text)
+                    if p.page.to.line < p.page.lines.len() {
+                        let c = v.style(ui.Style { bg: .Some(color(k, .Light)) })
+                        let x = x_of(s.g, p.page.lines[p.page.to.line], p.page.to.at)
+                        let y = p.page.to.line.to_f32() * pitch + std.f32.round((pitch - size * 1.2) / 2.0)
+                        v.col("caret", ui.Box { pad: ui.Insets { left: std.num.max(x - 0.5, 0.0), top: y } }) { v => v.rect("c", ui.Box { style: c, w: .Fixed(1.5), h: .Fixed(std.f32.round(size * 1.2)) }) }
+                    }
+                }
+            }
+        }
+    }
+    v.on_input(|move e| {
+        let (w, h) = (e.rect.w, e.rect.h)
+        match move e.kind { .Wheel { dy, .. } => .Send(.Pen { name: name.clone(), id, what: 0u8, x: 0.0, y: dy, w, h, clicks: 0u32 }), .Move => .Send(.Pen { name: name.clone(), id, what: 4u8, x: 0.0, y: 0.0, w, h, clicks: 0u32 }), .Down { .. } => .Send(.Into(id)), _ => .Pass }
+    })
+}
+
+/// A field for several lines of text.
+pub fn area(s: State, mut v: ui.View<Msg>, name: str, hint: str) {
+    let k = s.k
+    let st = framed_as(mut v, k, .Raise, .Strong, .Card)
+    v.col("area", ui.Box { style: st, h: .Fill, pad: ui.Insets.all(INNER) }) { v => writing(s, mut v, name, hint, .Fill, .Fill, |mut v| {}) }
+}

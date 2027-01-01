@@ -60,3 +60,50 @@ test "what an answer leaves unfinished doesn't stop the window" {
         assert p.out.len() < 50
     }
 }
+
+test "emoji of several signs are one picture" {
+    let p = pieces("ok 👍🏽 and 👨‍👩‍👧, 🇪🇸🇫🇷 1️⃣ ❤️ ☂ →")
+    let found: Vec<str> = []
+    for x in p { if x.1 { found.push(x.0.clone()) } }
+    assert found.len() == 6
+    assert found[0] == "👍🏽" && found[1] == "👨‍👩‍👧" && found[2] == "🇪🇸" && found[3] == "🇫🇷" && found[4] == "1️⃣" && found[5] == "❤️"
+    let all = ""
+    for x in p { all.push(x.0) }
+    assert all == "ok 👍🏽 and 👨‍👩‍👧, 🇪🇸🇫🇷 1️⃣ ❤️ ☂ →"
+    assert special("plain 12 → é") == (false, false)
+    assert special("שלום") == (false, true)
+}
+
+test "text that runs from right to left is put in the order it is seen" {
+    assert backward("שלום world") && !backward("world שלום") && !backward("123")
+    // Letters turn around, numbers and other words don't.
+    assert seen("אבג", true) == "גבא"
+    assert seen("אב 12.5 ג", true) == "ג 12.5 בא"
+    assert seen("say אב גד now", false) == "say דג בא now"
+    assert seen("אב abc ג", true) == "ג abc בא"
+    assert seen("(אב)", true) == "(בא)"
+    // A mark stays behind its letter.
+    assert seen("בָא", true) == "אבָ"
+}
+
+test "Arabic letters are joined" {
+    // Beh at the beginning, in the middle and at the end, then lam with alef as one sign.
+    assert seen("ببب", true) == "\u{FE90}\u{FE92}\u{FE91}"
+    assert seen("لا", true) == "\u{FEFB}"
+    assert seen("دب", true) == "\u{FE8F}\u{FEA9}"
+}
+
+test "every place in a turned line can be found again" {
+    let g = even()
+    for t in ["say אבג דה now", "אבג abc 12 דה", "abc"] {
+        for l in move flow([Span { text: t.clone() }], mut g, 10.0, 900.0) {
+            let line = Line { h: 20.0, segs: move l }
+            assert line.text() == t
+            let i: u64 = 0
+            while i < t.len() { let (_c, n) = scalar(t, i); let a = x_of(g, line, i); assert a >= 9.9; i += n }
+            let sum: f32 = 0.0
+            for b in line.bands(g, 0, 1000) { sum += b.1 }
+            assert std.f32.abs(sum - g.text(t, .Prose, 14.0)) < 0.5
+        }
+    }
+}

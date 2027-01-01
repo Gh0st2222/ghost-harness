@@ -93,7 +93,7 @@ try {
   Settings @{ window = 'web' }; $null = Open
   Check 'whoever chose the earlier window gets it' ((Until { @(Windows).kind -eq 'web' }) -and -not (Ours 'ghost-ui')); Shut
   Settings @{ theme = 'glass'; looks = 1 }; $null = Open
-  Check 'Glass keeps its window' ((Until { @(Windows).kind -eq 'web' }) -and -not (Ours 'ghost-ui')); Shut
+  Check 'Glass opens in the Blood window too' ((Until { @(Windows).kind -eq 'blood' }) -and -not (Ours 'ghost-app')); Shut
   Settings @{}; Copy-Item "$env:SystemRoot\System32\whoami.exe" "$dir\ghost-ui.exe" -Force; $null = Open
   Check 'if the new one ends at once, the earlier one opens' (Until { @(Windows).kind -eq 'web' } 30); Shut
   Remove-Item "$dir\ghost-ui.exe"; $null = Open

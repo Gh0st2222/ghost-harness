@@ -10,7 +10,7 @@ The new window is in `blood/`, written in [Blood](https://blood-lang.org). `buil
 
 The installer is Ghost's own program, in `crates/ghost-setup`. It lands in `target\release\installer`. Without a window: `/S` installs, `/D=C:\folder` chooses the folder, `--no-desktop` leaves out the shortcut. The uninstaller takes `--quiet`, and `--data` to remove sessions, settings and keys as well.
 
-A release needs a tag such as `v0.2.0` and the installer under its original name. Ghost finds it by that name and compares the checksum GitHub makes.
+A release needs a tag such as `v0.2.1` and the installer under its original name. Ghost finds it by that name and compares the checksum GitHub makes.
 
 | Check | Command |
 |---|---|
@@ -21,6 +21,7 @@ A release needs a tag such as `v0.2.0` and the installer under its original name
 | The installer's own window, in a folder and registry key of its own | `pwsh tests/setup.ps1 <installer> <scratch folder>` |
 | An update from start to finish, with a stand-in for GitHub | `node tests/update.mjs <installer> <scratch folder>` |
 | Notifications, asked of Windows itself without a banner | `cargo test -p ghost-app -- --ignored windows_takes_it` |
+| Whole teams, with a stand-in for the models | `cargo build -p ghost-bridge; node tests/team.mjs <scratch folder>` |
 | Whole agent, with a scripted model | `sh tests/agent.sh <scratch folder>` |
 | The real window | `node tests/app.mjs target/debug/ghost-app.exe <scratch folder> "<full path>/tests/app-tour.mjs"` |
 | False alarms of the error check, over any folder of working code | `cargo run --release -p ghost-core --example scan <folder>` |

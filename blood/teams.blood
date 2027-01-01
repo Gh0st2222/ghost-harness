@@ -1,0 +1,1075 @@
+/// The Teams tab: the map of a team, the path of its tasks, and what one reads and changes about each of them.
+namespace ghost_ui
+
+/// A member as the person sets it up, and a message that is on its way over the map.
+pub struct Hire { pub model: str = "", pub effort: str = "" }
+pub struct Spark { pub from: str, pub to: str, pub at: i64 }
+const FLIGHT: i64 = 1300
+
+/// A colour for each agent, in an order that stays apart for everybody, also side by side. The names stand next to them.
+fn tint(k: Look, hue: u64) -> u32 {
+    if hue == 0 || hue > 8 { return hue_of(k, if hue == 0 { .Light } else { .Soft }) }
+    let l = if k.theme == 2 { [0x257de0u32, 0xf47230u32, 0x00b894u32, 0xf2a600u32, 0xee7facu32, 0x008a17u32, 0x6a4ce2u32, 0xec4647u32] } else { [0x338cedu32, 0xe76624u32, 0x00a888u32, 0xd28e05u32, 0xe24d8bu32, 0x0aac23u32, 0x9887efu32, 0xeb6263u32] }
+    l[hue - 1]
+}
+fn hue_of(k: Look, i: Ink) -> u32 { hue(k, i) }
+fn paint(k: Look, hue: u64, a: f32) -> ui.Color { ui.Color.from_rgb(tint(k, hue), a) }
+
+// ---- where things go
+
+/// Whether something is open beside the map.
+pub fn State.paneled(s: State) -> bool { s.board && !s.seat.is_empty() && !s.crew.id.is_empty() }
+pub fn State.panel_px(s: State) -> f32 { if !s.paneled() { 0.0 } else if s.w < 1000.0 { s.both_w() } else { std.f32.round(std.num.clamp(s.both_w() * s.panel, 380.0, s.both_w() - 440.0)) } }
+pub fn State.board_w(s: State) -> f32 { if s.paneled() { s.both_w() - s.panel_px() - s.grip() } else { s.both_w() } }
+fn State.inner_w(s: State) -> f32 { std.num.max(s.board_w() - 48.0, 300.0) }
+/// Puts everybody and every task at its place.
+pub fn State.set_out(mut s: State) {
+    if s.crew.id.is_empty() { return }
+    let w = s.inner_w()
+    s.crew.place_mates(w)
+    s.crew.place_jobs(w)
+}
+/// The member whose chat is open beside the map.
+pub fn State.mate(s: State) -> Option<u64> { if s.seat.starts_with("m:") { s.crew.mate_at(s.seat[2..s.seat.len()]) } else { .None } }
+pub fn State.job(s: State) -> i64 { if s.seat.starts_with("t:") { std.num.parse_i64(s.seat[2..s.seat.len()]) ?? 0 } else { -1 } }
+/// Whether the open session is a member of a team.
+pub fn State.teamed(s: State) -> bool { !js(jv(s.meta, "team"), "team").is_empty() }
+
+// ---- asking the engine
+
+fn State.team(mut s: State, op: str, more: Vec<(str, std.json.Value)>, tag: str, arg: str) {
+    let l: Vec<(str, std.json.Value)> = [("op", text(op)), ("id", text(s.crew.id))]
+    for m in more { l.push((m.0.clone(), m.1.clone())) }
+    s.call("team", obj(l), tag, arg)
+}
+pub fn State.load_teams(mut s: State, why: str) { s.call("team", obj([("op", text("list"))]), "teams", why) }
+pub fn State.open_team(mut s: State, id: str) {
+    if !s.board { s.enter_board() }
+    if s.crew.id != id { s.crew = Crew { id: id.clone() }; s.told_to = 0; s.sparks.clear(); s.seat = "" }
+    s.call("team", obj([("op", text("get")), ("id", text(id))]), "team", id)
+    s.again()
+}
+fn State.enter_board(mut s: State) {
+    if !s.teamed() { s.before = s.id() }
+    s.board = true
+    s.full = false
+    if !s.stage.is_empty() { s.stage = "" }
+    s.again()
+}
+pub fn State.leave_board(mut s: State) {
+    s.board = false
+    s.full = false
+    s.again()
+    if s.teamed() { let b = s.before.clone(); if b.is_empty() { s.go_home() } else { s.visit(b) } }
+}
+
+/// The answers about teams.
+pub fn State.team_said(mut s: State, tag: str, arg: str, v: std.json.Value) {
+    match tag {
+        "teams" => {
+            s.teams = items(v)
+            if arg == "first" { for t in s.teams.clone() { if js(t, "state") == "working" && !s.on() && s.loading.is_empty() { s.open_team(js(t, "id")); break } } }
+            if arg == "enter" && s.crew.id.is_empty() && s.teams.len() > 0 && !s.making { s.open_team(js(s.teams[0], "id")) }
+        }
+        "team" => if s.crew.id == arg { s.team_came(v) }
+        "team_new" => { let _ = s.busy.remove("team_new"); s.making = false; s.write("team_goal", ""); s.load_teams(""); s.open_team(v.as_str() ?? "") }
+        "team_gone" => { if s.crew.id == arg { s.crew = Crew {}; s.seat = "" }; s.load_teams("enter"); s.say("Deleted.", false) }
+        "team_added" => { s.seat = ""; s.again(); s.say("They joined the team.", false) }
+        "team_made" => { s.seat = ""; s.again(); s.say("The task is on the board.", false) }
+        "team_dropped" => { s.seat = ""; s.again() }
+        "team_task" => if s.job() >= 0 && arg == "${s.job()}" {
+            s.data.insert("team_task", v.clone())
+            s.pane_stale = true
+            if s.filling { s.filling = false; let t = jv(v, "task"); s.fill("task_title", js(t, "title")); s.put_area("task_detail", js(t, "detail"), 120.0) }
+        }
+        "team_place" => s.data.insert("team_place", v.clone())
+        _ => {}
+    }
+}
+/// Fills a writing area from its beginning, for texts that are read before they are changed.
+fn State.put_area(mut s: State, name: str, t: str, h: f32) {
+    s.write(name, t)
+    if s.paper_at(name) is .Some(i) {
+        let (owner, rev) = (s.papers[i].owner, s.papers[i].doc.rev())
+        let _ = s.papers[i].doc.position(owner, rev, ui.doc.Selection { anchor: 0, caret: 0 }, 0.0)
+        s.papers[i].h = h - 2.0 * INNER
+        s.papers[i].w = std.num.max(if s.paneled() { s.panel_px() - 54.0 } else { std.num.min(s.board_w() - 48.0, 720.0) - 22.0 }, 200.0)
+    }
+}
+
+/// The newest state of a team.
+pub fn State.team_came(mut s: State, v: std.json.Value) {
+    let id = js(v, "id")
+    let c = crew_of(v)
+    let known = false
+    for i in 0..s.teams.len() { if js(s.teams[i], "id") == id {
+        known = true
+        let now: Vec<(str, std.json.Value)> = [("name", text(c.name)), ("state", text(c.state)), ("done", num(c.done().to_i64())), ("tasks", num(c.jobs.len().to_i64())), ("agents", num(c.agents().to_i64())), ("note", text(c.note)), ("asks", flag(c.mates.any({ m => m.state == "asks" })))]
+        for p in now { put_in(mut s.teams[i], p.0, p.1) }
+    } }
+    if !known { s.load_teams("") }
+    if s.crew.id != id { return }
+    let old = s.told_to
+    for t in c.told {
+        if t.n > s.told_to { s.told_to = t.n }
+        if t.n <= old || old == 0 || t.from == "user" || t.from.is_empty() { continue }
+        if t.to == "all" { for m in c.mates { if m.id != t.from { s.sparks.push(Spark { from: t.from.clone(), to: m.id.clone(), at: s.now }) } } } else { s.sparks.push(Spark { from: t.from.clone(), to: t.to.clone(), at: s.now }) }
+    }
+    if old == 0 && c.told.is_empty() { s.told_to = 1 }
+    // A task that is looked at is read again when it moved on.
+    let n = s.job()
+    let was = if n > 0 && s.crew.job_at(n) is .Some(i) { "${s.crew.jobs[i].state}${s.crew.jobs[i].tries}" } else if n == 0 { s.crew.last.state.clone() } else { "" }
+    s.crew = move c
+    let is_ = if n > 0 && s.crew.job_at(n) is .Some(i) { "${s.crew.jobs[i].state}${s.crew.jobs[i].tries}" } else if n == 0 { s.crew.last.state.clone() } else { "" }
+    if n >= 0 && was != is_ { s.ask_job() }
+    if n > 0 && is_.is_empty() || s.seat.starts_with("m:") && s.mate() is .None { s.seat = "" }
+    s.set_out()
+    if s.seat == "feed" || s.seat == "report" { s.pane_stale = true }
+}
+fn State.ask_job(mut s: State) { let n = s.job(); s.team("task", [("task", num(n))], "team_task", "$n") }
+
+fn State.sit(mut s: State, seat: str) {
+    let was = s.paneled()
+    s.seat = seat.clone()
+    s.sure = ""
+    s.pages[PANE].scroll = 0.0
+    s.pages[PANE].from = .None
+    if was != s.paneled() { s.again() } else { s.pane_stale = true }
+    s.set_out()
+    if s.job() >= 0 {
+        let n = s.job()
+        s.seat_tab = "task"
+        if s.crew.job_at(n) is .Some(i) { let t = s.crew.jobs[i].state.clone(); if t == "done" || t == "review" { s.seat_tab = "result" } } else if s.crew.state == "done" { s.seat_tab = "result" }
+        let _ = s.data.remove("team_task")
+        s.filling = true
+        s.ask_job()
+    }
+    if s.mate() is .Some(i) {
+        s.seat_tab = "chat"
+        let id = s.crew.mates[i].id.clone()
+        s.again()
+        s.visit(id)
+        s.focus = "draft"
+    }
+    match seat {
+        "team" => { let (n, g, r) = (s.crew.name.clone(), s.crew.goal.clone(), s.crew.rules.clone()); s.fill("team_name", n); s.put_area("team_goal_now", g, 150.0); s.put_area("team_rules", r, 130.0); let l = if s.crew.limit > 0.0 { trimmed(s.crew.limit) } else { "" }; s.fill("team_limit", l) }
+        "new" => { s.fill("task_title", ""); s.put_area("task_detail", "", 180.0); s.focus = "task_title" }
+        "add" => { s.hires = 1; s.put_area("hire_about", "", 90.0); if s.crew.agents() > 0 { for m in s.crew.mates { if !m.lead { s.hire = Hire { model: m.model.clone(), effort: m.effort.clone() } } } } }
+        _ => {}
+    }
+}
+fn State.fill_mate(mut s: State, i: u64) { let (n, a) = (s.crew.mates[i].name.clone(), s.crew.mates[i].about.clone()); s.fill("mate_name", n); s.put_area("mate_about", a, 110.0) }
+
+// ---- a new team
+
+fn State.begin_form(mut s: State) {
+    s.making = true
+    s.crew = Crew {}
+    s.seat = ""
+    if s.staff.is_empty() {
+        // The way the last one was set up is a good beginning.
+        let p = jv(s.prefs, "team")
+        for h in jl(p, "staff") { s.staff.push(Hire { model: js(h, "model"), effort: js(h, "effort") }) }
+        s.staff.retain({ h => s.models.any({ m => js(m, "id") == h.model }) })
+        s.team_mode = if js(p, "mode") == "full" { "full" } else { "auto" }
+        let like = Hire { model: s.set("model"), effort: s.set("effort") }
+        while s.staff.len() < 4 { s.staff.push(Hire { model: like.model.clone(), effort: like.effort.clone() }) }
+    }
+    if s.paper_at("team_goal") is .None { s.put_area("team_goal", "", 130.0) }
+    s.ask_place()
+    s.again()
+    s.focus = "team_goal"
+}
+pub fn State.ask_place(mut s: State) { let _ = s.data.remove("team_place"); if !s.project.is_empty() { s.call("team", obj([("op", text("place")), ("project", text(s.project))]), "team_place", "") } }
+
+fn State.start_team(mut s: State) {
+    let goal = s.written("team_goal").trim().clone()
+    if goal.is_empty() { s.say("Write down what the team should reach.", true); s.focus = "team_goal"; return }
+    if s.project.is_empty() { s.say("Choose a folder to work in first.", true); return }
+    if !jb(s.boot, "has_key") { s.section = "account"; s.dialog = "settings"; s.opened_dialog(); return }
+    if s.asking("team_new") { return }
+    let l: Vec<std.json.Value> = []
+    let keep: Vec<std.json.Value> = []
+    for i in 0..s.staff.len() {
+        let h = Hire { model: s.staff[i].model.clone(), effort: s.staff[i].effort.clone() }
+        keep.push(obj([("model", text(h.model)), ("effort", text(h.effort))]))
+        l.push(obj([("model", text(h.model)), ("effort", text(h.effort)), ("about", text(s.val("about$i").trim().clone())), ("name", text(""))]))
+    }
+    s.keep("team", obj([("staff", list(keep)), ("mode", text(s.team_mode))]))
+    let lead = l.remove(0) ?? NIL
+    s.busy.insert("team_new", true)
+    s.call("team", obj([("op", text("new")), ("team", obj([("project", text(s.project)), ("goal", text(goal)), ("name", text("")), ("lead", lead), ("agents", list(l)), ("mode", text(s.team_mode)), ("limit", real(amount(s.val("team_limit"))))]))]), "team_new", "")
+    for i in 0..s.staff.len() { s.fill("about$i", "") }
+    s.fill("team_limit", "")
+}
+fn amount(t: str) -> f64 { std.num.parse_f64(t.replace("$$", "").replace(",", ".").trim()) ?? 0.0 }
+
+// ---- what is clicked
+
+pub fn State.act_team(mut s: State, verb: str, a: str) {
+    let id = s.crew.id.clone()
+    match verb {
+        "teams" => if a == "off" || s.board { s.leave_board() } else if s.full { s.seat_by_session() } else {
+            s.enter_board()
+            s.load_teams("enter")
+            if !s.crew.id.is_empty() { let t = s.crew.id.clone(); s.open_team(t) }
+            else if s.teams.len() > 0 { let t = js(s.teams[0], "id"); s.open_team(t) }
+            else { s.begin_form(); s.making = false }
+        }
+        "team_open" => { s.making = false; s.dialog = ""; s.open_team(a) }
+        "team_new" => { s.dialog = ""; if !s.board { s.enter_board() }; s.begin_form() }
+        "team_sit" => { let x = if s.seat == a { "" } else { a.clone() }; s.sit(x) }
+        "team_tab" => { s.seat_tab = a.clone(); s.pane_stale = true; if a == "chat" { s.focus = "draft"; s.stale = 2u8 } else if s.mate() is .Some(i) { s.fill_mate(i) } }
+        "team_list" => { s.as_list = a == "list"; s.keep("team_list", flag(s.as_list)) }
+        "team_go" => s.team("go", [], "", "")
+        "team_pause" => s.team("pause", [], "", "")
+        "team_stop" => s.team("stop", [], "", "")
+        "team_choice" => s.team("answer", [("choice", text(a))], "", "")
+        "team_take" => s.team("remove", [("member", text(a)), ("now", flag(false))], "", "")
+        "team_take_now" => s.team("remove", [("member", text(a)), ("now", flag(true))], "", "")
+        "team_keep" => s.team("keep", [("member", text(a))], "", "")
+        "team_resume" => s.team("resume", [("member", text(a))], "", "")
+        "team_save_mate" => { let (n, t) = (s.val("mate_name"), s.written("mate_about")); s.team("set_member", [("member", text(a)), ("name", text(n)), ("about", text(t))], "say", "Saved.") }
+        "team_save_task" => { let (n, t) = (s.val("task_title"), s.written("task_detail")); s.team("set_task", [("task", num(std.num.parse_i64(a) ?? 0)), ("title", text(n)), ("detail", text(t))], "say", "Saved. Whoever works on it is told.") }
+        "team_add_task" => { let (n, t) = (s.val("task_title").trim().clone(), s.written("task_detail")); if n.is_empty() { s.say("Give the task a title.", true) } else { s.team("set_task", [("title", text(n)), ("detail", text(t))], "team_made", "") } }
+        "team_save" => { let (n, g, r, l) = (s.val("team_name"), s.written("team_goal_now"), s.written("team_rules"), amount(s.val("team_limit"))); s.team("set", [("name", text(n)), ("goal", text(g)), ("rules", text(r)), ("limit", real(l))], "say", "Saved.") }
+        "team_mode" => if id.is_empty() { s.team_mode = a.clone() } else { s.team("set", [("mode", text(a))], "", "") }
+        "team_drop" => if s.sure == "drop" { s.team("set_task", [("task", num(std.num.parse_i64(a) ?? 0)), ("drop", flag(true))], "team_dropped", "") } else { s.sure = "drop" }
+        "team_first" => if s.crew.job_at(std.num.parse_i64(a) ?? 0) is .Some(i) { let (n, on) = (s.crew.jobs[i].id, s.crew.jobs[i].first); s.team("set_task", [("task", num(n)), ("first", flag(!on))], "", "") }
+        "team_owner" => { let (n, who) = cut_at(a); s.team("set_task", [("task", num(std.num.parse_i64(n) ?? 0)), ("owner", text(who))], "", "") }
+        "team_need" => if s.crew.job_at(s.job()) is .Some(i) {
+            let n = std.num.parse_i64(a) ?? 0
+            let l = s.crew.jobs[i].needs.clone()
+            if l.contains(n) { l.retain({ x => x != n }) } else { l.push(n) }
+            s.team("set_task", [("task", num(s.job())), ("needs", list(l.map { x => num(x) }))], "", "")
+        }
+        "team_count" => { let n = s.staff.len(); if a == "more" && n < 13 { let h = Hire { model: s.staff[n - 1].model.clone(), effort: s.staff[n - 1].effort.clone() }; s.staff.push(move h) } else if a == "less" && n > 2 { s.staff.truncate(n - 1) } }
+        "team_hires" => { let most = 12 - std.num.min(s.crew.agents(), 11); s.hires = if a == "more" { std.num.min(s.hires + 1, most) } else { std.num.max(s.hires - 1, 1) } }
+        "team_hire" => {
+            let l: Vec<std.json.Value> = []
+            let about = s.written("hire_about").trim().clone()
+            for _ in 0..s.hires { l.push(obj([("model", text(s.hire.model)), ("effort", text(s.hire.effort)), ("about", text(about)), ("name", text(""))])) }
+            s.team("add", [("agents", list(l))], "team_added", "")
+        }
+        // "where=model": the orchestrator, all agents, one of them, those who join, or a member.
+        "team_pick" | "team_effort" => {
+            let n = a.find("=") ?? a.len()
+            if n == a.len() { return }
+            let (at, x) = (a[0..n].clone(), a[n + 1..a.len()].clone())
+            let model = verb == "team_pick"
+            if at.starts_with("m:") { s.team("set_member", [("member", text(at[2..at.len()].clone())), (if model { "model" } else { "effort" }, text(x))], "", ""); return }
+            if at == "hire" { if model { s.hire.model = move x } else { s.hire.effort = move x }; return }
+            for i in 0..s.staff.len() { if at == "all" && i > 0 || at == "$i" { if model { s.staff[i].model = x.clone() } else { s.staff[i].effort = x.clone() } } }
+        }
+        "team_start" => s.start_team()
+        "team_delete" => { s.data.insert("team_deleting", text(a)); s.dialog = "team_delete" }
+        "team_delete_now" => { let gone = s.got("team_deleting").as_str() ?? ""; s.dialog = ""; s.call("team", obj([("op", text("delete")), ("id", text(gone))]), "team_gone", gone); if s.on() && s.teamed() { s.before = "" } }
+        // The chat of a member over the whole window, with the panes beside it, and back.
+        "team_full" => { s.full = true; s.board = false; s.again(); s.freshen() }
+        "team_back" => s.seat_by_session()
+        // From the list, for a team that may not be open.
+        "team_row_do" => { let (op, t) = cut_at(a); s.call("team", obj([("op", text(op)), ("id", text(t))]), "", "") }
+        _ => {}
+    }
+}
+/// The chat of a member was opened from elsewhere, such as a notice.
+pub fn State.seat_by_session(mut s: State) {
+    let (t, m) = (js(jv(s.meta, "team"), "team"), s.id())
+    s.making = false
+    s.open_team(t)
+    s.seat = "m:$m"
+    s.seat_tab = "chat"
+    s.again()
+}
+
+// ---- small pieces
+
+fn cost_of(n: f64) -> str { if n == 0.0 { "$$0" } else if n < 0.01 { "<$$0.01" } else { "$$${fixed(n, 2)}" } }
+
+/// Who somebody is: a round mark in their colour with the first letter, and a ring that turns while they work.
+fn badge(s: State, mut v: ui.View<Msg>, key: str, m: Mate, size: f32) {
+    let k = s.k
+    let st = v.style(ui.Style { bg: .Some(if m.lead { color(k, .Wash) } else { paint(k, m.hue, 1.0) }), radius: size / 2.0, clip_children: true })
+    let whole = size + 8.0
+    v.stack(key, ui.Box { w: .Fixed(whole), h: .Fixed(whole) }) { v =>
+        if m.running {
+            let (ink, soft) = (paint(k, m.hue, 1.0), paint(k, m.hue, 0.25))
+            v.canvas("ring", ui.Size { w: whole, h: whole }) { mut c, _t =>
+                let mid = pt(c.bounds.x + whole / 2.0, c.bounds.y + whole / 2.0)
+                c.arc(mid, whole / 2.0 - 1.0, 0.0, 6.2831, ui.canvas.StrokeStyle { width: 1.5, ink: soft })
+                c.arc(mid, whole / 2.0 - 1.0, 0.0, 1.9, ui.canvas.StrokeStyle { width: 1.8, ink, drift: .Spin { rad_per_s: 3.4 } })
+            }
+        }
+        v.col("in", ui.Box { pad: ui.Insets.all(4.0) }) { v => v.col("c", ui.Box { style: st, w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center }) { v =>
+            if m.lead { mark(mut v, k, size * 0.62) } else {
+                let (_c, n) = scalar(if m.name.is_empty() { "?" } else { m.name.clone() }, 0)
+                let ink = v.style(ui.Style { font: ui.Font.sized(size * 0.5, slot(k, .UiBold)), color: .Some(ui.Color.from_rgb(0x0c0c0cu32, 1.0)) })
+                v.text("t", if m.name.is_empty() { "?" } else { m.name[0..n].clone().upper() }, ink)
+            }
+        } }
+    }
+}
+/// What a member is at, in a few words.
+fn State.at_work(s: State, m: Mate) -> str {
+    match m.state {
+        "asks" => "Needs your answer"
+        "leaves" => if m.running { "Comes to a safe point, then leaves" } else { "Leaves the team" }
+        "held" => "Stopped by you"
+        "rest" => if m.doing.is_empty() { "Tries again in a moment" } else { m.doing.clone() }
+        "waits" => "Waits for an answer"
+        "idle" => if s.crew.state == "done" { "Finished" } else if s.crew.state == "asking" { "Waits for your answer" } else if s.crew.state != "working" { "Paused" } else if m.lead { "Waits for the agents" } else { "Free" }
+        "write" => if m.doing.is_empty() { "Writes" } else if m.doing.starts_with("a ") { "Writes ${m.doing}" } else { upper(m.doing) }
+        _ => if m.doing.is_empty() { "Thinks" } else { upper(m.doing) }
+    }
+}
+fn State.job_words(s: State, j: Job) -> str {
+    let c = s.crew
+    match j.state {
+        "ready" => if !j.wanted.is_empty() { "Ready for ${c.name_of(j.wanted)}" } else { "Ready" }
+        "waiting" => { let l = c.open_needs(j); if l.is_empty() { "Waits" } else { "Waits for ${join(l.map { n => "#$n" })}" } }
+        "working" => "${c.name_of(j.owner)} works on it"
+        "review" => "${c.name_of(j.owner)} is done, being checked"
+        "done" => "Done by ${c.name_of(j.owner)}"
+        _ => "${c.name_of(j.owner)} is stuck"
+    }
+}
+fn short_words(s: State, j: Job) -> str {
+    let c = s.crew
+    match j.state {
+        "ready" => if !j.wanted.is_empty() { "for ${c.name_of(j.wanted)}" } else { "ready" }
+        "waiting" => { let l = c.open_needs(j); if l.is_empty() { "waits" } else { "after ${join(l.map { n => "#$n" })}" } }
+        "working" => "${c.name_of(j.owner)} ${span(j.took(s.now))}"
+        "review" => "being checked"
+        "done" => "${c.name_of(j.owner)}${if j.added + j.removed > 0 { " +${j.added} −${j.removed}" } else { "" }}"
+        _ => "stuck"
+    }
+}
+/// How far a task is. Each state has a shape of its own, not only a colour.
+fn step(s: State, mut v: ui.View<Msg>, key: str, state: str, owner: str) {
+    let k = s.k
+    let hue = if s.crew.mate_at(owner) is .Some(i) { s.crew.mates[i].hue } else { 9 }
+    if state == "stuck" { icon(mut v, k, key, "warn", 16.0, .Warn); return }
+    let (add, soft, faint, light, dark) = (color(k, .Add), color(k, .Soft), color(k, .Faint), color(k, .Light), color(k, .Bg))
+    let (ink, pale) = (paint(k, hue, 1.0), paint(k, hue, 0.3))
+    // Nothing moves while the team stands still.
+    let drift: ui.canvas.Drift = if s.crew.state == "working" { .Spin { rad_per_s: 3.4 } } else { .Still }
+    v.canvas(key, ui.Size { w: 16.0, h: 16.0 }) { mut c, _t =>
+        let (x, y) = (c.bounds.x + 8.0, c.bounds.y + 8.0)
+        let mid = pt(x, y)
+        match state {
+            "done" => {
+                // Half as wide as thick, so that the ring is a full circle.
+                c.arc(mid, 3.5, 0.0, 6.2831, ui.canvas.StrokeStyle { width: 7.0, ink: add })
+                c.line(pt(x - 3.0, y + 0.2), pt(x - 0.9, y + 2.4), ui.canvas.StrokeStyle { width: 1.6, ink: dark })
+                c.line(pt(x - 0.9, y + 2.4), pt(x + 3.2, y - 2.4), ui.canvas.StrokeStyle { width: 1.6, ink: dark })
+            }
+            "working" => { c.arc(mid, 6.2, 0.0, 6.2831, ui.canvas.StrokeStyle { width: 1.8, ink: pale }); c.arc(mid, 6.2, 0.0, 2.1, ui.canvas.StrokeStyle { width: 2.0, ink, drift }) }
+            "review" => { c.arc(mid, 6.2, 0.0, 6.2831, ui.canvas.StrokeStyle { width: 1.6, ink: light }); c.arc(mid, 1.5, 0.0, 6.2831, ui.canvas.StrokeStyle { width: 3.0, ink: light }) }
+            "ready" => c.arc(mid, 6.2, 0.0, 6.2831, ui.canvas.StrokeStyle { width: 1.5, ink: soft })
+            _ => for n in 0..8 { let a = n.to_f32() * 0.7854; c.arc(mid, 6.2, a, a + 0.42, ui.canvas.StrokeStyle { width: 1.4, ink: faint }) }
+        }
+    }
+}
+
+// ---- the sidebar
+
+pub fn team_rows(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    if s.teams.is_empty() { v.col("none", ui.Box { pad: ui.Insets.all(10.0) }) { v => note(mut v, k, "t", "Your teams will be listed here. A team is one orchestrator and several agents that work on one goal together.") }; return }
+    heading(mut v, k, "h", "Teams")
+    for t in s.teams {
+        let (id, state) = (js(t, "id"), js(t, "state"))
+        let here = s.crew.id == id
+        let st = live(mut v, k, here)
+        let (done, all) = (ji(t, "done"), ji(t, "tasks"))
+        v.row(id, ui.Box { style: st, h: .Fixed(46.0), align: .Center, gap: 6.0, pad: ui.Insets { left: 10.0, right: 4.0 } }) { v =>
+            v.on_click(.Do("team_open:$id"))
+            v.col("n", ui.Box { gap: 2.0 }) { v =>
+                word(mut v, k, "t", s.g.cut(js(t, "name"), .Ui, k.ui(), 168.0), .Ui, k.ui(), if here { .Text } else { .Soft })
+                word(mut v, k, "b", s.g.cut("${if state == "done" { "Finished" } else if all == 0 { "Planning" } else { "$done of $all" }}, ${base(js(t, "project"))}", .Ui, k.small() - 0.5, 168.0), .Ui, k.small() - 0.5, .Faint)
+            }
+            if state == "asking" || jb(t, "asks") { dot(mut v, k, "w", .Warn) } else if state == "working" { dot(mut v, k, "r", .Light) } else if state == "done" { icon(mut v, k, "d", "check", 13.0, .Add) } else { icon(mut v, k, "p", "pause", 13.0, .Faint) }
+            v.row("more", ui.Box { w: .Fixed(24.0), h: .Fixed(28.0), align: .Center, justify: .Center }) { v => icon(mut v, k, "i", "dots", 14.0, .Faint) }
+            v.on_input(|move e| opens(move e, "team_row:$id"))
+        }
+        v.cursor(.Pointer)
+    }
+}
+
+// ---- the map
+
+pub fn board(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let st = if s.rim() > 0.0 { framed_as(mut v, k, .Bg, .Line, .Panel) } else { ground(mut v, k, .Bg) }
+    let c = s.crew
+    v.col("board", ui.Box { style: st, w: .Fixed(s.board_w()), h: .Fill }) { v =>
+        board_head(s, mut v)
+        if c.id.is_empty() { form(s, mut v); return }
+        if c.mates.is_empty() { v.col("wait", ui.Box { h: .Fill, align: .Center, justify: .Center }) { v => word(mut v, k, "t", "Opening the team", .Ui, k.ui(), .Faint) }; return }
+        v.col("sum", ui.Box { pad: ui.Insets { left: 24.0, right: 24.0, bottom: 12.0 }, gap: 10.0 }) { v => summary(s, mut v); news(s, mut v) }
+        rule(mut v, k, "line")
+        v.scroll("body", ui.Box { h: .Fill }) { v => v.col("in", ui.Box { pad: ui.Insets { left: 24.0, right: 24.0, top: 20.0, bottom: 24.0 }, gap: 14.0 }) { v =>
+            map(s, mut v)
+            v.row("bar", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets { top: 6.0 } }) { v =>
+                word(mut v, k, "t", if k.theme == 0 { "TASKS" } else { "Tasks" }, .UiBold, k.small() + 0.5, .Text)
+                if c.jobs.len() > 0 { word(mut v, k, "n", tally(c), .Ui, k.small(), .Faint) }
+                air(mut v, "a")
+                if c.jobs.len() > 0 { choices(mut v, k, "how", [("path", "Path"), ("list", "List")], if s.as_list { "list" } else { "path" }, "team_list") }
+                press(mut v, k, "add", "plus", if s.board_w() > 560.0 { "Add a task" } else { "" }, .Plain, true, .Do("team_sit:new"))
+            }
+            if c.jobs.is_empty() { v.row("plan", ui.Box { pad: ui.Insets { top: 10.0 }, gap: 8.0 }) { v => note(mut v, k, "t", if c.state == "working" { "The orchestrator looks at the project and cuts the goal into tasks. They appear here with the path to the goal." } else { "There is no task yet." }) } }
+            else if s.as_list { job_list(s, mut v) } else { path(s, mut v) }
+        } }
+    }
+}
+/// "2 in work, 1 to check, 3 ready": what the picture shows, in words.
+fn tally(c: Crew) -> str {
+    let out = ""
+    for p in [("working", "in work"), ("review", "being checked"), ("stuck", "stuck"), ("ready", "ready"), ("waiting", "waiting"), ("done", "done")] {
+        let n: u64 = 0
+        for j in c.jobs { if j.state == p.0 { n += 1 } }
+        if n > 0 { out.push("${if out.is_empty() { "" } else { ", " }}$n ${p.1}") }
+    }
+    move out
+}
+
+fn board_head(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let c = s.crew
+    let w = s.board_w()
+    v.row("head", ui.Box { h: .Fixed(HEAD), align: .Center, gap: 8.0, pad: ui.Insets { left: if s.side_w() > 0.0 { 24.0 } else { 9.0 }, right: 9.0 } }) { v =>
+        if s.side_w() == 0.0 { sign(mut v, k, "side", "side", false, "sidebar"); sign(mut v, k, "new", "plus", false, "team_new") }
+        if c.id.is_empty() { word(mut v, k, "t", "New team", .UiBold, k.ui(), .Text); return }
+        let (word_, ink): (str, Ink) = match c.state { "working" => ("Working", .LightText), "paused" => ("Paused", .Soft), "asking" => ("Needs you", .Warn), "done" => ("Finished", .Add), _ => ("", .Soft) }
+        word(mut v, k, "t", s.g.cut(c.name, .UiBold, k.ui(), std.num.max(w - (if w > 620.0 { 450.0 } else { 340.0 }), 90.0)), .UiBold, k.ui(), .Text)
+        if w > 620.0 { link(mut v, k, "p", s.g.cut(base(c.project), .Ui, k.small() + 0.5, 130.0), "path:${c.project}") }
+        air(mut v, "a")
+        word(mut v, k, "s", word_, .Ui, k.small() + 0.5, ink)
+        if c.state == "working" { press(mut v, k, "go", "pause", "Pause", .Plain, true, .Do("team_pause")) } else if c.state == "paused" { press(mut v, k, "go", "right", "Go on", .Main, true, .Do("team_go")) }
+        sign(mut v, k, "feed", "comment", s.seat == "feed", "team_sit:feed")
+        sign(mut v, k, "join", "person", s.seat == "add", "team_sit:add")
+        sign(mut v, k, "set", "gear", s.seat == "team", "team_sit:team")
+    }
+}
+
+/// The goal, how far it is, what it cost and how long it took.
+fn summary(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let c = s.crew
+    let w = s.inner_w()
+    let all = c.jobs.len()
+    let wide = w > 560.0
+    let say = w - if wide { 300.0 } else { 0.0 }
+    let st = live(mut v, k, false)
+    if !wide { v.row("goal", ui.Box { style: st, gap: 8.0, align: .Center }) { v => v.on_click(.Do("team_sit:team")); word(mut v, k, "t", s.g.cut(one_line(c.goal), .Ui, k.ui(), say - 10.0), .Ui, k.ui(), .Soft) }; v.cursor(.Pointer) }
+    v.row("row", ui.Box { align: .Center, gap: 22.0 }) { v =>
+        if wide {
+            v.col("goal", ui.Box { style: st, gap: 3.0 }) { v =>
+                v.on_click(.Do("team_sit:team"))
+                word(mut v, k, "c", if k.theme == 0 { "GOAL" } else { "Goal" }, .Ui, k.small() - 0.5, .Faint)
+                words(mut v, k, "t", s.g.cut(one_line(c.goal), .Ui, k.ui(), say * 1.85), .Ui, k.ui(), .Text)
+            }
+            v.cursor(.Pointer)
+        }
+        figure(mut v, k, "done", if all == 0 { "0" } else { "${c.done()}/$all" }, if all == 1 { "task done" } else { "tasks done" })
+        figure(mut v, k, "cost", cost_of(c.cost), if c.limit > 0.0 { "of ${dollars(c.limit)}" } else { "spent" })
+        figure(mut v, k, "time", hours(c.worked(s.now)), "of work")
+    }
+    if all > 0 {
+        // One piece for each task and one for the final check, those that are done first.
+        v.row("pieces", ui.Box { h: .Fixed(5.0), gap: if all > 40 { 1.0 } else { 2.0 } }) { v =>
+            let n: u64 = 0
+            for p in [("done", Ink.Add), ("review", Ink.LightText), ("working", Ink.Light), ("stuck", Ink.Warn), ("ready", Ink.Strong), ("waiting", Ink.Press)] { for j in c.jobs { if j.state == p.0 { let st = v.style(ui.Style { bg: .Some(color(k, p.1)), radius: 2.5 }); v.rect("p$n", ui.Box { style: st, h: .Fill }); n += 1 } } }
+            let st = v.style(ui.Style { bg: .Some(color(k, match c.last.state { "done" => .Add, "working" | "review" => .Light, _ => .Press })), radius: 2.5 })
+            v.rect("last", ui.Box { style: st, h: .Fill })
+        }
+    }
+}
+fn figure(mut v: ui.View<Msg>, k: Look, key: str, big: str, small: str) {
+    v.col(key, ui.Box { w: .Hug, min_w: 58.0, gap: 2.0 }) { v => word(mut v, k, "b", big, .Title, 19.0, .Text); word(mut v, k, "s", small, .Ui, k.small() - 0.5, .Faint) }
+}
+fn one_line(t: str) -> str { join_by(t.split("\n").map { l => l.trim().clone() }, " ") }
+fn join_by(l: Vec<str>, by: str) -> str { let out = ""; for x in l { if x.is_empty() { continue }; if !out.is_empty() { out.push(by) }; out.push(x) }; move out }
+
+/// What the person should know or decide, above the map.
+fn news(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let c = s.crew
+    if c.state == "asking" {
+        let st = framed(mut v, k, .Float, .Light)
+        v.col("ask", ui.Box { style: st, gap: 8.0, pad: ui.Insets.all(14.0) }) { v =>
+            words(mut v, k, "t", c.ask, .UiBold, k.ui() + 0.5, .Text)
+            words(mut v, k, "x", c.ask_text, .Ui, k.small() + 0.5, .Soft)
+            v.row("b", ui.Box { gap: 8.0 }) { v => for i in 0..c.options.len() { button(mut v, k, "o$i", c.options[i].1, if i == 0 { .Main } else { .Plain }, true, "team_choice:${c.options[i].0}") } }
+        }
+        return
+    }
+    if c.state == "paused" && !c.note.is_empty() && c.note != "You paused the team." { strip(s, mut v, "why", "pause", c.note, "", "", "") }
+    if c.state == "done" { strip(s, mut v, "end", "check", if c.landed && c.commits > 0 { "Finished. ${many(c.commits.to_u64(), "commit is", "commits are")} on ${c.into} in your project." } else { "Finished. The result is in your project." }, if s.inner_w() > 600.0 && c.added + c.removed > 0 { "+${c.added} −${c.removed} in ${many(c.files.to_u64(), "file", "files")}" } else { "" }, "Read the report", "team_sit:report") }
+    for m in c.mates {
+        if m.state == "asks" { strip(s, mut v, "a${m.id}", "question", "${m.name} needs your answer", "", "Answer", "team_sit:m:${m.id}") }
+        if m.state == "held" && !m.lead { strip(s, mut v, "h${m.id}", "stop", "You stopped ${m.name}${if m.task > 0 { " in the middle of #${m.task}" } else { "" }}", "", "Let it go on", "team_resume:${m.id}") }
+    }
+}
+
+/// Where a line from the orchestrator bends.
+fn bend(m: Mate) -> ui.canvas.Pt { if m.ay == m.by { pt((m.ax + m.bx) / 2.0, m.ay) } else { pt(m.bx, m.ay + (m.by - m.ay) * 0.35) } }
+
+fn map(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let c = s.crew
+    let w = s.inner_w()
+    v.stack("map", ui.Box { w: .Fixed(w), h: .Fixed(c.map_h) }) { v =>
+        let (still, now) = (color(k, .Strong), s.now)
+        v.canvas("wires", ui.Size { w, h: c.map_h }) { mut g, _t =>
+            let (x, y) = (g.bounds.x, g.bounds.y)
+            for m in c.mates {
+                if m.lead { continue }
+                let (a, b, mid) = (pt(x + m.ax, y + m.ay), pt(x + m.bx, y + m.by), bend(m))
+                let over = pt(x + mid.x, y + mid.y)
+                let away = m.state == "held" || m.state == "leaves"
+                if m.running {
+                    g.quad_bezier(a, over, b, ui.canvas.StrokeStyle { width: 1.5, ink: paint(k, m.hue, 0.45) })
+                    g.quad_bezier(a, over, b, ui.canvas.StrokeStyle { width: 2.5, ink: paint(k, m.hue, 1.0), s0: 0.0, s1: 0.22, tail_feather_px: 16.0, drift: .Slide { period_ns: 2600000000 } })
+                } else { g.quad_bezier(a, over, b, ui.canvas.StrokeStyle { width: 1.3, ink: still, dash_period: if away { 7.0 } else { 0.0 }, dash_duty: if away { 0.5 } else { 1.0 } }) }
+            }
+            // Messages and work on their way.
+            for p in s.sparks {
+                let t = (now - p.at).to_f32() / FLIGHT.to_f32()
+                if t < 0.0 || t >= 1.0 { continue }
+                let (i, j) = (c.mate_at(p.from) ?? 99, c.mate_at(p.to) ?? 99)
+                if i > 90 || j > 90 { continue }
+                let (head, tail) = (std.num.min(t * 1.35, 1.0), std.num.max(t * 1.35 - 0.35, 0.0))
+                let st = ui.canvas.StrokeStyle { width: 4.0, ink: paint(k, c.mates[i].hue, 1.0), s0: tail, s1: head, tail_feather_px: 26.0 }
+                if c.mates[i].lead || c.mates[j].lead {
+                    let m = if c.mates[i].lead { c.mates[j] } else { c.mates[i] }
+                    let (a, b, mid) = (pt(x + m.ax, y + m.ay), pt(x + m.bx, y + m.by), bend(m))
+                    let over = pt(x + mid.x, y + mid.y)
+                    if c.mates[i].lead { g.quad_bezier(a, over, b, st) } else { g.quad_bezier(b, over, a, st) }
+                } else {
+                    let a = c.mates[i]
+                    let b = c.mates[j]
+                    let p0 = pt(x + a.x + a.w / 2.0, y + a.y + a.h / 2.0)
+                    let p1 = pt(x + b.x + b.w / 2.0, y + b.y + b.h / 2.0)
+                    g.quad_bezier(p0, pt((p0.x + p1.x) / 2.0, (p0.y + p1.y) / 2.0 + if a.y < c.map_h / 2.0 - 60.0 { 62.0 } else { -62.0 }), p1, st)
+                }
+            }
+        }
+        for m in c.mates { mate_card(s, mut v, m) }
+    }
+}
+
+fn mate_card(s: State, mut v: ui.View<Msg>, m: Mate) {
+    let k = s.k
+    let c = s.crew
+    let on = s.seat == "m:${m.id}"
+    let hot = c.mates.any({ x => x.id == m.id }) && s.sparks.any({ p => p.to == m.id && s.now - p.at > FLIGHT * 7 / 10 && s.now - p.at < FLIGHT })
+    let edge = if on { color(k, .Text) } else if m.state == "asks" { color(k, .Warn) } else if hot || m.running { paint(k, m.hue, if hot { 1.0 } else { 0.7 }) } else { color(k, .Strong) }
+    let st = v.style(ui.Style { bg: .Some(if k.theme == 3 { ui.Color.from_rgb(0x1d1f1fu32, 1.0) } else { color(k, .Raise) }), hover_bg: .Some(if k.theme == 3 { ui.Color.from_rgb(0x272929u32, 1.0) } else { color(k, .Hover) }), border: .Some(edge), border_w: if on || hot { 1.5 } else { 1.0 }, radius: k.r(.Card), clip_children: true })
+    let size: f32 = if m.lead && m.w > 190.0 { 34.0 } else { 26.0 }
+    let inner = m.w - 24.0
+    v.col("m${m.id}", ui.Box { pad: ui.Insets { left: m.x, top: m.y } }) { v =>
+        v.col("card", ui.Box { style: st, w: .Fixed(m.w), h: .Fixed(m.h), gap: 5.0, justify: .Center, pad: ui.Insets { left: 9.0, right: 11.0 } }) { v =>
+            v.on_click(.Do("team_sit:m:${m.id}"))
+            v.row("a", ui.Box { align: .Center, gap: 6.0 }) { v =>
+                badge(s, mut v, "b", m, size)
+                v.col("n", ui.Box { gap: 1.0 }) { v =>
+                    let room = inner - size - 14.0
+                    let right = if m.w > 190.0 && m.running && m.since > 0 && s.now - m.since > 1500 { span(s.now - m.since) } else { "" }
+                    v.row("t", ui.Box { align: .Center }) { v =>
+                        word(mut v, k, "n", s.g.cut(m.name, .UiBold, k.ui(), room - if right.is_empty() { 0.0 } else { 52.0 }), .UiBold, k.ui(), .Text)
+                        air(mut v, "a")
+                        if !right.is_empty() { word(mut v, k, "s", right, .Ui, k.small() - 1.0, .Faint) }
+                    }
+                    if c.small && !m.lead { word(mut v, k, "m", s.g.cut(if m.running || m.state == "asks" || m.task == 0 { s.at_work(m) } else { "#${m.task}" }, .Ui, k.small() - 0.5, room), .Ui, k.small() - 0.5, if m.state == "asks" { .Warn } else if m.running { .Text } else { .Faint }); return }
+                    if m.lead { word(mut v, k, "m", s.g.cut(s.model_name(m.model), .Ui, k.small() - 0.5, room), .Ui, k.small() - 0.5, .Faint) }
+                    else if m.task > 0 && c.job_at(m.task) is .Some(i) { word(mut v, k, "m", s.g.cut("#${m.task} ${c.jobs[i].title}", .Ui, k.small() - 0.5, room), .Ui, k.small() - 0.5, .Soft) }
+                    else { word(mut v, k, "m", s.g.cut(if m.did > 0 { if m.w < 190.0 { "${m.did} done" } else { many(m.did, "task done", "tasks done") } } else { s.model_name(m.model) }, .Ui, k.small() - 0.5, room), .Ui, k.small() - 0.5, .Faint) }
+                }
+            }
+            if !c.small || m.lead { v.row("w", ui.Box { pad: ui.Insets { left: 3.0 } }) { v => word(mut v, k, "t", s.g.cut(s.at_work(m), .Ui, k.small(), inner), .Ui, k.small(), if m.state == "asks" { .Warn } else if m.running { .Text } else { .Faint }) } }
+        }
+        v.cursor(.Pointer)
+    }
+}
+
+// ---- the tasks
+
+/// A line from one task to the next: level, and with a soft step just before its end. `lane` is where it goes past others.
+fn tie(mut g: ui.canvas.Ctx, ax: f32, ay: f32, bx: f32, by: f32, lane: f32, st: ui.canvas.StrokeStyle) {
+    if std.f32.abs(lane - ay) > 1.0 {
+        soft_step(mut g, ax, ay, ax + 22.0, lane, st)
+        g.line(pt(ax + 22.0, lane), pt(bx - 22.0, lane), st)
+        soft_step(mut g, bx - 22.0, lane, bx, by, st)
+        return
+    }
+    let from = std.num.max(bx - 30.0, ax)
+    if from > ax { g.line(pt(ax, ay), pt(from, ay), st) }
+    soft_step(mut g, from, ay, bx, by, st)
+}
+fn soft_step(mut g: ui.canvas.Ctx, from: f32, ay: f32, bx: f32, by: f32, st: ui.canvas.StrokeStyle) {
+    if std.f32.abs(ay - by) < 1.0 { g.line(pt(from, ay), pt(bx, by), st); return }
+    let (mx, my) = ((from + bx) / 2.0, (ay + by) / 2.0)
+    g.quad_bezier(pt(from, ay), pt(mx, ay), pt(mx, my), st)
+    g.quad_bezier(pt(mx, my), pt(mx, by), pt(bx, by), st)
+}
+fn path(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let c = s.crew
+    let w = s.inner_w()
+    v.stack("path", ui.Box { w: .Fixed(w), h: .Fixed(c.path_h) }) { v =>
+        let (still, good, faint) = (color(k, .Strong), color(k, .Add), color(k, .Line))
+        v.canvas("ties", ui.Size { w, h: c.path_h }) { mut g, _t =>
+            let (x, y) = (g.bounds.x, g.bounds.y)
+            let n = c.jobs.len()
+            for t in c.ties {
+                let a = c.jobs[t.a]
+                let (bx, by) = if t.b < n { (c.jobs[t.b].x, c.jobs[t.b].y + c.job_h / 2.0) } else { (c.last.x, c.last.y + LAST_H / 2.0) }
+                let hue = if t.b < n && c.jobs[t.b].state == "working" && c.mate_at(c.jobs[t.b].owner) is .Some(i) { c.mates[i].hue } else { 0 }
+                let st = if a.state == "done" && hue > 0 { ui.canvas.StrokeStyle { width: 1.8, ink: paint(k, hue, 0.9) } } else if a.state == "done" { ui.canvas.StrokeStyle { width: 1.5, ink: good } } else { ui.canvas.StrokeStyle { width: 1.2, ink: if a.state == "waiting" { faint } else { still } } }
+                tie(mut g, x + a.x + if a.seen { c.job_w } else { HEAP_W }, y + a.y + c.job_h / 2.0, x + bx, y + by, y + t.lane, st)
+            }
+        }
+        for j in c.jobs { if j.seen { job_card(s, mut v, j) } }
+        if c.before.n > 0 { heap(s, mut v, "before", c.before, true) }
+        if c.after.n > 0 { heap(s, mut v, "after", c.after, false) }
+        last_card(s, mut v)
+    }
+}
+fn heap(s: State, mut v: ui.View<Msg>, key: str, h: Heap, done: bool) {
+    let k = s.k
+    let st = v.style(ui.Style { bg: .Some(color(k, .Bg)), hover_bg: .Some(color(k, .Hover)), border: .Some(color(k, .Line)), border_w: 1.0, radius: k.r(.Card) })
+    v.col(key, ui.Box { pad: ui.Insets { left: h.x, top: h.y } }) { v =>
+        v.col("b", ui.Box { style: st, w: .Fixed(HEAP_W), h: .Fixed(s.crew.job_h), align: .Center, justify: .Center, gap: 2.0 }) { v =>
+            v.on_click(.Do("team_list:list"))
+            v.row("n", ui.Box { align: .Center, justify: .Center, gap: 5.0 }) { v => if done { step(s, mut v, "i", "done", "") }; word(mut v, k, "t", if done { "${h.n}" } else { "+${h.n}" }, .UiBold, k.small(), .Soft) }
+            v.row("l", ui.Box { justify: .Center }) { v => word(mut v, k, "w", if done { "done" } else { "later" }, .Ui, k.small() - 1.0, .Faint) }
+        }
+        v.cursor(.Pointer)
+    }
+}
+fn job_card(s: State, mut v: ui.View<Msg>, j: Job) {
+    let k = s.k
+    let c = s.crew
+    let on = s.seat == "t:${j.id}"
+    let busy = j.state == "working" && c.state == "working"
+    let hue = if c.mate_at(j.owner) is .Some(i) { c.mates[i].hue } else { 9 }
+    let edge = if on { color(k, .Text) } else if busy { paint(k, hue, 0.75) } else if j.state == "stuck" { color(k, .Warn) } else if j.state == "review" { color(k, .Light) } else { color(k, .Line) }
+    let bg = if k.theme == 3 { ui.Color.from_rgb(0x1d1f1fu32, 1.0) } else { color(k, if j.state == "waiting" { .Bg } else { .Raise }) }
+    let st = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if k.theme == 3 { ui.Color.from_rgb(0x272929u32, 1.0) } else { color(k, .Hover) }), border: .Some(edge), border_w: if on { 1.5 } else { 1.0 }, radius: k.r(.Card), clip_children: true })
+    v.col("t${j.id}", ui.Box { pad: ui.Insets { left: j.x, top: j.y } }) { v =>
+        v.row("b", ui.Box { style: st, w: .Fixed(c.job_w), h: .Fixed(s.crew.job_h), align: .Center, gap: 8.0, pad: ui.Insets { left: 10.0, right: 8.0 } }) { v =>
+            v.on_click(.Do("team_sit:t:${j.id}"))
+            step(s, mut v, "i", j.state, j.owner)
+            v.col("n", ui.Box { gap: 2.0 }) { v =>
+                let room = c.job_w - 44.0
+                let (one, more) = if c.job_h > JOB_LOW { s.g.two("#${j.id} ${j.title}", .Ui, k.small(), room) } else { (s.g.cut("#${j.id} ${j.title}", .Ui, k.small(), room), "") }
+                word(mut v, k, "t", one, .Ui, k.small(), if j.state == "waiting" { .Soft } else { .Text })
+                if !more.is_empty() { word(mut v, k, "t2", more, .Ui, k.small(), if j.state == "waiting" { .Soft } else { .Text }) }
+                word(mut v, k, "s", s.g.cut(short_words(s, j), .Ui, k.small() - 1.0, room), .Ui, k.small() - 1.0, if j.state == "stuck" { .Warn } else if j.state == "review" { .LightText } else { .Faint })
+            }
+        }
+        v.cursor(.Pointer)
+    }
+}
+/// What all the tasks lead to.
+fn last_card(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let c = s.crew
+    let (on, done, now) = (s.seat == "t:0", c.state == "done" || c.last.state == "done", c.last.state == "working" || c.last.state == "review")
+    let st = v.style(ui.Style { bg: .Some(if k.theme == 3 { ui.Color.from_rgb(0x1d1f1fu32, 1.0) } else { color(k, if done { .AddWash } else if now { .Wash } else { .Raise }) }), hover_bg: .Some(if k.theme == 3 { ui.Color.from_rgb(0x272929u32, 1.0) } else { color(k, .Hover) }), border: .Some(color(k, if on { .Text } else if done { .Add } else if now { .Light } else { .Strong })), border_w: if on || now { 1.5 } else { 1.0 }, radius: k.r(.Panel), clip_children: true })
+    let left = c.jobs.len() - c.done()
+    v.col("last", ui.Box { pad: ui.Insets { left: c.last.x, top: c.last.y } }) { v =>
+        v.col("b", ui.Box { style: st, w: .Fixed(c.last_w), h: .Fixed(LAST_H), justify: .Center, gap: 5.0, pad: ui.Insets.xy(16.0, 0.0) }) { v =>
+            v.on_click(.Do("team_sit:t:0"))
+            v.row("h", ui.Box { align: .Center, gap: 8.0 }) { v => icon(mut v, k, "i", "flag", 16.0, if done { .Add } else if now { .LightText } else { .Soft }); word(mut v, k, "t", if k.theme == 0 { "FINAL" } else { "Final" }, .Title, 17.0, .Text) }
+            word(mut v, k, "s", if done { "Reached" } else if now && c.state == "asking" { "Needs your answer" } else if now { if c.last_w < 150.0 { "Being checked" } else { "The whole is being checked" } } else if left > 0 { if c.last_w < 150.0 { "$left to go" } else if left == 1 { "1 task to go" } else { "$left tasks to go" } } else { "Comes next" }, .Ui, k.small() - 0.5, if done { .Add } else { .Soft })
+        }
+        v.cursor(.Pointer)
+    }
+}
+fn job_list(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let c = s.crew
+    let w = s.inner_w()
+    let wide = w > 620.0
+    v.col("list", ui.Box { gap: 1.0 }) { v =>
+        for i in 0..c.jobs.len() + 1 {
+            let final_ = i == c.jobs.len()
+            let j = if final_ { c.last } else { c.jobs[i] }
+            let st = live(mut v, k, s.seat == "t:${j.id}")
+            v.row_ix(i, ui.Box { style: st, h: .Fixed(34.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(8.0, 0.0) }) { v =>
+                v.on_click(.Do("team_sit:t:${j.id}"))
+                if final_ { icon(mut v, k, "f", "flag", 16.0, if j.state == "done" { .Add } else { .Soft }) } else { step(s, mut v, "i", j.state, j.owner) }
+                v.row("id", ui.Box { w: .Fixed(30.0) }) { v => word(mut v, k, "n", if final_ { "" } else { "#${j.id}" }, .Ui, k.small(), .Faint) }
+                let side: f32 = if wide { 380.0 } else { 220.0 }
+                word(mut v, k, "t", s.g.cut(if final_ { "Final check" } else { j.title.clone() }, .Ui, k.ui(), w - side - 92.0), .Ui, k.ui(), if j.state == "waiting" { .Soft } else { .Text })
+                air(mut v, "a")
+                word(mut v, k, "s", s.g.cut(if final_ { match j.state { "done" => "Done", "working" | "review" => "Being checked", _ => "After all others" } } else { s.job_words(j) }, .Ui, k.small(), if wide { 230.0 } else { 150.0 }), .Ui, k.small(), if j.state == "stuck" { .Warn } else { .Soft })
+                if wide { v.row("d", ui.Box { w: .Fixed(84.0), justify: .End, gap: 6.0 }) { v => if j.added + j.removed > 0 { word(mut v, k, "p", "+${j.added}", .Ui, k.small() - 0.5, .Add); word(mut v, k, "m", "−${j.removed}", .Ui, k.small() - 0.5, .Del) } } }
+                v.row("m", ui.Box { w: .Fixed(54.0), justify: .End }) { v => if j.took(s.now) > 0 { word(mut v, k, "t", hours(j.took(s.now)), .Ui, k.small() - 0.5, .Faint) } }
+            }
+            v.cursor(.Pointer)
+        }
+    }
+}
+
+// ---- beside the map
+
+pub fn panel(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let w = s.panel_px()
+    if s.w >= 1000.0 {
+        let edge = v.style(ui.Style { bg: .Some(if s.rim() > 0.0 { ui.Color.clear() } else { color(k, .Line) }), hover_bg: .Some(color(k, if s.rim() > 0.0 { .Strong } else { .Light })), radius: 4.0 })
+        v.rect("grip", ui.Box { style: edge, w: .Fixed(s.grip()), h: .Fill })
+        v.on_drag { e => .Some(.Size { what: "panel", x: e.rect.x + s.grip() + e.dx, ends: e.kind == .End || e.kind == .Cancel }) }
+        v.cursor(.ResizeEW)
+    }
+    let st = if s.rim() > 0.0 { framed_as(mut v, k, .Bg, .Line, .Panel) } else { ground(mut v, k, .Side) }
+    v.col("main", ui.Box { style: st, w: .Fixed(w), h: .Fill, align: .Center }) { v =>
+        panel_head(s, mut v, w)
+        rule(mut v, k, "line")
+        if s.mate() is .Some(i) {
+            let m = s.crew.mates[i]
+            if s.seat_tab == "about" { mate_page(s, mut v, m) } else if s.id() != m.id { v.col("wait", ui.Box { h: .Fill, align: .Center, justify: .Center }) { v => word(mut v, k, "t", "Opening the chat", .Ui, k.small(), .Faint) } } else { talk(s, mut v) }
+            return
+        }
+        if s.job() >= 0 { if s.seat_tab == "result" { page(s, mut v, w) } else { task_page(s, mut v) }; return }
+        match s.seat {
+            "team" => team_page(s, mut v)
+            "add" => add_page(s, mut v)
+            "new" => new_task(s, mut v)
+            _ => page(s, mut v, w)
+        }
+    }
+}
+fn page(s: State, mut v: ui.View<Msg>, w: f32) { v.col("sheet", ui.Box { h: .Fill, pad: ui.Insets { left: 18.0, top: 8.0 } }) { v => paper(s, mut v, PANE, "page", w - 24.0, s.pages[PANE].h) } }
+
+fn tabs_of(s: State, mut v: ui.View<Msg>, l: Vec<(str, str)>) {
+    let k = s.k
+    for p in l {
+        let on = s.seat_tab == p.0
+        let st = live_as(mut v, k, on, .Button)
+        v.row(p.0, ui.Box { style: st, w: .Hug, h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { v => v.on_click(.Do("team_tab:${p.0}")); word(mut v, k, "n", p.1, .Ui, k.small() + 0.5, if on { .Text } else { .Soft }) }
+        v.cursor(.Pointer)
+    }
+}
+fn panel_head(s: State, mut v: ui.View<Msg>, w: f32) {
+    let k = s.k
+    let c = s.crew
+    v.row("head", ui.Box { h: .Fixed(HEAD), align: .Center, gap: 5.0, pad: ui.Insets { left: 12.0, right: 9.0 } }) { v =>
+        if s.w < 1000.0 { sign(mut v, k, "back", "left", false, "team_sit:${s.seat}") }
+        if s.mate() is .Some(i) {
+            let m = c.mates[i]
+            badge(s, mut v, "b", m, 22.0)
+            word(mut v, k, "n", s.g.cut(m.name, .UiBold, k.ui(), w - 250.0), .UiBold, k.ui(), .Text)
+            air(mut v, "a")
+            tabs_of(s, mut v, [("chat", "Chat"), ("about", "About")])
+            sign(mut v, k, "full", "open", false, "team_full")
+        } else if s.job() >= 0 {
+            let n = s.job()
+            if n == 0 { icon(mut v, k, "f", "flag", 16.0, .Soft) } else if c.job_at(n) is .Some(i) { step(s, mut v, "i", c.jobs[i].state, c.jobs[i].owner) }
+            word(mut v, k, "n", if n == 0 { "Final check" } else { "Task #$n" }, .UiBold, k.ui(), .Text)
+            air(mut v, "a")
+            tabs_of(s, mut v, [("task", "Task"), ("result", "Result")])
+        } else {
+            word(mut v, k, "n", match s.seat { "team" => "The team", "add" => "Add agents", "new" => "A new task", "report" => "Report", _ => "Messages" }, .UiBold, k.ui(), .Text)
+            air(mut v, "a")
+        }
+        sign(mut v, k, "x", "close", false, "team_sit:${s.seat}")
+    }
+}
+
+fn label_(mut v: ui.View<Msg>, k: Look, key: str, t: str) { word(mut v, k, key, t, .Ui, k.small(), .Soft) }
+/// A writing area with its name above it.
+fn write_in(s: State, mut v: ui.View<Msg>, key: str, name: str, title: str, hint: str, h: f32) {
+    v.col(key, ui.Box { gap: 5.0 }) { v => if !title.is_empty() { label_(mut v, s.k, "l", title) }; v.stack("w", ui.Box { h: .Fixed(h) }) { v => area(s, mut v, name, hint) } }
+}
+/// A line of a page: a name at the left, and what it is at the right.
+fn fact(mut v: ui.View<Msg>, k: Look, key: str, t: str, x: str) { v.row(key, ui.Box { h: .Fixed(24.0), align: .Center }) { v => word(mut v, k, "t", t, .Ui, k.small() + 0.5, .Faint); air(mut v, "a"); word(mut v, k, "x", x, .Ui, k.small() + 0.5, .Soft) } }
+
+fn team_page(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let c = s.crew
+    v.scroll("page", ui.Box { h: .Fill }) { v => v.col("in", ui.Box { pad: ui.Insets.all(16.0), gap: 14.0 }) { v =>
+        v.col("n", ui.Box { gap: 5.0 }) { v => label_(mut v, k, "l", "Name"); field(s, mut v, "f", "team_name", "Name", .Fill, "team_save") }
+        write_in(s, mut v, "g", "team_goal_now", "Goal", "What the team should reach", 150.0)
+        write_in(s, mut v, "r", "team_rules", "Rules for everybody", "Names, formats and limits that every agent has to know. The orchestrator writes here too.", 130.0)
+        v.row("l", ui.Box { align: .Center, gap: 8.0 }) { v => label_(mut v, k, "l", "Stop when it cost"); air(mut v, "a"); field(s, mut v, "f", "team_limit", "No limit", .Fixed(100.0), "team_save") }
+        v.row("b", ui.Box { align: .Center, gap: 8.0 }) { v => button(mut v, k, "s", "Save", .Main, true, "team_save"); note(mut v, k, "n", "A new goal wakes the orchestrator, and it changes the plan.") }
+        rule(mut v, k, "r1")
+        v.row("m", ui.Box { align: .Center }) { v => label_(mut v, k, "l", "May do"); air(mut v, "a"); choices(mut v, k, "c", [("auto", "Auto"), ("full", "Full access")], c.mode, "team_mode") }
+        fact(mut v, k, "f1", "Works in", if c.git { "a copy for each agent" } else { "one folder together" })
+        fact(mut v, k, "f2", "Folder", s.g.cut(s.tilde(c.project), .Ui, k.small() + 0.5, s.panel_px() - 130.0))
+        rule(mut v, k, "r2")
+        label_(mut v, k, "what", "What each of them cost")
+        for m in c.mates { v.row("m${m.id}", ui.Box { h: .Fixed(30.0), align: .Center, gap: 7.0 }) { v => badge(s, mut v, "b", m, 18.0); word(mut v, k, "n", s.g.cut(m.name, .Ui, k.small() + 0.5, 110.0), .Ui, k.small() + 0.5, .Text); word(mut v, k, "m", s.g.cut(s.model_name(m.model), .Ui, k.small() - 0.5, std.num.max(s.panel_px() - 280.0, 40.0)), .Ui, k.small() - 0.5, .Faint); air(mut v, "a"); word(mut v, k, "c", cost_of(m.cost), .Ui, k.small() + 0.5, .Soft) } }
+        v.row("d", ui.Box { gap: 8.0, pad: ui.Insets { top: 6.0 } }) { v => if c.state == "working" { button(mut v, k, "s", "Stop everybody now", .Plain, true, "team_stop") }; button(mut v, k, "d", "Delete this team", .Danger, true, "team_delete:${c.id}") }
+    } }
+}
+
+fn mate_page(s: State, mut v: ui.View<Msg>, m: Mate) {
+    let k = s.k
+    let c = s.crew
+    v.scroll("page", ui.Box { h: .Fill }) { v => v.col("in", ui.Box { pad: ui.Insets.all(16.0), gap: 14.0 }) { v =>
+        if !m.lead { v.col("n", ui.Box { gap: 5.0 }) { v => label_(mut v, k, "l", "Name"); field(s, mut v, "f", "mate_name", "Name", .Fill, "team_save_mate:${m.id}") } }
+        write_in(s, mut v, "a", "mate_about", if m.lead { "How it should lead" } else { "What it is for, and how it should work" }, if m.lead { "For example: many small tasks" } else { "For example: the interface only" }, 110.0)
+        v.row("b", ui.Box {}) { v => button(mut v, k, "s", "Save", .Main, true, "team_save_mate:${m.id}") }
+        rule(mut v, k, "r1")
+        v.row("m", ui.Box { align: .Center }) { v => label_(mut v, k, "l", "Model"); air(mut v, "a"); chooser(mut v, k, "c", "", s.g.cut(s.model_name(m.model), .Ui, k.small() + 0.5, s.panel_px() - 150.0), "team_model:m:${m.id}", .Text) }
+        v.row("e", ui.Box { align: .Center }) { v => label_(mut v, k, "l", "Effort"); air(mut v, "a"); chooser(mut v, k, "c", "", effort_name(m.effort), "team_effort:m:${m.id}", .Text) }
+        rule(mut v, k, "r2")
+        fact(mut v, k, "f0", "Now", s.g.cut(s.at_work(m), .Ui, k.small() + 0.5, s.panel_px() - 120.0))
+        fact(mut v, k, "f1", "Cost", cost_of(m.cost))
+        fact(mut v, k, "f2", "In its head", "${tokens(m.context)} tokens")
+        fact(mut v, k, "f3", "Read", "${tokens(m.read)}, ${if m.read > 0.0 { fixed(100.0 * m.cached / m.read, 0) } else { "0" }}% from the cache")
+        fact(mut v, k, "f4", "Written", tokens(m.wrote))
+        if !m.lead {
+            let some = false
+            for j in c.jobs { if j.owner == m.id { some = true } }
+            if some {
+                rule(mut v, k, "r3")
+                label_(mut v, k, "jobs", "Its tasks")
+                v.col("jl", ui.Box { gap: 1.0 }) { v => for j in c.jobs { if j.owner == m.id {
+                    let st = live(mut v, k, false)
+                    v.row("j${j.id}", ui.Box { style: st, h: .Fixed(30.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(6.0, 0.0) }) { v => v.on_click(.Do("team_sit:t:${j.id}")); step(s, mut v, "i", j.state, j.owner); word(mut v, k, "t", s.g.cut("#${j.id} ${j.title}", .Ui, k.small() + 0.5, s.panel_px() - 90.0), .Ui, k.small() + 0.5, .Soft) }
+                    v.cursor(.Pointer)
+                } } }
+            }
+            rule(mut v, k, "r4")
+            if m.state == "leaves" {
+                note(mut v, k, "ln", "${m.name} brings its work to a safe point. What it has done so far stays, and somebody else goes on from there.")
+                v.row("lv", ui.Box { gap: 8.0 }) { v => button(mut v, k, "k", "Keep ${m.name}", .Plain, true, "team_keep:${m.id}"); button(mut v, k, "n", "Leave right now", .Danger, true, "team_take_now:${m.id}") }
+            } else {
+                v.row("lv", ui.Box { gap: 8.0 }) { v => if m.state == "held" { button(mut v, k, "r", "Let it go on", .Main, true, "team_resume:${m.id}") }; button(mut v, k, "t", "Take ${m.name} out of the team", .Danger, c.agents() > 1, "team_take:${m.id}") }
+                note(mut v, k, "ln", if c.agents() > 1 { "It first comes to a safe point. Its work isn’t lost: the orchestrator gives the rest to somebody else." } else { "A team needs at least one agent." })
+            }
+        }
+    } }
+}
+
+fn task_page(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let c = s.crew
+    let n = s.job()
+    let info = s.got("team_task")
+    let t = jv(info, "task")
+    if info is .Null { v.col("wait", ui.Box { h: .Fill, align: .Center, justify: .Center }) { v => word(mut v, k, "t", "Opening the task", .Ui, k.small(), .Faint) }; return }
+    v.scroll("page", ui.Box { h: .Fill }) { v => v.col("in", ui.Box { pad: ui.Insets.all(16.0), gap: 14.0 }) { v =>
+        if n == 0 {
+            words(mut v, k, "a", if js(t, "detail").is_empty() { "When every task is done, the orchestrator builds, runs and tests the whole and compares it with your goal. What is missing becomes a new task. When all of it is there, the result goes into your project." } else { js(t, "detail") }, .Ui, k.ui(), .Text)
+            let left = c.jobs.len() - c.done()
+            fact(mut v, k, "l", "Tasks to go", "$left")
+            fact(mut v, k, "t", "Goes to", if c.into.is_empty() { s.g.cut(base(c.project), .Ui, k.small() + 0.5, 200.0) } else { c.into.clone() })
+            return
+        }
+        let .Some(i) = c.job_at(n) else { return }
+        let j = c.jobs[i]
+        let over = j.state == "done"
+        words(mut v, k, "st", s.job_words(j), .Ui, k.small() + 0.5, if j.state == "stuck" { .Warn } else if j.state == "review" { .LightText } else { .Soft })
+        if !j.note.is_empty() && !over { let st = framed(mut v, k, .Raise, if j.state == "stuck" { .Warn } else { .Line }); v.col("note", ui.Box { style: st, pad: ui.Insets.all(10.0) }) { v => words(mut v, k, "t", j.note, .Ui, k.small() + 0.5, .Soft) } }
+        if over {
+            words(mut v, k, "ti", j.title, .UiBold, k.ui() + 1.0, .Text)
+            words(mut v, k, "de", js(t, "detail"), .Ui, k.small() + 0.5, .Soft)
+        } else {
+            v.col("n", ui.Box { gap: 5.0 }) { v => label_(mut v, k, "l", "Title"); field(s, mut v, "f", "task_title", "Title", .Fill, "team_save_task:$n") }
+            write_in(s, mut v, "d", "task_detail", "What has to be done", "Everything the agent has to know", 180.0)
+            v.row("b", ui.Box { gap: 8.0 }) { v => button(mut v, k, "s", "Save", .Main, true, "team_save_task:$n"); button(mut v, k, "x", if s.sure == "drop" { "Yes, take it off" } else { "Take it off the board" }, .Danger, true, "team_drop:$n") }
+            rule(mut v, k, "r1")
+            v.row("o", ui.Box { align: .Center }) { v => label_(mut v, k, "l", "Who should do it"); air(mut v, "a"); chooser(mut v, k, "c", "person", if j.wanted.is_empty() { "Whoever is free" } else { c.name_of(j.wanted) }, "team_owner", .Text) }
+            v.row("fi", ui.Box { align: .Center }) { v => label_(mut v, k, "l", "Before all others"); air(mut v, "a"); switch(mut v, k, "c", j.first, "team_first:$n") }
+            if c.jobs.len() > 1 { v.row("ne", ui.Box { align: .Center, gap: 6.0 }) { v => label_(mut v, k, "l", "Needs first"); air(mut v, "a"); word(mut v, k, "w", if j.needs.is_empty() { "nothing" } else { join(j.needs.map { x => "#$x" }) }, .Ui, k.small() + 0.5, .Soft); chooser(mut v, k, "c", "", "Change", "team_needs", .Text) } }
+        }
+        rule(mut v, k, "r2")
+        if !j.owner.is_empty() { fact(mut v, k, "f1", if over || j.state == "review" { "Done by" } else { "Last with" }, c.name_of(j.owner)) }
+        if j.took(s.now) > 0 { fact(mut v, k, "f2", "Time", span(j.took(s.now))) }
+        if j.tries > 1 { fact(mut v, k, "f3", "Handed out", "${j.tries} times") }
+        if j.files > 0 { fact(mut v, k, "f4", "Changes", "+${j.added} −${j.removed} in ${many(j.files.to_u64(), "file", "files")}") }
+        let held = jt(info, "claims")
+        if held.len() > 0 { fact(mut v, k, "f5", "Keeps for itself", s.g.cut(join(held.map { f => base(f) }), .Ui, k.small() + 0.5, 220.0)) }
+    } }
+}
+fn new_task(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    v.col("page", ui.Box { h: .Fill, pad: ui.Insets.all(16.0), gap: 14.0 }) { v =>
+        v.col("n", ui.Box { gap: 5.0 }) { v => label_(mut v, k, "l", "Title"); field(s, mut v, "f", "task_title", "What is it about?", .Fill, "") }
+        write_in(s, mut v, "d", "task_detail", "What has to be done", "What is true when it’s done", 180.0)
+        v.row("b", ui.Box {}) { v => button(mut v, k, "s", "Put it on the board", .Main, true, "team_add_task") }
+        note(mut v, k, "x", "A free agent takes it, like the others. The orchestrator hears of it and puts it in the right order if that matters. For bigger changes, just write to the orchestrator.")
+    }
+}
+/// How many: less, the number, more.
+fn stepper(mut v: ui.View<Msg>, k: Look, key: str, n: u64, verb: str) {
+    v.row(key, ui.Box { w: .Hug, align: .Center, gap: 4.0 }) { v => press(mut v, k, "l", "min", "", .Plain, true, .Do("$verb:less")); v.row("n", ui.Box { w: .Fixed(34.0), justify: .Center }) { v => word(mut v, k, "t", "$n", .UiBold, k.ui() + 2.0, .Text) }; press(mut v, k, "m", "plus", "", .Plain, true, .Do("$verb:more")) }
+}
+fn add_page(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let room = 12 - std.num.min(s.crew.agents(), 12)
+    v.col("page", ui.Box { h: .Fill, pad: ui.Insets.all(16.0), gap: 14.0 }) { v =>
+        if room == 0 { note(mut v, k, "x", "The team is full. More than twelve agents only get in each other’s way."); return }
+        v.row("n", ui.Box { align: .Center }) { v => label_(mut v, k, "l", "How many"); air(mut v, "a"); stepper(mut v, k, "c", s.hires, "team_hires") }
+        v.row("m", ui.Box { align: .Center }) { v => label_(mut v, k, "l", "Model"); air(mut v, "a"); chooser(mut v, k, "c", "", s.g.cut(s.model_name(s.hire.model), .Ui, k.small() + 0.5, s.panel_px() - 150.0), "team_model:hire", .Text) }
+        v.row("e", ui.Box { align: .Center }) { v => label_(mut v, k, "l", "Effort"); air(mut v, "a"); chooser(mut v, k, "c", "", effort_name(s.hire.effort), "team_effort:hire", .Text) }
+        write_in(s, mut v, "a", "hire_about", "What they are for (optional)", "For example: tests only", 90.0)
+        v.row("b", ui.Box {}) { v => button(mut v, k, "s", if s.hires == 1 { "Add the agent" } else { "Add ${s.hires} agents" }, .Main, true, "team_hire") }
+        note(mut v, k, "x", "They take tasks that are ready. If there aren’t enough, the orchestrator cuts the work anew or tells them what to do.")
+    }
+}
+
+// ---- pages of text
+
+/// Lays out the messages, the report, or what a task brought.
+pub fn lay_team(s: State, mut g: Widths, mut p: Pen) {
+    let k = s.k
+    let c = s.crew
+    p.w = s.panel_px() - 48.0
+    if s.job() >= 0 {
+        let info = s.got("team_task")
+        let t = jv(info, "task")
+        if info is .Null { return }
+        let report = js(t, "report")
+        if report.is_empty() && js(info, "patch").is_empty() { p.gap(8.0); p.say(mut g, if s.job() == 0 { "The report comes when the final check is over." } else { "There is nothing yet. What the agent reports and what it changed will stand here." }, .Ui, k.small() + 0.5, .Faint); return }
+        if !report.is_empty() { p.markdown(mut g, report, k.prose()); p.gap(14.0) }
+        for f in patches(js(info, "patch")) { p.say(mut g, f.0, .Mono, k.small(), .Soft); p.gap(3.0); lay_diff(s, mut g, mut p, f.1, 0.0, 600, false); p.gap(12.0) }
+        return
+    }
+    if s.seat == "report" { p.markdown(mut g, if c.report.is_empty() { "There is no report yet." } else { c.report.clone() }, k.prose()); return }
+    if s.seat != "feed" { return }
+    if c.told.is_empty() { p.say(mut g, "What the members of the team tell each other will stand here.", .Ui, k.small() + 0.5, .Faint); return }
+    // The newest first.
+    for at in 0..c.told.len() {
+        let m = c.told[c.told.len() - 1 - at]
+        let (x, size): (f32, f32) = (0.0, k.small() + 0.5)
+        let segs: Vec<Seg> = []
+        for w in [(m.from.clone(), true), (m.to.clone(), false)] {
+            let name = if w.0.is_empty() { if w.1 { "Ghost" } else { continue } } else { c.name_of(w.0) }
+            if !w.1 { segs.push(Seg { x, text: "→", face: .Ui, size, ink: .Faint, kind: .Mute }); x += 18.0 }
+            let known = c.mate_at(w.0)
+            segs.push(Seg { x, text: name.clone(), face: .UiBold, size, ink: .Text, rgb: if known is .Some(i) && !c.mates[i].lead { bright(k, c.mates[i].hue) } else { 0u32 }, act: if known is .Some(_) { "team_sit:m:${w.0}" } else { "" } })
+            x += g.text(name, .UiBold, size) + 8.0
+        }
+        if m.task > 0 { let t = "#${m.task}"; segs.push(Seg { x, text: t.clone(), face: .Ui, size, ink: .LightText, act: "team_sit:t:${m.task}" }) }
+        let time = clock(k, m.ts)
+        segs.push(Seg { x: p.w - g.text(time, .Ui, size - 1.0) - 6.0, text: time, face: .Ui, size: size - 1.0, ink: .Faint, kind: .Mute })
+        p.put(Line { h: std.f32.round(size * 1.7), segs: move segs })
+        let what = match m.kind { "give" => "Gets the task: ${m.text}", "take" => "Accepted: ${m.text}", "back" => "Sent back: ${m.text}", "stuck" => "Stuck: ${m.text}", "goal" => "The goal: ${m.text}", _ => m.text.clone() }
+        if m.kind == "done" || m.kind == "end" { p.markdown(mut g, short(what, 1500), k.small() + 1.0) } else { p.say(mut g, short(what, 1500), .Prose, k.small() + 1.0, .Soft) }
+        p.gap(13.0)
+    }
+}
+/// The colour of somebody's name as text. On a light ground it is darker.
+fn bright(k: Look, hue: u64) -> u32 {
+    let c = tint(k, hue)
+    if k.theme != 2 { return c }
+    let (r, g, b) = (c / 65536u32, c / 256u32 % 256u32, c % 256u32)
+    (r * 6u32 / 10u32) * 65536u32 + (g * 6u32 / 10u32) * 256u32 + b * 6u32 / 10u32
+}
+
+// ---- setting one up
+
+fn form(s: State, mut v: ui.View<Msg>) {
+    let k = s.k
+    let w = std.num.min(s.board_w() - 48.0, 720.0)
+    let slim = w < 560.0
+    v.scroll("form", ui.Box { h: .Fill }) { v => v.col("mid", ui.Box { align: .Center, pad: ui.Insets { top: 18.0, bottom: 30.0 } }) { v => v.col("in", ui.Box { w: .Fixed(w), gap: 16.0 }) { v =>
+        v.col("head", ui.Box { gap: 6.0 }) { v =>
+            word(mut v, k, "h", if k.theme == 0 { "WHAT SHOULD THE TEAM REACH?" } else { "What should the team reach?" }, .Title, if k.theme == 0 { 27.0 } else { 22.0 }, .Text)
+            words(mut v, k, "t", "The orchestrator cuts your goal into tasks, the agents work on them at the same time, and every result is checked before it counts. Made for work that takes hours.", .Ui, k.small() + 0.5, .Soft)
+        }
+        v.stack("goal", ui.Box { h: .Fixed(130.0) }) { v => area(s, mut v, "team_goal", "Describe the finished result, what matters to you and what must not change") }
+        v.row("where", ui.Box { align: .Center, gap: 8.0 }) { v =>
+            chooser(mut v, k, "folder", "folder", if s.project.is_empty() { "Choose a folder" } else { short(s.tilde(s.project), if slim { 30 } else { 60 }) }, "folders", .Soft)
+        }
+        let p = s.got("team_place")
+        if p.is_object() { note(mut v, k, "place", if !jb(p, "git") { "This folder has no Git history, so all of them work in the same folder and take turns with the files. With Git, each gets a copy of its own." } else if ji(p, "loose") > 0 { "Each agent gets a copy of its own, made from your last commit. ${many(ji(p, "loose").to_u64(), "uncommitted file isn’t", "uncommitted files aren’t")} part of it." } else { "Each agent gets a copy of its own. Your files stay as they are until the result is finished." }) }
+        let st = framed(mut v, k, .Raise, .Line)
+        v.col("lead", ui.Box { style: st, gap: 8.0, pad: ui.Insets { left: 12.0, right: 8.0, top: 9.0, bottom: 9.0 } }) { v => hire_row(s, mut v, 0, w - 22.0); note(mut v, k, "t", "Plans, gives out the tasks and checks the results. A strong model pays off here.") }
+        v.row("count", ui.Box { align: .Center, gap: 10.0 }) { v =>
+            word(mut v, k, "t", if k.theme == 0 { "AGENTS" } else { "Agents" }, .UiBold, k.small() + 0.5, .Text)
+            stepper(mut v, k, "c", s.staff.len().saturating_sub(1), "team_count")
+            air(mut v, "a")
+            if s.staff.len() > 2 { chooser(mut v, k, "all", "", if slim { "Model for all" } else { "One model for all" }, "team_model:all", .Soft); chooser(mut v, k, "alle", "", "Effort for all", "team_effort:all", .Soft) }
+        }
+        let st = framed(mut v, k, .Raise, .Line)
+        v.col("staff", ui.Box { style: st, pad: ui.Insets { left: 12.0, right: 8.0, top: 4.0, bottom: 4.0 } }) { v => for i in 1..std.num.max(s.staff.len(), 1) { hire_row(s, mut v, i, w - 22.0) } }
+        v.row("rest", ui.Box { align: .Center, gap: 10.0 }) { v =>
+            label_(mut v, k, "l", "May do")
+            choices(mut v, k, "m", [("auto", "Auto"), ("full", "Full access")], s.team_mode, "team_mode")
+            air(mut v, "a")
+            label_(mut v, k, "l2", if slim { "Limit" } else { "Stop when it cost" })
+            field(s, mut v, "f", "team_limit", "No limit", .Fixed(100.0), "")
+        }
+    } } }
+    // Always in sight, however many agents there are.
+    v.col("foot", ui.Box { align: .Center, pad: ui.Insets { top: 10.0, bottom: 14.0 } }) { v => v.row("go", ui.Box { w: .Fixed(w), align: .Center, gap: 12.0 }) { v =>
+        let busy = s.asking("team_new")
+        press(mut v, k, "b", "team", if busy { "Getting everybody ready" } else { "Start the team" }, .Main, !busy && s.ready, .Do("team_start"))
+        word(mut v, k, "n", s.g.cut("It begins right away. Everything can be changed while it works.", .Ui, k.small(), w - 190.0), .Ui, k.small(), .Faint)
+    } }
+}
+/// One member of the new team: who, which model, how hard it thinks, and what it is for.
+fn hire_row(s: State, mut v: ui.View<Msg>, i: u64, w: f32) {
+    let k = s.k
+    if i >= s.staff.len() { return }
+    let h = s.staff[i]
+    let names = ["Mia", "Leo", "Ada", "Max", "Zoe", "Sam", "Ivy", "Ben", "Eva", "Kai", "Uma", "Tom"]
+    let m = Mate { lead: i == 0, name: if i == 0 { "Orchestrator" } else { names[(i - 1) % 12].clone() }, hue: i }
+    v.row("h$i", ui.Box { h: .Fixed(38.0), align: .Center, gap: 8.0 }) { v =>
+        badge(s, mut v, "b", m, 22.0)
+        v.row("n", ui.Box { w: .Fixed(if i == 0 { 104.0 } else { 40.0 }) }) { v => word(mut v, k, "t", m.name, .UiBold, k.small() + 0.5, .Text) }
+        if i > 0 && w > 560.0 { field(s, mut v, "f", "about$i", "What it is for (optional)", .Fill, "") } else { air(mut v, "a") }
+        chooser(mut v, k, "m", "", s.g.cut(s.model_name(h.model), .Ui, k.small() + 0.5, 150.0), "team_model:$i", .Soft)
+        chooser(mut v, k, "e", "", effort_name(h.effort), "team_effort:$i", .Soft)
+    }
+}
+
+pub fn team_gone_card(s: State, mut v: ui.View<Msg>, b: ui.Box) {
+    let k = s.k
+    let id = s.got("team_deleting").as_str() ?? ""
+    let (name, state) = ("", "")
+    for t in s.teams { if js(t, "id") == id { name = js(t, "name"); state = js(t, "state") } }
+    v.col("team_delete", b) { v =>
+        v.on_click(.Fresh)
+        words(mut v, k, "h", "Delete “$name”?", .UiBold, k.ui() + 2.0, .Text)
+        words(mut v, k, "t", if state == "done" { "The chats of all its members and the board are gone for good. The result stays in your project." } else { "The chats of all its members, the board and the work that isn’t in your project yet are gone for good." }, .Ui, k.small() + 0.5, .Soft)
+        v.row("b", ui.Box { gap: 8.0 }) { v => button(mut v, k, "a", "Delete", .Danger, true, "team_delete_now"); button(mut v, k, "c", "Cancel", .Quiet, true, "close") }
+    }
+}
+
+/// Which model and effort a place has: "all", "hire", the number of a place in the new team, or "m:" and a member.
+pub fn State.hired(s: State, at: str) -> Hire {
+    if at == "hire" { return Hire { model: s.hire.model.clone(), effort: s.hire.effort.clone() } }
+    if at.starts_with("m:") { return if s.crew.mate_at(at[2..at.len()]) is .Some(i) { Hire { model: s.crew.mates[i].model.clone(), effort: s.crew.mates[i].effort.clone() } } else { Hire {} } }
+    let n = if at == "all" { 1 } else { std.num.parse_u64(at) ?? 99 }
+    if n < s.staff.len() { Hire { model: s.staff[n].model.clone(), effort: s.staff[n].effort.clone() } } else { Hire {} }
+}
+/// The menus that belong to teams. Whether it was one of them.
+pub fn State.team_items(s: State, name: str, a: str, mut out: Vec<Item>) -> bool {
+    match name {
+        "team_effort" => {
+            let now = s.hired(a)
+            let model = now.model.clone()
+            let has = jt(s.model_of(model), "efforts")
+            if has.is_empty() { has = ["low", "high", "max"] }
+            for e in has { out.push(it(effort_name(e), "", "", e == now.effort, "team_effort:$a=$e")) }
+        }
+        "team_owner" => {
+            let n = s.job()
+            let now = if s.crew.job_at(n) is .Some(i) { s.crew.jobs[i].wanted.clone() } else { "" }
+            out.push(it("Whoever is free", "", "", now.is_empty(), "team_owner:$n:"))
+            for m in s.crew.mates { if !m.lead { out.push(it(m.name, "", "person", now == m.id, "team_owner:$n:${m.id}")) } }
+        }
+        "team_needs" => if s.crew.job_at(s.job()) is .Some(i) {
+            let has = s.crew.jobs[i].needs.clone()
+            for j in s.crew.jobs { if j.id != s.crew.jobs[i].id { out.push(it("#${j.id} ${j.title}", "", "", has.contains(j.id), "team_need:${j.id}")) } }
+        }
+        "team_row" => for t in s.teams {
+            if js(t, "id") != a { continue }
+            if js(t, "state") == "working" { out.push(it("Pause", "", "pause", false, "team_row_do:pause:$a")) } else if js(t, "state") == "paused" { out.push(it("Go on", "", "right", false, "team_row_do:go:$a")) }
+            out.push(it("Open folder", "", "folder", false, "path:${js(t, "project")}"))
+            out.push(Item { name: "Delete", icon: "trash", danger: true, act: "team_delete:$a" })
+        }
+        _ => return false
+    }
+    true
+}
