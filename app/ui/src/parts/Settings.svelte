@@ -38,7 +38,7 @@
   let acct = $state<AccountView | null>(null);
   let pair = $state('');
   /** The browser Ghost would copy, and whether its sign-ins come along. */
-  let br = $state<{ name: string; signed: boolean } | null>(null);
+  let br = $state<{ name: string; signed: boolean; trouble: string | null } | null>(null);
   let mcpBad = $state('');
   let status = $state<any[] | null>(null);
   const pct = (used: number, limit: number) => (limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0);
@@ -157,8 +157,8 @@
         <label class="opt"><span class="grow"><b>Command time limit</b><small>Seconds, unless the agent sets its own</small></span><input class="field num" type="number" min="10" max="1800" step="10" bind:value={s.shell_timeout} onchange={save} /></label>
       {:else if app.section === 'computer'}
         <h2>Browser</h2>
-        {@render toggle('Use your browser', 'Ghost opens a second, hidden copy of the browser you use most, so pages look and behave as they do for you. Yours stays untouched. Switched off, it uses a plain one of its own', s.your_browser, (v) => (s.your_browser = v))}
-        {#if s.your_browser && br}<div class="opt sub"><span class="grow"><small>{#if br.name}{br.name}. {br.signed ? 'Ghost is signed in wherever you are. Saved passwords are not copied' : `${br.name} protects its sign-ins, so sign in once in Ghost’s copy where it needs that: the Browser tab shows it`}{:else}None was found, so Ghost uses its own{/if}</small></span></div>{/if}
+        {@render toggle('Use your browser', 'Ghost opens a second, hidden copy of the browser you use most, so pages look and behave as they do for you. Yours stays untouched. Switched off, it uses a plain one of its own', s.your_browser, (v) => ((s.your_browser = v), (br = null)))}
+        {#if s.your_browser && br}<div class="opt sub"><span class="grow"><small>{#if br.trouble}{br.trouble} Ghost uses its plain one until you switch this off and on again{:else if br.name}{br.name}. {br.signed ? 'Ghost is signed in wherever you are. Saved passwords are not copied' : `${br.name} protects its sign-ins, so sign in once in Ghost’s copy where it needs that: the Browser tab shows it`}{:else}None was found, so Ghost uses its own{/if}</small></span></div>{/if}
         <h2>Programs</h2>
         {@render toggle('A screen of its own', 'Programs Ghost starts open where you don’t see them, so they can’t cover your work or take your mouse. Watch them in the Window tab', s.hidden_screen, (v) => (s.hidden_screen = v))}
         {@render toggle('Lend the real mouse without asking', 'For the few apps that ignore background input. Ghost waits until you pause, acts for a moment and puts your pointer back', s.real_input, (v) => (s.real_input = v))}

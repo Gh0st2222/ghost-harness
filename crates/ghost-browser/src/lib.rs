@@ -1,5 +1,9 @@
 //! The agent's own browser: an ordinary Edge or Chrome with a separate profile, driven over the DevTools protocol.
-//! It normally has no window, so nothing appears on the user's desktop.
+//! It normally has no window, so nothing appears on the user's desktop. When the user wants it, it is a second copy of the
+//! browser they use themselves.
+
+mod bidi;
+pub mod yours;
 
 use anyhow::{anyhow, bail, ensure, Context};
 use base64::Engine as _;
@@ -12,6 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
+use yours::{Family, Found};
 use tokio_tungstenite::tungstenite::Message;
 
 const PAGE: &str = include_str!("page.js");
@@ -36,6 +41,8 @@ struct TabState {
     loads: u64,
     busy: HashMap<String, Instant>,
     size: (u32, u32),
+    /// Until when the live view asks for pictures by itself.
+    follow: Option<Instant>,
 }
 
 struct Conn {
@@ -45,6 +52,8 @@ struct Conn {
     /// DevTools session to tab state.
     tabs: Mutex<HashMap<String, Arc<Mutex<TabState>>>>,
     names: Mutex<HashMap<String, String>>,
+    /// Set for a browser that speaks BiDi.
+    live: Option<OnLive>,
 }
 
 struct Running {
@@ -89,6 +98,10 @@ pub struct Browser {
     tabs: Mutex<HashMap<String, String>>,
     live: OnLive,
     visible: Mutex<bool>,
+    /// The browser to be a copy of. None means a plain one.
+    yours: Mutex<Option<Found>>,
+    /// What went wrong with that copy, so the plain one is used.
+    trouble: Mutex<Option<String>>,
 }
 
 pub struct View {
@@ -107,7 +120,48 @@ fn find_browser() -> Option<PathBuf> {
 
 impl Browser {
     pub fn new(profile: PathBuf, live: OnLive) -> Self {
-        Self { profile, run: Default::default(), tabs: Default::default(), live, visible: Mutex::new(false) }
+        Self { profile, run: Default::default(), tabs: Default::default(), live, visible: Mutex::new(false), yours: Mutex::new(None), trouble: Mutex::new(None) }
+    }
+
+    /// The same as `be`, before anything was started.
+    pub fn start_as(&self, yours: Found) {
+        *self.yours.lock().unwrap() = Some(yours);
+    }
+
+    /// Chooses what the agent's browser is a copy of. Takes effect when it starts the next time, which is soon if that changes something.
+    pub async fn be(&self, yours: Option<Found>) {
+        let same = {
+            let mut now = self.yours.lock().unwrap();
+            let same = now.as_ref().map(|f| &f.id) == yours.as_ref().map(|f| &f.id);
+            *now = yours;
+            same
+        };
+        if !same {
+            *self.trouble.lock().unwrap() = None;
+            self.close().await;
+        }
+    }
+
+    /// The browser this is a copy of, while it is one.
+    pub fn yours(&self) -> Option<Found> {
+        self.yours.lock().unwrap().clone().filter(|_| self.trouble().is_none())
+    }
+
+    /// Whether this session has a page open already.
+    pub fn has_tab(&self, owner: &str) -> bool {
+        self.tabs.lock().unwrap().contains_key(owner)
+    }
+
+    pub fn trouble(&self) -> Option<String> {
+        self.trouble.lock().unwrap().clone()
+    }
+
+    /// Edge was the browser of earlier versions, so its profile keeps the old name.
+    fn folder(&self, yours: Option<&Found>) -> PathBuf {
+        match yours {
+            Some(f) if f.id != "edge" => self.profile.with_file_name(format!("{}-{}", self.profile.file_name().unwrap_or_default().to_string_lossy(), f.id)),
+            _ => self.profile.clone(),
+        }
     }
 
     async fn conn(&self) -> anyhow::Result<Arc<Conn>> {
@@ -119,38 +173,89 @@ impl Browser {
             *run = None;
             self.tabs.lock().unwrap().clear();
         }
-        let exe = find_browser().ok_or_else(|| anyhow!("No Edge, Chrome or Brave found on this computer."))?;
-        std::fs::create_dir_all(&self.profile)?;
-        let port_file = self.profile.join("DevToolsActivePort");
+        let yours = self.yours();
+        let started = match &yours {
+            Some(f) if f.family == Family::Firefox => self.start_fox(f).await,
+            _ => self.start_chrome(yours.as_ref()).await,
+        };
+        let r = match started {
+            Ok(r) => r,
+            Err(e) => {
+                let Some(f) = yours else { return Err(e) };
+                *self.trouble.lock().unwrap() = Some(format!("{} didn't start: {e}", f.name));
+                self.start_chrome(None).await?
+            }
+        };
+        // Files only reach the disk when the user asked for them, and that goes through the shell tool.
+        let _ = r.conn.call(None, "Browser.setDownloadBehavior", json!({"behavior": "deny"})).await;
+        let conn = r.conn.clone();
+        *run = Some(r);
+        Ok(conn)
+    }
+
+    async fn start_chrome(&self, yours: Option<&Found>) -> anyhow::Result<Running> {
+        let exe = yours.map(|f| f.exe.clone()).or_else(find_browser).ok_or_else(|| anyhow!("No Edge, Chrome or Brave found on this computer."))?;
+        let profile = self.folder(yours);
+        std::fs::create_dir_all(&profile)?;
+        let port_file = profile.join("DevToolsActivePort");
         let _ = std::fs::remove_file(&port_file);
         let mut cmd = tokio::process::Command::new(exe);
-        cmd.arg(format!("--user-data-dir={}", self.profile.display()))
+        cmd.arg(format!("--user-data-dir={}", profile.display()))
             .args(["--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--allow-browser-signin=false", "--disable-background-timer-throttling", "--disable-renderer-backgrounding"])
             .args(["--disable-features=msEdgeSidebarV2,msHubApps,Translate,msImplicitSignin", "--allow-file-access-from-files", "--force-device-scale-factor=1"])
-            .arg(format!("--window-size={WIDTH},{HEIGHT}"))
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .kill_on_drop(true);
+            .arg(format!("--window-size={WIDTH},{HEIGHT}"));
         if !*self.visible.lock().unwrap() {
             cmd.args(["--headless=new", "--hide-scrollbars", "--mute-audio"]);
         }
-        let child = cmd.arg("about:blank").spawn()?;
+        cmd.arg("about:blank");
+        self.start(cmd, 25, move || {
+            let t = std::fs::read_to_string(&port_file).ok()?;
+            let mut l = t.lines();
+            Some(format!("ws://127.0.0.1:{}{}", l.next()?, l.next()?))
+        }, false).await
+    }
+
+    async fn start_fox(&self, f: &Found) -> anyhow::Result<Running> {
+        let profile = self.folder(Some(f));
+        let (from, to) = (f.from.clone(), profile.clone());
+        tokio::task::spawn_blocking(move || yours::prepare(&from, &to)).await??;
+        let port_file = profile.join("WebDriverBiDiServer.json");
+        let _ = std::fs::remove_file(&port_file);
+        let mut cmd = tokio::process::Command::new(&f.exe);
+        cmd.args(["--no-remote", "--new-instance", "--profile"]).arg(&profile).args(["--remote-debugging-port", "0"]).arg("--width").arg(WIDTH.to_string()).arg("--height").arg((HEIGHT + 90).to_string());
+        if !*self.visible.lock().unwrap() {
+            cmd.arg("--headless");
+        }
+        cmd.env("MOZ_CRASHREPORTER_DISABLE", "1");
+        let r = self.start(cmd, 30, move || {
+            let v: Value = serde_json::from_str(&std::fs::read_to_string(&port_file).ok()?).ok()?;
+            Some(format!("ws://127.0.0.1:{}/session", v["ws_port"].as_u64()?))
+        }, true).await?;
+        r.conn.send(None, "session.new", json!({"capabilities": {"alwaysMatch": {"unhandledPromptBehavior": {"default": "ignore"}}}})).await?;
+        r.conn.send(None, "session.subscribe", json!({"events": bidi::EVENTS})).await?;
+        Ok(r)
+    }
+
+    /// Starts the program, waits until it says where it listens, and connects.
+    async fn start(&self, mut cmd: tokio::process::Command, limit: u64, address: impl Fn() -> Option<String>, fox: bool) -> anyhow::Result<Running> {
+        cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).kill_on_drop(true);
+        let mut child = cmd.spawn()?;
         #[cfg(windows)]
         let _job = child.raw_handle().and_then(job::Job::holding);
+        let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default().max_message_size(None).max_frame_size(None);
         let start = Instant::now();
-        let url = loop {
-            if let Ok(t) = std::fs::read_to_string(&port_file) {
-                let mut l = t.lines();
-                if let (Some(port), Some(path)) = (l.next(), l.next()) {
-                    break format!("ws://127.0.0.1:{port}{path}");
+        let (ws, _) = loop {
+            if let Some(url) = address() {
+                // The address can be there a moment before anybody listens.
+                match tokio_tungstenite::connect_async_with_config(url, Some(config), true).await {
+                    Ok(c) => break c,
+                    Err(e) if start.elapsed().as_secs() >= limit => return Err(e.into()),
+                    Err(_) => {}
                 }
             }
-            ensure!(start.elapsed().as_secs() < 25, "The browser didn't start.");
+            ensure!(start.elapsed().as_secs() < limit && child.try_wait()?.is_none(), "The browser didn't start.");
             tokio::time::sleep(Duration::from_millis(40)).await;
         };
-        let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default().max_message_size(None).max_frame_size(None);
-        let (ws, _) = tokio_tungstenite::connect_async_with_config(url, Some(config), true).await?;
         let (mut sink, mut source) = ws.split();
         let (out, mut rx) = mpsc::unbounded_channel::<Message>();
         tokio::spawn(async move {
@@ -160,7 +265,7 @@ impl Browser {
                 }
             }
         });
-        let conn = Arc::new(Conn { out, waiting: Default::default(), next: AtomicU64::new(1), tabs: Default::default(), names: Default::default() });
+        let conn = Arc::new(Conn { out, waiting: Default::default(), next: AtomicU64::new(1), tabs: Default::default(), names: Default::default(), live: fox.then(|| self.live.clone()) });
         let (weak, live) = (Arc::downgrade(&conn), self.live.clone());
         tokio::spawn(async move {
             while let Some(Ok(m)) = source.next().await {
@@ -173,15 +278,12 @@ impl Browser {
                 c.waiting.lock().unwrap().clear();
             }
         });
-        // Files only reach the disk when the user asked for them, and that goes through the shell tool.
-        let _ = conn.call(None, "Browser.setDownloadBehavior", json!({"behavior": "deny"})).await;
-        *run = Some(Running {
-            conn: conn.clone(),
+        Ok(Running {
+            conn,
             child,
             #[cfg(windows)]
             _job,
-        });
-        Ok(conn)
+        })
     }
 
     async fn tab(&self, owner: &str) -> anyhow::Result<Tab> {
@@ -404,6 +506,9 @@ impl Browser {
             Some("key") => t.key(v["key"].as_str().unwrap_or("")).await?,
             _ => {}
         }
+        if t.conn.live.is_some() {
+            t.conn.follow(&t.sid);
+        }
         Ok(())
     }
 
@@ -498,6 +603,9 @@ impl Tab {
 
     async fn view(&self, note: &str, picture: bool) -> anyhow::Result<View> {
         let p = self.eval(PAGE).await?;
+        if self.conn.live.is_some() {
+            self.conn.follow(&self.sid);
+        }
         let jpeg = if picture { Some(self.shot(json!({"format": "jpeg", "quality": 80})).await?) } else { None };
         let (url, title) = (p["url"].as_str().unwrap_or("").to_string(), p["title"].as_str().unwrap_or("").to_string());
         (self.live)(Live::Page { tab: self.owner.clone(), url: url.clone(), title: title.clone() });
@@ -616,6 +724,10 @@ impl Conn {
     }
 
     async fn call(&self, sid: Option<&str>, method: &str, params: Value) -> anyhow::Result<Value> {
+        if self.live.is_some() { self.translated(sid, method, params).await } else { self.send(sid, method, params).await }
+    }
+
+    async fn send(&self, sid: Option<&str>, method: &str, params: Value) -> anyhow::Result<Value> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.waiting.lock().unwrap().insert(id, tx);
@@ -633,12 +745,15 @@ impl Conn {
     fn receive(&self, v: Value, live: &OnLive) {
         if let Some(id) = v["id"].as_u64() {
             if let Some(tx) = self.waiting.lock().unwrap().remove(&id) {
-                let _ = tx.send(match v["error"]["message"].as_str() {
+                let _ = tx.send(match v["error"]["message"].as_str().or(v["message"].as_str()) {
                     Some(e) => Err(e.to_string()),
                     None => Ok(v["result"].clone()),
                 });
             }
             return;
+        }
+        if self.live.is_some() {
+            return self.heard(&v, live);
         }
         let Some(sid) = v["sessionId"].as_str() else { return };
         let Some(state) = self.tabs.lock().unwrap().get(sid).cloned() else { return };

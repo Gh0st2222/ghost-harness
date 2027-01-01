@@ -28,6 +28,7 @@ pub struct Uia {
     auto: IUIAutomation,
     cache: IUIAutomationCacheRequest,
     shown: IUIAutomationCondition,
+    every: IUIAutomationCondition,
 }
 
 /// UI Automation objects may be used from any thread of the multithreaded apartment.
@@ -105,7 +106,8 @@ impl Uia {
                 cache.AddProperty(*p)?;
             }
             let shown = auto.CreateAndCondition(&auto.ControlViewCondition()?, &auto.CreatePropertyCondition(UIA_IsOffscreenPropertyId, &VARIANT::from(false))?)?;
-            Ok(Self { auto, cache, shown })
+            let every = auto.ControlViewCondition()?;
+            Ok(Self { auto, cache, shown, every })
         }
     }
 
@@ -115,12 +117,21 @@ impl Uia {
         for w in family(main) {
             unsafe {
                 let Ok(root) = self.auto.ElementFromHandle(w.h()) else { continue };
-                let Ok(all) = root.FindAllBuildCache(TreeScope_Subtree, &self.shown, &self.cache) else { continue };
-                for i in 0..all.Length().unwrap_or(0).min(4000) {
-                    if let Ok(el) = all.GetElement(i) {
-                        out.extend(read(el));
+                let list = |which: &IUIAutomationCondition| -> Vec<Node> {
+                    let Ok(all) = root.FindAllBuildCache(TreeScope_Subtree, which, &self.cache) else { return vec![] };
+                    (0..all.Length().unwrap_or(0).min(4000)).filter_map(|i| all.GetElement(i).ok()).filter_map(read).collect()
+                };
+                let mut seen = list(&self.shown);
+                // Firefox and its relatives call everything off screen once another window covers them, and only the frame's
+                // own buttons are left. Then whatever lies within the window counts.
+                if seen.iter().filter(|n| n.acts || n.editable).count() < 9 {
+                    let area = crate::win::frame(w);
+                    let all: Vec<Node> = list(&self.every).into_iter().filter(|n| { let c = n.rect.center(); area.has(c.0, c.1) }).collect();
+                    if all.len() > seen.len() + 8 {
+                        seen = all;
                     }
                 }
+                out.extend(seen);
             }
         }
         out
@@ -278,6 +289,11 @@ fn read(el: IUIAutomationElement) -> Option<Node> {
             el,
         })
     }
+}
+
+/// What the controls say, without where the focus is: it moves with every click.
+pub fn sense(nodes: &[Node]) -> Vec<(String, String, String)> {
+    nodes.iter().map(|n| (n.name.clone(), n.value.clone(), n.state.iter().filter(|s| **s != "focused").copied().collect::<Vec<_>>().join(","))).collect()
 }
 
 /// Numbers the useful controls and writes them as text. Returns the text and which node each number means.

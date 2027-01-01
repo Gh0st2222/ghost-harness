@@ -45,5 +45,7 @@ pub mod web;
 pub mod wire;
 
 pub use config::Settings;
+/// Browsers of this family bring the user's sign-ins along.
+pub const SIGNED: ghost_browser::yours::Family = ghost_browser::yours::Family::Firefox;
 pub use engine::{Engine, Event};
 pub use history::Entry;

@@ -493,6 +493,18 @@ fn pro_parallel(me: Option<&crate::pro::ProMe>) -> usize {
     me.map_or(0, |m| m.limits.max_parallel.clamp(1, 64) as usize)
 }
 
+/// The browser the user really uses. What was chosen is kept, so that it doesn't change from one day to the next.
+fn yours() -> Option<ghost_browser::yours::Found> {
+    use ghost_browser::yours::{all, pick};
+    let note = home().join("your-browser.txt");
+    let before = std::fs::read_to_string(&note).unwrap_or_default();
+    let f = pick(&all(), before.trim())?;
+    if f.id != before.trim() {
+        let _ = std::fs::write(note, &f.id);
+    }
+    Some(f)
+}
+
 impl Engine {
     pub fn new(sink: Sink) -> Arc<Self> {
         let s = sink.clone();
@@ -505,12 +517,16 @@ impl Engine {
                 s(Event { session: tab, kind: Kind::Browser { live } })
             }),
         );
+        let settings = Settings::load();
+        if let Some(f) = settings.your_browser.then(yours).flatten() {
+            browser.start_as(f);
+        }
         let saved = crate::pro::load_saved();
         let account = crate::config::account_token().map(|token| crate::account::Session { token, user: crate::account::load_saved().map(|v| v.user).unwrap_or_default() });
         let provider = Provider::new();
         provider.set_pro_parallel(pro_parallel(saved.as_ref()));
         Arc::new(Self {
-            settings: RwLock::new(Settings::load()),
+            settings: RwLock::new(settings),
             models: Default::default(),
             provider,
             live: Default::default(),
@@ -565,6 +581,14 @@ impl Engine {
         let keep: Vec<String> = s.allowed_tools.keys().filter(|n| same(n)).cloned().collect();
         s.allowed_tools.retain(|n, l| keep.contains(n) && !l.is_empty());
         s.save()
+    }
+
+    /// Makes the agent's browser follow the setting.
+    pub async fn follow_browser(&self) {
+        let on = self.settings().your_browser;
+        if on != self.browser.yours().is_some() {
+            self.browser.be(if on { tokio::task::spawn_blocking(yours).await.ok().flatten() } else { None }).await;
+        }
     }
 
     pub async fn refresh_models(&self) -> Vec<Model> {

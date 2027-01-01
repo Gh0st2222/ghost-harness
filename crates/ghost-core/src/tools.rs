@@ -1082,7 +1082,16 @@ async fn browser(c: &Ctx, a: &Value) -> Out {
     }
     let work = async {
         Ok::<Output, Output>(match act {
-            "open" => page(b.open(me, &address(c, text(a, "url")?)).await?),
+            "open" => {
+                let first = !b.has_tab(me);
+                let mut out = page(b.open(me, &address(c, text(a, "url")?)).await?);
+                if let Some(f) = b.yours().filter(|_| first) {
+                    // Said once, because what it does there is done in the user's name.
+                    let whose = if f.family == ghost_browser::yours::Family::Firefox { format!("a hidden copy of the user's {}, signed in where they are", f.name) } else { format!("a hidden copy of the user's {}. They may have to sign in there themselves, in the Browser tab", f.name) };
+                    out.text = format!("[Ghost: This browser is {whose}. Looking around is fine. Sending, buying, deleting or changing something in an account happens in their name, so do that only when they asked for it.]\n\n{}", out.text);
+                }
+                out
+            }
             "look" => page(b.look(me, flag(a, "full")).await?),
             "click" => page(b.click(me, need()?, if flag(a, "right") { "right" } else { "left" }, if flag(a, "double") { 2 } else { 1 }).await?),
             "hover" => page(b.hover(me, need()?).await?),
@@ -1215,6 +1224,13 @@ async fn screen(c: &Ctx, a: &Value) -> Out {
         other => return Err(Output::fail(format!("Unknown action \"{other}\"."))),
     };
     let real = flag(a, "real");
+    if real {
+        if let Some(mut v) = s.instead(&action).await? {
+            v.note.push_str(" The real mouse wasn't needed.");
+            c.live.checked();
+            return Ok(window(v));
+        }
+    }
     if real && !c.engine.settings().real_input {
         permit(c, Verdict::Ask("The app ignores background input. Ghost waits until you pause, uses the real mouse and keyboard for a moment, and puts everything back".into()), Ask::new("window", "Borrow your mouse and keyboard".into(), "")).await?;
     }

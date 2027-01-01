@@ -25,7 +25,7 @@ const hub = createServer(async (q, r) => {
   r.end();
 }).listen(web, '127.0.0.1');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const env = { ...process.env, GHOST_SETUP_TEST: pc, GHOST_UPDATES: base, GHOST_QUIET: '1', GHOST_HOME: home, GHOST_API_KEY: 'test-key', GHOST_BASE_URL: `http://127.0.0.1:${model}`, GHOST_SEARCH_URL: `http://127.0.0.1:${model}/web`, WEBVIEW2_USER_DATA_FOLDER: `${dir}\\webview`,
+const env = { ...process.env, GHOST_SETUP_TEST: pc, GHOST_UPDATES: base, GHOST_QUIET: '1', GHOST_HOME: home, GHOST_YOUR_BROWSER: 'none', GHOST_API_KEY: 'test-key', GHOST_BASE_URL: `http://127.0.0.1:${model}`, GHOST_SEARCH_URL: `http://127.0.0.1:${model}/web`, WEBVIEW2_USER_DATA_FOLDER: `${dir}\\webview`,
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-allow-origins=* --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion` };
 let bad = 0, ws, id = 0, wait = new Map();
 const check = (name, ok) => { console.log((ok ? 'ok   ' : 'FAIL ') + name); if (!ok) bad++; };

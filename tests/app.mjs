@@ -15,7 +15,7 @@ writeFileSync(`${dir}/.ghost-test`, '');
 writeFileSync(`${project}/notes.txt`, 'hello from notes\n');
 // Notifications off: these runs would show them on the user's desktop, and under PowerShell's name, since only an installed Ghost has its own.
 writeFileSync(`${home}/settings.json`, JSON.stringify({ notify: false, recent_projects: [project.replaceAll('/', '\\')] }));
-const env = { ...process.env, GHOST_QUIET: process.env.SHOW_AT ?? '1', GHOST_GH: `${process.cwd()}\\tests\\fake-gh.cmd`, GHOST_HOME: home, GHOST_BASE_URL: `http://127.0.0.1:${fake}`, GHOST_PRO_URL: `http://127.0.0.1:${fake}/pro`, GHOST_SEARCH_URL: `http://127.0.0.1:${fake}/web`, WEBVIEW2_USER_DATA_FOLDER: `${dir}/webview`,
+const env = { ...process.env, GHOST_QUIET: process.env.SHOW_AT ?? '1', GHOST_GH: `${process.cwd()}\\tests\\fake-gh.cmd`, GHOST_HOME: home, GHOST_YOUR_BROWSER: process.env.GHOST_YOUR_BROWSER ?? 'none', GHOST_BASE_URL: `http://127.0.0.1:${fake}`, GHOST_PRO_URL: `http://127.0.0.1:${fake}/pro`, GHOST_SEARCH_URL: `http://127.0.0.1:${fake}/web`, WEBVIEW2_USER_DATA_FOLDER: `${dir}/webview`,
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-allow-origins=* --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion` };
 env.GHOST_API_KEY = process.env.NO_KEY ? '' : 'test-key';
 const model = spawn('node', ['tests/fake-model.mjs', String(fake)], { env: { ...process.env, FAKE_DELAY: process.env.FAKE_DELAY ?? '4' } });

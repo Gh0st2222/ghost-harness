@@ -126,6 +126,14 @@ impl Screen {
         self.hand(hidden && desk::own().is_some()).launch(app, args).await
     }
 
+    /// A click that was meant for the real mouse, done without it: when the control under the point can be operated directly and
+    /// the last look didn't know that. None when the mouse is needed after all.
+    pub async fn instead(&self, act: &Act) -> anyhow::Result<Option<View>> {
+        let Act::Click { at, button: Button::Left, times: 1 } = act else { return Ok(None) };
+        let at = at.clone();
+        self.now().on(move |w| w.instead(&at)).await
+    }
+
     pub async fn act(&self, act: Act, real: bool) -> anyhow::Result<View> {
         self.now().act(act, real).await
     }
@@ -383,6 +391,19 @@ impl Worker {
         self.nodes.iter().filter(|n| n.rect.has(x, y) && n.acts && !n.state.contains(&"disabled")).min_by_key(|n| n.rect.w as i64 * n.rect.h as i64).filter(|n| n.rect.h < 140)
     }
 
+    fn instead(&mut self, at: &Target) -> anyhow::Result<Option<View>> {
+        let (t, p) = (self.target()?, self.place(at)?);
+        if self.alone || self.node_at(p).is_some() {
+            return Ok(None);
+        }
+        self.nodes = self.uia.as_ref().map(|u| u.nodes(t)).unwrap_or_default();
+        self.numbered = uia::describe(&self.nodes, |x, y| (x, y)).1;
+        let Some(i) = self.node_at(p).and_then(|n| self.nodes.iter().position(|m| std::ptr::eq(m, n))) else { return Ok(None) };
+        let Some(number) = self.numbered.iter().position(|n| *n == i) else { return Ok(None) };
+        let v = self.act(Act::Click { at: Target::Element(number + 1), button: Button::Left, times: 1 }, false)?;
+        Ok(if v.note.contains("Nothing visible changed") { None } else { Some(v) })
+    }
+
     /// If the person is working in this very window, wait for them to finish.
     fn yield_to_user(&self, t: Win) -> anyhow::Result<()> {
         if self.alone {
@@ -409,7 +430,7 @@ impl Worker {
         }
         ensure!(!(real && self.alone), "This window is on your hidden screen, which has no real mouse or keyboard. Use the control's number, the keyboard, or a command line option instead. If nothing else works, start the program again with \"on_screen\": true and use it there.");
         self.yield_to_user(t)?;
-        let before = capture::shoot(t)?.image;
+        let (before, said) = (capture::shoot(t)?.image, uia::sense(&self.nodes));
         let quiet = matches!(act, Act::Key { .. });
 
         let done = if real {
@@ -450,7 +471,14 @@ impl Worker {
         } else {
             format!("{how} Nothing visible changed. If you expected a change, the app may have ignored background input: try the numbered control instead of a point, a keyboard shortcut, or a menu.{}", if real || self.alone { "" } else { " As a last resort, repeat it with \"real\": true." })
         };
-        self.view(t, shot.unwrap(), &note)
+        let mut v = self.view(t, shot.unwrap(), &note)?;
+        // A covered window isn't drawn again, but its controls tell what happened.
+        if let Some((how, _)) = v.note.split_once(" Nothing visible changed") {
+            if uia::sense(&self.nodes) != said {
+                v.note = format!("{how} The list of controls changed. The picture is the same, perhaps because another window covers this one.");
+            }
+        }
+        Ok(v)
     }
 
     fn do_quietly(&mut self, t: Win, act: &Act) -> anyhow::Result<String> {

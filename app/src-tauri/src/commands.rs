@@ -333,6 +333,7 @@ async fn save_settings(app: State<'_, App>, w: WebviewWindow, settings: Settings
     let theme = settings.theme.clone();
     app.engine.update_settings(|s| *s = settings).map_err(e)?;
     backdrop(&w, &theme);
+    app.engine.follow_browser().await;
     Ok(app.engine.settings().ready())
 }
 
@@ -743,8 +744,10 @@ async fn disk_clear(app: State<'_, App>, path: String) -> Res<u64> {
 
 /// The browser a copy is made of.
 #[tauri::command]
-async fn your_browser() -> Res<Value> {
-    Ok(json!({"name": "", "signed": false}))
+async fn your_browser(app: State<'_, App>) -> Res<Value> {
+    app.engine.follow_browser().await;
+    let f = app.engine.browser.yours();
+    Ok(json!({"name": f.as_ref().map(|f| f.name.clone()).unwrap_or_default(), "signed": f.is_some_and(|f| f.family == ghost_core::SIGNED), "trouble": app.engine.browser.trouble()}))
 }
 
 /// How the second copy stands.

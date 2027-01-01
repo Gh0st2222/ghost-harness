@@ -5,7 +5,7 @@ S="${1:?name a scratch folder}"; cd "$(dirname "$0")/.."; ROOT="$(pwd -W 2>/dev/
 rm -rf "$S/agent"; mkdir -p "$S/agent/home"
 node tests/fake-model.mjs 8199 > "$S/agent/server.log" 2>&1 & SERVER=$!
 trap 'kill $SERVER 2>/dev/null' EXIT
-export GHOST_BASE_URL=http://127.0.0.1:8199 GHOST_API_KEY=test-key GHOST_HOME="$S/agent/home"
+export GHOST_BASE_URL=http://127.0.0.1:8199 GHOST_API_KEY=test-key GHOST_HOME="$S/agent/home" GHOST_YOUR_BROWSER=none
 sleep 1
 one() { # name, extra options
   mkdir -p "$S/agent/$1"; cd "$S/agent/$1" || exit 1; printf 'hello from notes\n' > notes.txt
