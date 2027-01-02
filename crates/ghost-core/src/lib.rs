@@ -37,6 +37,7 @@ pub mod services;
 pub mod shell;
 pub mod spare;
 pub mod stuck;
+pub mod suggest;
 pub mod team;
 pub mod tools;
 pub mod types;

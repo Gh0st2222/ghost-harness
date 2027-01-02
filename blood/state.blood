@@ -90,7 +90,7 @@ pub struct State {
     /// The session to go back to, the newest message that was seen, those on their way over the map, and whether the fields of a task wait for it.
     pub before: str = "", pub told_to: i64 = 0, pub sparks: Vec<Spark> = [], pub filling: bool = false
     /// A new team, the orchestrator first, and who joins one that works.
-    pub staff: Vec<Hire> = [], pub team_mode: str = "auto", pub hire: Hire = Hire {}, pub hires: u64 = 1
+    pub staff: Vec<Hire> = [], pub team_mode: str = "auto", pub team_look: bool = false, pub team_few: u64 = 1, pub team_many: u64 = 0, pub hire: Hire = Hire {}, pub hires: u64 = 1
     /// Whether the last line from the engine changes nothing that can be seen.
     pub calm: bool = false
     // For the loop.
@@ -640,7 +640,7 @@ fn State.answer(mut s: State, tag: str, arg: str, v: std.json.Value, move bytes:
         "disk_step" => s.disk_came(v)
         "code" => s.signing(arg, v)
         "poll" => s.polled(arg, v)
-        "teams" | "team" | "team_new" | "team_gone" | "team_added" | "team_made" | "team_dropped" | "team_task" | "team_place" => s.team_said(tag, arg, v)
+        "teams" | "team" | "team_new" | "team_gone" | "team_added" | "team_made" | "team_dropped" | "team_task" | "team_stage" | "team_place" => s.team_said(tag, arg, v)
         _ => { let _ = s.busy.remove(tag) }
     }
 }

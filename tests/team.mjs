@@ -286,7 +286,7 @@ Add-Content $runs 'end'
   // Without Git they share the folder, and a file belongs to the task that changed it first.
   async shared() {
     const x = await fresh('shared', { repo: false }), { ghost: g, project } = x;
-    assert.deepEqual(await g.team('place', { project }), { git: false, loose: 0 });
+    assert.deepEqual(await g.team('place', { project }), { project, git: false, loose: 0, check: null });
     g.id = await g.team('new', { team: { project, goal: goal('One folder.', { board: { tasks: [
       job(1, [['write', 'same.txt', 'first'], ['wait', 1200]]), job(2, [['wait', 400], ['write', 'same.txt', 'second'], ['write', 'two.txt', 'two']]), job(3, [['write', 'same.txt', 'third']], { needs: [1, 2] }),
     ] } }), agents: [{ name: 'Mia' }, { name: 'Leo' }] } });
@@ -295,6 +295,130 @@ Add-Content $runs 'end'
     assert.deepEqual([read(project, 'same.txt'), read(project, 'two.txt')], ['third', 'two']);
     assert.ok(x.fake.log.some((l) => /This file belongs to #1 of (Mia|Leo)/.test(l.fresh)), 'the second one was told whose file it is');
     assert.deepEqual(x.fake.problems, []);
+    return x;
+  },
+
+  // A long goal in stages: each is checked and saved by itself, the team goes on without a word from the user, and the board stays short.
+  async stages() {
+    const x = await fresh('stages'), { ghost: g, project } = x;
+    g.id = await g.team('new', { team: { project, check: 'if (Test-Path bad.txt) { exit 1 }', goal: goal('A whole town of clocks.', { board: { stages: [{ text: 'One clock runs', done_when: 'one.txt is there' }, { text: 'Two clocks run', done_when: 'two.txt is there' }, { text: 'The town', done_when: 'all are there' }], tasks: [job(1, [['write', 'one.txt', 'one'], ['write', 'notes.txt', 'from the team']]), job(2, [['write', 'side.txt', 'side']])] },
+      boards: [{}, { tasks: [job(3, [['write', 'two.txt', 'two']], { needs: [1] }), job(4, [['write', 'notes.txt', 'again'], ['wait', 1200]])] }, { tasks: [job(5, [['write', 'town.txt', 'town']], { needs: [3] })] }] }), agents: [{ name: 'Mia' }, { name: 'Leo' }] } });
+    let v = await g.until('the first stage is saved', (v) => v.stages[0]?.done && v.tasks.length === 2);
+    assert.deepEqual([v.state, v.stages.map((s) => [s.done, s.now, s.tasks]), v.stages[0].landed.commits, v.landed], ['working', [[true, false, 2], [false, true, 0], [false, false, 0]], 2, null]);
+    assert.deepEqual([read(project, 'one.txt'), read(project, 'notes.txt')], ['one', 'from the team'], 'it is in the project while the team works on');
+    assert.ok(!fs.existsSync(path.join(project, 'two.txt')));
+    assert.deepEqual([(await g.team('list'))[0]].map((t) => [t.stage, t.stages, t.tasks]), [[1, 3, 2]]);
+    // The user changes the same line meanwhile. The team brings both together by itself.
+    fs.writeFileSync(path.join(project, 'notes.txt'), 'from you\n'); git(project, 'commit', '-qam', 'Mine');
+    v = await g.until('the end', (v) => { assert.notEqual(v.state, 'asking'); return v.state === 'done'; });
+    assert.deepEqual(['one.txt', 'side.txt', 'two.txt', 'town.txt', 'notes.txt'].map((f) => read(project, f)), ['one', 'side', 'two', 'town', "yours and the team's"]);
+    assert.ok(git(project, 'log', '--format=%s').includes('Mine'));
+    assert.deepEqual([v.stages.map((s) => s.done), v.tasks.map((t) => t.id), v.posts.filter((p) => p.kind === 'stage').length, v.posts.filter((p) => p.kind === 'end').length], [[true, true, true], [5], 2, 1]);
+    assert.ok(v.stages.every((s) => s.cost > 0 && s.ms > 0));
+    // An agent gets the report of a task that left the board long ago, and knows which stage it's in.
+    const three = x.fake.log.find((l) => l.fresh.includes('Your task is #3:')).fresh;
+    assert.ok(three.includes('### #1 Part 1') && three.includes('Stage 2 of 3: Two clocks run. Done when two.txt is there.'), three);
+    const one = await g.team('stage', { stage: 0 });
+    assert.deepEqual([one.stage.report.startsWith('All parts'), one.tasks.map((t) => [t.id, t.title])], [true, [[1, 'Part 1'], [2, 'Part 2']]]);
+    assert.ok((await g.team('task', { task: 1 })).patch.includes('+one'));
+    await sleep(1500);
+    clean(x);
+    // Nothing is lost when Ghost starts again.
+    await g.stop(); await g.start();
+    assert.equal((await g.team('stage', { stage: 1 })).tasks.length, 2);
+    await g.team('delete');
+    assert.deepEqual(fs.readdirSync(path.join(x.home, 'teams')), []);
+    return x;
+  },
+
+  // The user looks at each stage. What only they can do waits on their list while the others go on. And without Git, for work that is no code.
+  async looking() {
+    const x = await fresh('looking', { repo: false }), { ghost: g, project } = x;
+    g.id = await g.team('new', { team: { project, look: true, goal: goal('A book about tides.', { board: { stages: [{ text: 'The first chapter', done_when: 'it reads well' }, { text: 'The last chapter', done_when: 'it ends' }], tasks: [
+      job(1, [['write', 'one.md', 'one'], ['need', 'Ask the harbour master for the old map', true], ['write', 'map.md', 'map']]), job(2, [['write', 'two.md', 'two']]), job(3, [['write', 'photo.md', 'photo']]), job(4, [['write', 'four.md', 'four']], { needs: [2] }),
+    ] }, need: { text: 'Take a photo of the pier', waits: [3] }, boards: [{}, { tasks: [job(5, [['write', 'five.md', 'five']])] }] }), agents: [{ name: 'Mia' }, { name: 'Leo' }] } });
+    let v = await g.until('everything waits for the user', (v) => v.state === 'paused');
+    assert.match(v.note, /^Everything that’s left waits for you\./);
+    assert.deepEqual([v.tasks.map((t) => t.state), v.wants.map((w) => [w.state, w.text]).sort(), read(project, 'four.md')], [['waiting', 'done', 'waiting', 'done'], [['open', 'Ask the harbour master for the old map'], ['open', 'Take a photo of the pier']], 'four']);
+    assert.ok(g.events.some((e) => e.kind === 'told' && e.text === 'Take a photo of the pier'));
+    assert.equal((await g.team('list'))[0].wants, 2);
+    const want = (t) => v.wants.find((w) => w.text.includes(t)).n;
+    await g.team('settle', { want: want('map'), text: 'It hangs in the hall.' });
+    await assert.rejects(g.team('settle', { want: want('map') }), /settled already/);
+    v = await g.until('the map', (v) => v.tasks[0].state === 'done');
+    assert.ok(x.fake.log.some((l) => l.fresh.includes('Your task is #1:') && l.fresh.includes('began this task and then needed the user') && l.fresh.includes('They write: It hangs in the hall.')));
+    assert.equal(read(project, 'map.md'), 'map');
+    // They won't do the other. Then the orchestrator finds another way.
+    await g.team('settle', { want: want('photo'), no: true, text: 'The pier is closed.' });
+    v = await g.until('the first stage', (v) => v.state === 'paused' && v.stages[0].done);
+    assert.match(v.note, /^Stage 1 of 2 is done: .*press Go on\.$/s);
+    assert.ok(read(project, 'help.txt') === 'helped' && x.fake.log.some((l) => l.fresh.includes('The user says no to what they were asked for')));
+    await sleep(600);
+    assert.ok((await g.team('get')).members.every((m) => !m.running), 'nobody goes on before the user looked');
+    await g.team('go');
+    v = await g.until('the end', (v) => v.state === 'done');
+    assert.deepEqual([read(project, 'five.md'), v.stages.map((s) => s.done)], ['five', [true, true]]);
+    assert.deepEqual(x.fake.problems, []);
+    return x;
+  },
+
+  // The orchestrator adapts the team to the work: who is in it, their roles, the check and the goal. Within the user's limits, and they can undo it.
+  async adapting() {
+    const x = await fresh('adapting'), { ghost: g, project } = x;
+    const plan = { board: { tasks: [job(1, [['wait', 1500], ['write', 'one.txt', 'one']]), job(2, [['wait', 1500], ['write', 'two.txt', 'two']], { needs: [1] }), job(3, [['wait', 9000], ['write', 'three.txt', 'three']], { needs: [2] })] }, sets: [
+      {}, { members: [{ name: 'Zoe' }, { name: 'Kim' }], why: 'More at once.' }, { members: [{ name: 'Mia', about: 'Writes' }] }, { members: [{ name: 'Mia', model: 'no-such-model' }], why: 'Better.' }, { remove: ['Mia'], why: 'Not needed.' },
+      { check: 'git push --force', why: 'Sends it off.' },
+      { goal: 'A study of tides, with the sources of every number.', check: 'if (Test-Path bad.txt) { exit 1 }', members: [{ name: 'Zoe', about: 'Reads what the others wrote and looks for mistakes' }, { name: 'Mia', about: 'Writes the study' }], why: 'A second pair of eyes finds more.' },
+      { check: '', why: 'Faster.' },
+    ] };
+    g.id = await g.team('new', { team: { project, few: 1, many: 2, goal: goal('A study of tides.', plan), agents: [{ name: 'Mia' }], mode: 'auto' } });
+    let v = await g.until('the question', (v) => v.members[0].state === 'asks');
+    const ask = g.events.findLast((e) => e.kind === 'ask').ask;
+    assert.equal(ask.detail, 'git push --force', 'a check needs the same permission as any command');
+    assert.deepEqual([v.check, v.changes, v.few, v.many, v.members.length], ['', [], 1, 2, 2], 'nothing happens before the user has answered');
+    await g.call('answer', { id: v.members[0].id, ask: ask.id, answer: { allow: false } });
+    await g.until('the last try', () => x.fake.log.some((l) => l.fresh.includes('Only the user can take the check away')));
+    v = await g.until('the changes', (v) => v.changes.length === 4);
+    const back = x.fake.log.filter((l) => l.who === 'Orchestrator').map((l) => l.fresh).join('\n----\n');
+    for (const t of ['Agents (the user allows 1 to 2):', 'The user allows 2 agents at most, and that would make 3', 'Say `why` in one sentence', 'There is no model "no-such-model"', 'Only the user can take the check away', 'The user wants at least 1 agent in the team, and that would leave 0']) assert.ok(back.includes(t), `${t}\n\n${back}`);
+    const of = (what) => v.changes.find((c) => c.what === what);
+    assert.deepEqual([v.goal, v.first_goal.startsWith('A study of tides.\n\nPLAN'), v.check, v.members.map((m) => m.name), who(v, 'Mia').about, v.seen], ['A study of tides, with the sources of every number.', true, 'if (Test-Path bad.txt) { exit 1 }', ['Orchestrator', 'Mia', 'Zoe'], 'Writes the study', 0]);
+    assert.deepEqual([of('add').text, of('add').why, v.posts.filter((p) => p.kind === 'set').length], ['Added Zoe to the team: Reads what the others wrote and looks for mistakes', 'A second pair of eyes finds more.', 4]);
+    await g.team('seen');
+    // The user takes some of it back, and narrows the numbers.
+    for (const what of ['goal', 'check', 'about']) await g.team('undo', { change: of(what).n });
+    await assert.rejects(g.team('undo', { change: of('goal').n }), /undone already/);
+    v = await g.team('get');
+    assert.deepEqual([v.goal.startsWith('A study of tides.\n\nPLAN'), v.first_goal, v.check, who(v, 'Mia').about, v.changes.filter((c) => c.undone).length, v.seen], [true, '', '', '', 3, 4]);
+    await g.team('undo', { change: of('add').n });
+    v = await g.until('Zoe is gone', (v) => !who(v, 'Zoe'));
+    await g.team('set', { many: 1 });
+    await g.team('set', { few: 3 });
+    v = await g.team('get');
+    assert.deepEqual([v.few, v.many], [3, 3]);
+    v = await g.until('the end', (v) => v.state === 'done');
+    assert.deepEqual(['one.txt', 'two.txt', 'three.txt'].map((f) => read(project, f)), ['one', 'two', 'three']);
+    assert.ok(x.fake.log.some((l) => l.who === 'Orchestrator' && l.fresh.includes('The user undid something you had changed: Wrote the goal more precisely.')));
+    await sleep(1500);
+    clean(x);
+    return x;
+  },
+
+  // Something of the user's is in the way of a finished stage. The team goes on, and they find it on their list.
+  async inway() {
+    const x = await fresh('inway'), { ghost: g, project } = x;
+    g.id = await g.team('new', { team: { project, goal: goal('Two steps.', { board: { stages: [{ text: 'Step one' }, { text: 'Step two' }], tasks: [job(1, [['write', 'notes.txt', 'from the team'], ['wait', 900]])] }, boards: [{}, { tasks: [job(2, [['wait', 2500], ['write', 'two.txt', 'two']])] }] }), agents: [{ name: 'Mia' }] } });
+    await g.until('the plan', (v) => v.tasks.length === 1);
+    fs.writeFileSync(path.join(project, 'notes.txt'), 'from you\n');
+    let v = await g.until('the second stage', (v) => v.tasks[0]?.id === 2);
+    assert.deepEqual([v.state, v.stages[0].done, v.stages[0].landed, v.wants.length, read(project, 'notes.txt')], ['working', true, null, 1, 'from you']);
+    assert.match(v.wants[0].text, /uncommitted changes in notes\.txt/);
+    git(project, 'checkout', '--', 'notes.txt');
+    v = await g.until('the end', (v) => v.state === 'done');
+    assert.deepEqual([read(project, 'notes.txt'), read(project, 'two.txt'), v.landed.commits, v.wants[0].state], ['from the team', 'two', 2, 'gone']);
+    // New stages for a team that had finished without any trouble begin with an empty board.
+    await sleep(1500);
+    clean(x);
     return x;
   },
 

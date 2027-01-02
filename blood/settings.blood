@@ -517,6 +517,7 @@ pub fn dialogs(s: State, mut v: ui.View<Msg>) {
             } else { v.row("b", ui.Box { gap: 8.0 }) { v => button(mut v, k, "a", "Delete", .Danger, true, "delete_now"); button(mut v, k, "c", "Cancel", .Quiet, true, "close") } }
         }
         "team_delete" => team_gone_card(s, mut v, b)
+        "team_check" => team_check_card(s, mut v, b)
         "closing" => v.col("closing", b) { v =>
             v.on_click(.Fresh)
             let c = s.got("closing")

@@ -12,7 +12,7 @@
 
 <h2 id="get-it"><img src="docs/pictures/title-get-it.webp" width="100%" alt="Get it"></h2>
 
-1. **[Download Ghost for Windows](https://github.com/Gh0st2222/ghost-harness/releases/latest)** and run `Ghost_0.2.3_x64-setup.exe`. It needs no administrator.
+1. **[Download Ghost for Windows](https://github.com/Gh0st2222/ghost-harness/releases/latest)** and run `Ghost_0.2.4_x64-setup.exe`. It needs no administrator.
 2. Bring your own model: paste a key, or pick one that runs on your computer. Without either, [Ghost Pro](#ghost-pro) has the AI included.
 3. Choose a folder and say what you want.
 
@@ -26,7 +26,7 @@ Needs 64-bit Windows, tested on Windows 11. [Git](https://git-scm.com) gives you
 
 <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/pictures/team.png"><img src="docs/pictures/team.webp" width="100%" alt="An orchestrator stands in the middle of three agents. Lights run between them while ten tasks turn green on their way to the goal, and a click on one agent opens its chat."></picture>
 
-**A whole team for a big goal.** An orchestrator cuts the goal into tasks, and up to 12 agents work on them at the same time, each in its own copy. Every result is checked before it counts, and with a test command of yours, Ghost itself makes sure that it passes. Click anyone to talk to them, and add or take out agents while it runs. [How teams work](docs/GUIDE.md#teams)
+**A whole team for a big goal.** An orchestrator cuts the goal into tasks, and up to 12 agents work on them at the same time, each in its own copy. Every result is checked before it counts, and with a test command of yours, Ghost itself makes sure that it passes. A goal that takes days goes in stages, and each finished one is saved in your project. The orchestrator adapts the team to the work, within your limits. Click anyone to talk to them, and add or take out agents while it runs. [How teams work](docs/GUIDE.md#teams)
 
 | | |
 |---|---|

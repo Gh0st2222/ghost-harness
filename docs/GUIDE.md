@@ -205,16 +205,18 @@ Click **I'm sleeping** below the message box. If you like, say what should be re
 
 ## Teams
 
-A team is one orchestrator and up to 12 agents that work on one goal at the same time. It is made for work that takes hours. **Teams** is beside **Sessions**, at the top left of the new window.
+A team is one orchestrator and up to 12 agents that work on one goal. It is made for work that takes hours, or days: an app, a book, a big clean-up, research with many parts. One agent is enough, if you only want somebody who plans and checks beside somebody who does the work. **Teams** is beside **Sessions**, at the top left of the new window.
 
 Write down the goal, choose how many agents there are, and press **Start the team**. Each member can have a model and an effort of its own. A strong model pays off for the orchestrator, because it plans and checks while the agents do the work.
 
+**Keep between … and … agents** says how far the orchestrator may go when it adds agents or lets some go. Choose the same number twice if it should stay as it is.
+
 ### How they work
 
-1. The orchestrator looks at the project, writes down rules for everybody, such as names and interfaces, and cuts the goal into tasks. Each task says which others must be done before it.
+1. The orchestrator looks at the project, writes down rules for everybody, such as names and interfaces, and cuts the goal into tasks. Each task says which others must be done before it. A long goal gets stages first.
 2. Free agents take the tasks that are ready. Each has its own copy of the project, so nobody breaks the work of another.
 3. An agent that is done hands its task in. The orchestrator looks at the result and either brings it into the team's version or sends it back with a reason.
-4. When all tasks are done, the orchestrator checks the whole. Then the result goes onto your current branch, as commits. It is pushed only if Auto-push is on for the project.
+4. When all tasks are done, the orchestrator checks the whole. Then the result goes onto your current branch, as commits. It is pushed only if Auto-push is on for the project. If there is another stage, the team goes on with it by itself.
 
 Agents can write to each other and to the orchestrator. They all see the same board and the same rules.
 
@@ -222,12 +224,33 @@ The copies start from your last commit, so commit first what the team should kno
 
 What Git ignores isn't in a copy, such as installed packages or build output. Large things an agent needs, for example a virtual machine or a data set, it can use in your original folder, where commands find them as `$env:GHOST_PROJECT`. A test script that needs such a thing should look for it there too, so that it works in every copy.
 
+### A long goal goes in stages
+
+For a goal that takes days, the orchestrator makes a road map: stages, each with something that works at its end and a sentence that says how anybody can see it. Only the tasks of the present stage are on the board. Those of the next one are planned when it begins, with everything learned until then.
+
+- **Each finished stage is saved.** It passes your check, goes onto your branch, and the team goes on with the next one. So you can use what is there long before the end, and little is lost if something goes wrong later.
+- **Finished stages fold together** into one line. Click it to read the report and the tasks.
+- **Stages can change.** The orchestrator may add, reorder or reword those that lie ahead. Write to it if you want something earlier or not at all.
+- **After a stage** you choose whether the team goes on or waits for you. The orchestrator can also ask for your look after a certain stage, when everything after it depends on your taste. It can't switch off your **Wait for me**.
+
+### What only you can do
+
+Some things an agent can't or mustn't do: make an account, enter a key, pay, press a button on a device. It puts them on the list **Only you can do this**, with what to do and where, and the team goes on with everything else. Tasks that need it wait.
+
+Press **I've done it** when it is done, with a word for the team if you like, or **I won't do this**, and they look for another way. Don't write passwords or keys there: enter them yourself where they are asked for. The team pauses only when everything that is left waits for you.
+
+### The orchestrator adapts the team
+
+The work often turns out different from what anybody thought at the start. So the orchestrator can add agents, let some go, change what they are for, their model and their effort, set or improve the check, and write the goal more precisely.
+
+Each change is listed in the settings of the team under **What the orchestrator changed**, with its reason and an **Undo**. Your own words of the goal are kept, and every member reads them. Some things are only yours: the limit of the cost, what the team may do without asking, how many agents there may be, and taking the check away.
+
 ### Your own check
 
-Under **Check** you can give the team a command that tests your project, such as `npm test` or `.\check.ps1`. Ghost runs it by itself, in PowerShell, so nobody can forget it or only say that it passed:
+Under **Check** you can give the team a command that tests your project, such as `npm test` or `.\check.ps1`. Ghost looks into the project and offers one it found, and asks once if you start without any. It runs the check by itself, in PowerShell, so nobody can forget it or only say that it passed:
 
 - **On every task.** When an agent hands its task in, the check runs in its copy, together with what the others have finished. If it fails, the task stays with the agent, which gets the output and repairs it. Only what passed reaches the orchestrator.
-- **On the whole.** Before the result goes onto your branch, the check runs once more on the team's version.
+- **On the whole.** Before the result of a stage goes onto your branch, the check runs once more on the team's version.
 
 Only one check runs at a time, so it can use something there is only one of. It passes when the command ends with exit code 0, may take up to four hours, and has to end by itself: what it leaves running is closed, and new files that Git doesn't ignore are removed. In a folder without Git it runs only at the end. You can change it or take it away at any time in the settings of the team.
 
@@ -235,6 +258,7 @@ Only one check runs at a time, so it can use something there is only one of. It 
 
 - **The map.** The orchestrator is in the middle, with what each agent does at this moment around it. A light runs along a line when work or a message passes.
 - **The path.** Every task, what it waits for, and the way to **Final**. A colour shows who works on it. **List** shows the same as rows.
+- **The stages.** Above the tasks, if the goal has any. Click one to see what it is about and when it is done.
 - **At the top.** The goal, how many tasks are done, what it cost and how long it has worked.
 
 Click a member to read its chat and write to it, or choose **About** to change its name, model or what it is for. Click a task to change it, to say who should do it, or to read its result. The three signs at the top right open the messages between members, new agents, and the goal, the rules, the check and the limit of the team.
@@ -246,6 +270,7 @@ Click a member to read its chat and write to it, or choose **About** to change i
 - **A new goal or a new task:** the orchestrator hears of it and changes the plan.
 - **Pause** lets each of them finish its step. After an update, a crash or a restart, **Go on** continues where the team stopped.
 - **Stop when it cost** pauses the team at an amount you set.
+- **A team from before 0.2.4** keeps the number of agents it has until you raise it in its settings.
 
 Many agents use up a plan or a balance faster. A Ghost Pro plan allows a number of requests at once, and agents wait for their turn beyond that.
 

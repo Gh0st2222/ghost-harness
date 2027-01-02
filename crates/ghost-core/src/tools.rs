@@ -598,7 +598,7 @@ async fn write(c: &Ctx, a: &Value) -> Out {
 // ---- commands
 
 /// Asks for what the mode doesn't allow by itself. True when the user was asked and agreed.
-async fn permit_command(c: &Ctx, cmd: &str, about: &str, cwd: &Path) -> Result<bool, Output> {
+pub(crate) async fn permit_command(c: &Ctx, cmd: &str, about: &str, cwd: &Path) -> Result<bool, Output> {
     let rules = c.engine.command_rules(&c.home);
     let mode = if c.looks_only { Mode::Plan } else { c.live.mode() };
     let mut q = Ask::new("command", about.to_string(), cmd);

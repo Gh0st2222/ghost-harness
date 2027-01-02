@@ -115,6 +115,8 @@ pub fn label(name: str, a: std.json.Value, r: std.json.Value, running: bool, see
                 "tell" => lb("comment", tense(running, if bad { "Couldn’t write to" } else { "Wrote to" }, "Writing to"), "${if js(a, "to").lower() == "all" { "everybody" } else { js(a, "to") }}: ${js(a, "text")}", false)
                 "done" => lb("check", tense(running, if bad { "Not handed in yet" } else { "Handed in the task" }, "Handing in the task"), "", false)
                 "stuck" => lb("question", "Gave the task back", js(a, "text"), false)
+                "need" => lb("person", tense(running, if jl(a, "drop").is_empty() { "Asked you for something" } else { "Took something off your list" }, "Asking you for something"), js(a, "text"), false)
+                "set" => if js(a, "why").is_empty() { lb("team", "Looked at how the team is set up", "", false) } else { lb("team", tense(running, if bad { "Couldn’t change the team" } else { "Changed the team" }, "Changing the team"), js(a, "why"), false) }
                 "finish" => lb("flag", tense(running, if bad { "Not finished yet" } else { "Brought the result into the project" }, "Bringing the result into the project"), "", false)
                 _ => lb("list", "Looked at the board", "", false)
             }

@@ -10,11 +10,16 @@ pub struct Mate {
     pub ax: f32 = 0.0, pub ay: f32 = 0.0, pub bx: f32 = 0.0, pub by: f32 = 0.0
 }
 pub struct Job {
-    pub id: i64 = 0, pub title: str = "", pub state: str = "", pub needs: Vec<i64> = [], pub owner: str = "", pub wanted: str = "", pub first: bool = false
+    pub id: i64 = 0, pub title: str = "", pub state: str = "", pub needs: Vec<i64> = [], pub owner: str = "", pub wanted: str = "", pub first: bool = false, pub user: i64 = 0
     pub files: i64 = 0, pub added: i64 = 0, pub removed: i64 = 0, pub ms: i64 = 0, pub since: i64 = 0, pub tries: i64 = 0, pub note: str = ""
     pub col: u64 = 0, pub x: f32 = 0.0, pub y: f32 = 0.0, pub seen: bool = true
 }
 pub struct Told { pub n: i64, pub ts: i64, pub from: str, pub to: str, pub kind: str, pub text: str, pub task: i64 }
+/// A part of the way to the goal, and something only the person can do.
+pub struct Leg { pub text: str = "", pub when: str = "", pub look: bool = false, pub done: bool = false, pub now: bool = false, pub tasks: u64 = 0, pub added: i64 = 0, pub removed: i64 = 0, pub ms: i64 = 0, pub cost: f64 = 0.0 }
+pub struct Errand { pub n: i64 = 0, pub text: str = "", pub from: str = "", pub state: str = "", pub answer: str = "" }
+/// Something the orchestrator changed about the team itself.
+pub struct Turn { pub n: i64 = 0, pub ts: i64 = 0, pub what: str = "", pub text: str = "", pub why: str = "", pub before: str = "", pub undone: bool = false }
 /// A place on the path that stands for several tasks.
 @derive(Copy, Eq) pub struct Heap { pub n: u64 = 0, pub x: f32 = 0.0, pub y: f32 = 0.0 }
 
@@ -25,6 +30,9 @@ pub struct Crew {
     pub id: str = "", pub name: str = "", pub goal: str = "", pub project: str = "", pub git: bool = false, pub state: str = "", pub note: str = "", pub mode: str = "", pub limit: f64 = 0.0
     pub ms: i64 = 0, pub since: i64 = 0, pub cost: f64 = 0.0, pub rules: str = "", pub check: str = "", pub report: str = ""
     pub mates: Vec<Mate> = [], pub jobs: Vec<Job> = [], pub last: Job = Job {}, pub told: Vec<Told> = []
+    pub road: Vec<Leg> = [], pub wants: Vec<Errand> = [], pub look: bool = false
+    /// The newest change first, and up to which one they were seen. Then how many agents the orchestrator may have, and the person's own words for the goal if it wrote it anew.
+    pub turns: Vec<Turn> = [], pub seen: i64 = 0, pub few: u64 = 1, pub many: u64 = 1, pub first_goal: str = ""
     pub ask: str = "", pub ask_text: str = "", pub options: Vec<(str, str)> = []
     pub landed: bool = false, pub commits: i64 = 0, pub into: str = "", pub files: i64 = 0, pub added: i64 = 0, pub removed: i64 = 0
     /// How high the map and the path are, how large a task is, the lines between them, and what is folded.
@@ -44,14 +52,14 @@ const SKY: f32 = 52.0
 
 fn job_of(v: std.json.Value) -> Job {
     let stat = jv(v, "stat")
-    Job { id: ji(v, "id"), title: js(v, "title"), state: js(v, "state"), needs: jl(v, "needs").map { n => n.as_i64() ?? 0 }, owner: js(v, "owner"), wanted: js(v, "wanted"), first: jb(v, "first")
+    Job { id: ji(v, "id"), title: js(v, "title"), state: js(v, "state"), needs: jl(v, "needs").map { n => n.as_i64() ?? 0 }, owner: js(v, "owner"), wanted: js(v, "wanted"), first: jb(v, "first"), user: ji(v, "user")
         files: ji(stat, "files"), added: ji(stat, "added"), removed: ji(stat, "removed"), ms: ji(v, "ms"), since: ji(v, "since"), tries: ji(v, "tries"), note: js(v, "note") }
 }
 
 pub fn crew_of(v: std.json.Value) -> Crew {
     let (ask, landed) = (jv(v, "ask"), jv(v, "landed"))
     let c = Crew { id: js(v, "id"), name: js(v, "name"), goal: js(v, "goal"), project: js(v, "project"), git: jb(v, "git"), state: js(v, "state"), note: js(v, "note"), mode: js(v, "mode"), limit: jf(v, "limit")
-        ms: ji(v, "ms"), since: ji(v, "since"), cost: jf(v, "cost"), rules: js(v, "rules"), check: js(v, "check"), report: js(v, "report"), last: job_of(jv(v, "last")), ask: js(ask, "title"), ask_text: js(ask, "text")
+        ms: ji(v, "ms"), since: ji(v, "since"), cost: jf(v, "cost"), rules: js(v, "rules"), check: js(v, "check"), report: js(v, "report"), look: jb(v, "look"), seen: ji(v, "seen"), few: ji(v, "few").to_u64(), many: ji(v, "many").to_u64(), first_goal: js(v, "first_goal"), last: job_of(jv(v, "last")), ask: js(ask, "title"), ask_text: js(ask, "text")
         landed: landed.is_object(), commits: ji(landed, "commits"), into: js(landed, "into"), files: ji(jv(landed, "stat"), "files"), added: ji(jv(landed, "stat"), "added"), removed: ji(jv(landed, "stat"), "removed") }
     for o in jl(ask, "options") { let p = paths(o); if p.len() > 1 { c.options.push((p[0].clone(), p[1].clone())) } }
     for m in jl(v, "members") {
@@ -61,6 +69,9 @@ pub fn crew_of(v: std.json.Value) -> Crew {
             cost: jf(m, "cost"), context: jf(m, "context"), read: t[0], cached: t[1], wrote: t[2] })
     }
     for t in jl(v, "tasks") { c.jobs.push(job_of(t)) }
+    for x in jl(v, "stages") { let stat = jv(jv(x, "landed"), "stat"); c.road.push(Leg { text: js(x, "text"), when: js(x, "done_when"), look: jb(x, "look"), done: jb(x, "done"), now: jb(x, "now"), tasks: ji(x, "tasks").to_u64(), added: ji(stat, "added"), removed: ji(stat, "removed"), ms: ji(x, "ms"), cost: jf(x, "cost") }) }
+    for x in jl(v, "changes") { c.turns.push(Turn { n: ji(x, "n"), ts: ji(x, "ts"), what: js(x, "what"), text: js(x, "text"), why: js(x, "why"), before: js(x, "before"), undone: jb(x, "undone") }) }
+    for x in jl(v, "wants") { c.wants.push(Errand { n: ji(x, "n"), text: js(x, "text"), from: js(x, "from"), state: js(x, "state"), answer: js(x, "answer") }) }
     for p in jl(v, "posts") { c.told.push(Told { n: ji(p, "n"), ts: ji(p, "ts"), from: js(p, "from"), to: js(p, "to"), kind: js(p, "kind"), text: js(p, "text"), task: ji(p, "task") }) }
     move c
 }
@@ -70,6 +81,14 @@ pub fn Crew.job_at(c: Crew, id: i64) -> Option<u64> { for i in 0..c.jobs.len() {
 pub fn Crew.lead_id(c: Crew) -> str { for m in c.mates { if m.lead { return m.id.clone() } }; "" }
 pub fn Crew.name_of(c: Crew, id: str) -> str { if c.mate_at(id) is .Some(i) { c.mates[i].name.clone() } else { match id { "user" => "You", "all" => "everybody", "" => "", _ => "an agent that left" } } }
 pub fn Crew.done(c: Crew) -> u64 { let n: u64 = 0; for j in c.jobs { if j.state == "done" { n += 1 } }; n }
+/// The stage they work on, and whether another one follows it.
+pub fn Crew.leg(c: Crew) -> Option<u64> { for i in 0..c.road.len() { if c.road[i].now { return .Some(i) } }; .None }
+pub fn Crew.more(c: Crew) -> bool { if c.leg() is .Some(i) { i + 1 < c.road.len() } else { false } }
+pub fn Crew.past(c: Crew) -> u64 { let n: u64 = 0; for x in c.road { if x.done { n += 1 } }; n }
+/// The changes that the person hasn't looked at yet.
+pub fn Crew.news(c: Crew) -> u64 { let n: u64 = 0; for x in c.turns { if x.n > c.seen && !x.undone { n += 1 } }; n }
+/// How many things wait for the person.
+pub fn Crew.errands(c: Crew) -> u64 { let n: u64 = 0; for x in c.wants { if x.state == "open" { n += 1 } }; n }
 pub fn Crew.agents(c: Crew) -> u64 { c.mates.len().saturating_sub(1) }
 /// How long the team has worked until now.
 pub fn Crew.worked(c: Crew, now: i64) -> i64 { c.ms + if c.since > 0 { std.num.max(now - c.since, 0) } else { 0 } }

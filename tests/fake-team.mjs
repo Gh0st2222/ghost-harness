@@ -21,13 +21,25 @@ export function serve(port, { pace = 0, slow = 0, plan } = {}) {
     for (const x of fresh.matchAll(/#(\d+) "[^"]*" is ready for your check/g)) mind.check.add(+x[1]);
     for (const x of fresh.matchAll(/^#(\d+) .*\(waits for your check/gm)) mind.check.add(+x[1]);
     for (const x of fresh.matchAll(/#(\d+) "[^"]*" is stuck/g)) mind.help = +x[1];
+    for (const x of fresh.matchAll(/This held up #(\d+)/g)) mind.help = +x[1];
     if (/this is the final check|final check isn't finished/.test(fresh)) mind.final = true;
-    if (/newest version was merged into your folder/.test(fresh)) { mind.final = true; mind.join = /- (\S+)\n/.exec(fresh)?.[1]; }
+    if (/newest version was merged into your folder/.test(fresh) && !/Not saved yet/.test(fresh)) { mind.final = true; mind.join = /- (\S+)\n/.exec(fresh)?.[1]; }
     if (!mind.planned) {
       mind.planned = true;
       if (!/Plan the work now/.test(fresh)) complain('the orchestrator begins without being asked to plan');
       return { think: 'I look at what belongs together and what can run at the same time.', ...say("I'll put the work on the board.", call('team', { action: 'plan', ...mind.plan.board })) };
     }
+    // One stage after the other. `boards` holds the tasks of each.
+    if (mind.plan.boards) {
+      const next = () => { mind.at = (mind.at ?? 0) + 1; mind.final = false; const b = mind.plan.boards[mind.at]; if (!b) complain(`no tasks for stage ${mind.at + 1}`); return say('Now the next stage.', call('team', { action: 'plan', ...b })); };
+      if (/The user looks at this stage/.test(fresh)) { mind.looks = true; return say('This stage can be tried now.'); }
+      if (mind.looks && /Go on leading the team/.test(fresh)) { mind.looks = false; return next(); }
+      if (/Go on right away: look at what the next stage needs/.test(fresh)) return next();
+      if (/check the stage now/.test(fresh)) mind.final = true;
+      if (/Not saved yet/.test(fresh)) { mind.final = true; mind.join = /- (\S+)\n/.exec(fresh)?.[1]; }
+    }
+    if ((mind.sets ?? 0) < (mind.plan.sets?.length ?? 0)) { mind.sets = (mind.sets ?? 0) + 1; return say('I adapt the team.', call('team', { action: 'set', ...mind.plan.sets[mind.sets - 1] })); }
+    if (mind.plan.need && !mind.asked) { mind.asked = true; return say('The user has to do this.', call('team', { action: 'need', ...mind.plan.need })); }
     // The check of the whole failed, so something small is missing that no task had.
     if (/Not finished yet: the team's check/.test(fresh)) { mind.final = true; return say('The check still misses something.', call('write', { path: 'glue.txt', content: 'glue\n' })); }
     if (mind.join) {
@@ -58,6 +70,8 @@ export function serve(port, { pace = 0, slow = 0, plan } = {}) {
       const steps = [...fresh.slice(task.index).matchAll(/^do: (\[\[.*\]\])$/gm)].map((x) => JSON.parse(x[1]));
       // Sent back: only what is missing. Otherwise all of it.
       mind.steps = /don't do it again/.test(fresh) ? [] : [...(/sent it back/.test(fresh) ? steps[1] ?? steps[0] : steps[0] ?? [])];
+      // The user did what it needed them for: on from there.
+      if (/began this task and then needed the user/.test(fresh)) mind.steps = mind.steps.slice(mind.steps.findIndex((s) => s[0] === 'need') + 1);
       mind.both = [...fresh.matchAll(/hold conflict marks[^\n]*\n((?:- .*\n?)+)/g)].flatMap((x) => [...x[1].matchAll(/- (.*)/g)].map((y) => y[1]));
       mind.notes = fresh;
       mind.repair = [...fresh.slice(task.index).matchAll(/^repair: (\[\[.*\]\])$/gm)].map((x) => JSON.parse(x[1]))[0];
@@ -76,6 +90,7 @@ export function serve(port, { pace = 0, slow = 0, plan } = {}) {
     if (s?.[0] === 'wait') return { wait: s[1], think: 'This takes some thought.', calls: [call('glob', { pattern: '*.txt' })] };
     if (s?.[0] === 'tell') return { calls: [call('team', { action: 'tell', to: s[1], text: s[2], answer: !!s[3] })] };
     if (s?.[0] === 'stuck') return { calls: [call('team', { action: 'stuck', text: s[1] })] };
+    if (s?.[0] === 'need') return { calls: [call('team', { action: 'need', text: s[1], wait: !!s[2] })] };
     if (s?.[0] === 'run') return { calls: [call('shell', { command: s[1], about: s[2] })] };
     if (s?.[0] === 'idle') return { say: 'I think that was all.' };
     return { say: 'Done and checked.', calls: [call('team', { action: 'done', report: mind.steps?.report ?? `The part of task ${mind.task} is there. I ran it and looked at the result; nothing is open.` })] };

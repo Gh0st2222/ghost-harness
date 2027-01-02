@@ -112,10 +112,12 @@ pub fn State.room(s: State) -> f64 { let c = jf(s.model_of(s.model_id()), "conte
 pub fn strip(s: State, mut v: ui.View<Msg>, key: str, name: str, t: str, about: str, b: str, act: str) {
     let k = s.k
     let good = name == "check" && act.starts_with("team")
-    let st = framed(mut v, k, if good { .AddWash } else { .Wash }, if good { .Add } else { .Light })
+    // Good to know, but nobody waits for you.
+    let calm = act == "team_sit:turns"
+    let st = framed(mut v, k, if good { .AddWash } else if calm { .Raise } else { .Wash }, if good { .Add } else if calm { .Line } else { .Light })
     let pad: f32 = if b.is_empty() { 9.0 } else { 5.0 }
     v.row(key, ui.Box { style: st, align: .Center, gap: 9.0, pad: ui.Insets { left: 12.0, right: 5.0, top: pad, bottom: pad } }) { v =>
-        icon(mut v, k, "i", name, 14.0, if good { .Add } else { .LightText })
+        icon(mut v, k, "i", name, 14.0, if good { .Add } else if calm { .Soft } else { .LightText })
         words(mut v, k, "t", t, .Ui, k.small() + 0.5, .Text)
         if !about.is_empty() { word(mut v, k, "a", about, .Ui, k.small(), .Soft) }
         if !b.is_empty() { button(mut v, k, "b", b, .Plain, true, act) }
