@@ -231,7 +231,7 @@ pub fn talk(s: State, mut v: ui.View<Msg>) {
     v.stack("talk", ui.Box { h: .Fill }) { v =>
         // The bar stands beside the text, not on it.
         v.col("in", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 20.0 } }) { v => paper(s, mut v, CHAT, "chat", s.column() + 20.0, s.pages[CHAT].h) }
-        if !s.pages[CHAT].follow && s.pages[CHAT].most() - s.pages[CHAT].scroll > 400.0 {
+        if !s.pages[CHAT].sticks() && s.pages[CHAT].most() - s.pages[CHAT].scroll > 400.0 {
             v.col("newest", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 8.0 } }) { v => press(mut v, k, "b", "down", "Newest", .Plain, true, .Do("down")) }
         }
     }

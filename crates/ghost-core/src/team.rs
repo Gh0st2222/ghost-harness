@@ -30,6 +30,8 @@ const POSTS: usize = 400;
 const SHOWN: usize = 60;
 /// From here on an agent begins its next task with a short summary instead of everything it did before.
 const LONG: u64 = 24_000;
+/// How long the user's check may take. Testing a whole system can take hours.
+const CHECK: Duration = Duration::from_secs(4 * 3600);
 /// How often the orchestrator is woken without anything moving, before the user is asked to look.
 const QUIET: u32 = 3;
 /// How long to wait after an error, by how many came in a row.
@@ -181,6 +183,8 @@ pub struct Team {
     pub mode: Mode,
     /// What it may cost in dollars, 0 for no limit.
     pub limit: f64,
+    /// A command of the user that has to pass before a task counts as finished. Empty for none.
+    pub check: String,
     pub created: i64,
     pub updated: i64,
     /// Time in which somebody worked, in milliseconds.
@@ -223,6 +227,8 @@ pub(crate) struct Desk {
     now: Mutex<HashMap<String, Now>>,
     /// One at a time hands out tasks and changes the shared version.
     turn: tokio::sync::Mutex<()>,
+    /// One check at a time, because it may need something there is only one of, like a test machine.
+    checks: tokio::sync::Mutex<()>,
     /// The window will be told soon.
     told: AtomicBool,
     quiet: Mutex<u32>,
@@ -397,6 +403,21 @@ impl Team {
         out
     }
 
+    /// What a member has to know about the user's check.
+    fn about_check(&self, lead: bool) -> String {
+        if self.check.is_empty() {
+            return String::new();
+        }
+        let what = if !self.git {
+            "Ghost runs it by itself at the very end, before the team's work counts as finished. Run the part of it that covers your work yourself. Never make the check or its tests weaker to get a pass."
+        } else if lead {
+            "Ghost runs it by itself in an agent's folder before a task reaches you, and in yours before `finish` counts. So you needn't run it. It only shows what it tests: whether the work does what the task and the goal say is still yours to check. Look out for patches that make the check or its tests weaker, and send those back."
+        } else {
+            "Ghost runs it by itself in your folder when you call `done`, and your task only counts as handed in when it passes. Before that, run the part of it that covers your work, so you don't wait for a long run that fails. Never make the check or its tests weaker to get a pass. If it asks for something wrong, tell the orchestrator."
+        };
+        format!("\n\n## The team's check\n\nThe user set this command as the check of every task:\n\n```\n{}\n```\n\n{what}", self.check)
+    }
+
     /// Who is here, for the orchestrator.
     fn roster(&self) -> String {
         self.agents().map(|m| format!("- {}{}", m.name, if m.about.trim().is_empty() { String::new() } else { format!(": {}", clip(m.about.trim(), 300)) })).collect::<Vec<_>>().join("\n")
@@ -463,7 +484,7 @@ impl Team {
         if self.last.state == Step::Open {
             last["state"] = json!("waiting");
         }
-        json!({"id": self.id, "name": self.name, "goal": self.goal, "project": self.project, "git": self.git, "state": self.state, "note": self.note, "ask": self.ask, "mode": self.mode, "limit": self.limit, "created": self.created,
+        json!({"id": self.id, "name": self.name, "goal": self.goal, "project": self.project, "git": self.git, "state": self.state, "note": self.note, "ask": self.ask, "mode": self.mode, "limit": self.limit, "check": self.check, "created": self.created,
             "updated": self.updated, "ms": self.ms, "since": since, "cost": self.cost(), "members": members, "tasks": self.tasks.iter().map(task).collect::<Vec<_>>(), "last": last, "rules": self.rules,
             "posts": self.posts[self.posts.len().saturating_sub(SHOWN)..], "landed": self.landed, "report": self.last.report})
     }
@@ -475,12 +496,15 @@ impl Team {
 pub(crate) fn role(t: &Team, me: &str) -> String {
     let Some(m) = t.member(me) else { return String::new() };
     let place = if t.git {
-        "Your project folder is a Git worktree on its own branch. Files Git ignores, such as installed packages, build output and `.env`, aren't there, so install what you need. Don't link folders of the original into it, and don't commit, merge, switch branches or push: the app does that for the team."
+        format!(
+            "Your project folder is a Git worktree on its own branch. Files Git ignores, such as installed packages, build output and `.env`, aren't there, so install what you need. Something large that takes long to make again, such as a virtual machine, a data set or a toolchain, you may use where it is: commands find the original folder as `$env:GHOST_PROJECT` ({}). Others may need the same thing at that moment, so look before you take it, and change nothing else in there. Don't link folders of the original into yours, and don't commit, merge, switch branches or push: the app does that for the team.",
+            t.project
+        )
     } else {
-        "The whole team works in the same folder, because it isn't a Git repository with a commit. A file somebody changes belongs to their task until that is accepted, and others can't edit it meanwhile. So keep to the files your work needs, and don't change files of others through commands either."
+        "The whole team works in the same folder, because it isn't a Git repository with a commit. A file somebody changes belongs to their task until that is accepted, and others can't edit it meanwhile. So keep to the files your work needs, and don't change files of others through commands either.".to_string()
     };
     if m.lead {
-        let place = if t.git && t.state == State::Done { format!("The team's work is finished and in the user's project, and that is your folder now. Only look there and answer their questions. When they want something changed, put tasks on the board. Then the team goes to work again in copies, and your next message begins in the version it shares. {place}") } else if t.git { format!("Your folder holds the version the team shares. {place} Each task you accept is added there as one commit. At the end, the app brings all of it into the user's branch in {}. Never change that original folder.", t.project) } else { place.into() };
+        let place = if t.git && t.state == State::Done { format!("The team's work is finished and in the user's project, and that is your folder now. Only look there and answer their questions. When they want something changed, put tasks on the board. Then the team goes to work again in copies, and your next message begins in the version it shares. {place}") } else if t.git { format!("Your folder holds the version the team shares. {place} Each task you accept is added there as one commit. At the end, the app brings all of it into the user's branch in {}. Never change the files of the project in that original folder.", t.project) } else { place };
         return format!(
             "\n\n# Your role: you lead a team\n\n\
 You are the orchestrator of a team of agents. The user gave it one goal. The agents do the work. You plan it, check it and bring it together, and you answer for the result.\n\n\
@@ -588,6 +612,7 @@ pub struct Plan {
     pub agents: Vec<New>,
     pub mode: Option<Mode>,
     pub limit: f64,
+    pub check: String,
 }
 
 impl Engine {
@@ -760,6 +785,7 @@ impl Engine {
             git,
             mode,
             limit: p.limit.max(0.0),
+            check: p.check.trim().into(),
             created: now_ms(),
             last: Task { title: "Final check".into(), ..Default::default() },
             next: 1,
@@ -786,7 +812,7 @@ impl Engine {
             let (goal, to) = (t.goal.clone(), t.lead().id.clone());
             t.post("user", &to, "goal", 0, &goal);
             let many = t.agents().count();
-            (to, format!("The user's goal for the team, in their words:\n\n{goal}\n\nYour {}:\n{}\n\nPlan the work now and put it on the board. The agents begin as soon as the first tasks are there.", if many == 1 { "agent".to_string() } else { format!("{many} agents") }, t.roster()))
+            (to, format!("The user's goal for the team, in their words:\n\n{goal}\n\nYour {}:\n{}\n\nPlan the work now and put it on the board. The agents begin as soon as the first tasks are there.{}", if many == 1 { "agent".to_string() } else { format!("{many} agents") }, t.roster(), t.about_check(true)))
         });
         // A copy of a large project takes a moment, and the window shows the team meanwhile.
         let (me, team) = (self.clone(), d.id.clone());
@@ -890,10 +916,10 @@ impl Engine {
         let t = d.team.lock().unwrap();
         let rules = if t.rules.trim().is_empty() { String::new() } else { format!("\n\n## The team's rules\n\n{}", t.rules.trim()) };
         if seat.lead {
-            return format!("\n\n## The user's goal, word for word\n\n{}{rules}\n\n## The board as it is now\n\n{}", t.goal, t.board());
+            return format!("\n\n## The user's goal, word for word\n\n{}{rules}{}\n\n## The board as it is now\n\n{}", t.goal, t.about_check(true), t.board());
         }
         let task = t.member(&l.id).and_then(|m| t.task(m.task?)).map(|x| format!("\n\n## Your task, word for word\n\n#{} {}\n\n{}", x.id, x.title, x.detail)).unwrap_or_default();
-        format!("{task}{rules}")
+        format!("{task}{rules}{}", t.about_check(false))
     }
 
     // ---- messages
@@ -1043,6 +1069,7 @@ impl Engine {
             if !t.rules.trim().is_empty() {
                 text.push_str(&format!("\n\n## The team's rules\n\n{}", t.rules.trim()));
             }
+            text.push_str(&t.about_check(false));
             let others: Vec<String> = t.tasks.iter().filter(|x| x.state == Step::Working && x.id != id).map(|x| format!("- {}: #{} {}", x.owner.as_ref().map(|o| t.name_of(o)).unwrap_or_default(), x.id, x.title)).collect();
             if !others.is_empty() {
                 text.push_str(&format!("\n\n## At the same time\n\n{}", others.join("\n")));
@@ -1375,7 +1402,7 @@ impl Engine {
             ("look", true) => self.look_at(&d, a).await,
             ("accept", true) => self.accept(&d, a).await,
             ("back", true) => self.send_back(&d, a),
-            ("finish", true) => self.finish_team(&d, &c.live, a).await,
+            ("finish", true) => self.finish_team(&d, c, a).await,
             ("done", false) => self.hand_in(&d, c, a).await,
             ("stuck", false) => self.stuck(&d, &c.live, a).await,
             ("tell", _) => self.tell(&d, &c.live.id, a),
@@ -1562,6 +1589,7 @@ impl Engine {
             ensure!(left.is_empty(), "Not handed in yet, because files you changed still have errors:\n{left}\nRepair them, or call done again if they belong to a part that isn't yours.");
         }
         let (mut from, mut stat) = (None, git::Stat::default());
+        let (mut folder, mut newest) = (c.project.clone(), String::new());
         if git {
             let root = PathBuf::from(c.live.peek(|s| s.meta.copy.clone()).ok_or_else(|| anyhow::anyhow!("Your copy is missing."))?.root);
             let marked = git::still_marked(&root).await;
@@ -1571,12 +1599,18 @@ impl Engine {
             git::keep_all(&root, &format!("#{id} {}", task.title)).await?;
             // What the others finished meanwhile comes in now, while the agent still knows its own part.
             let shared = PathBuf::from(self.open(&lead)?.peek(|s| s.meta.copy.clone()).ok_or_else(|| anyhow::anyhow!("The shared version is missing."))?.root);
-            let newest = git::head(&shared).await?;
+            newest = git::head(&shared).await?;
             let both = git::catch_up(&root, &newest).await?;
             if !both.is_empty() {
                 self.change(d, |t| if let Some(x) = t.task_mut(id) { x.ended = 0 });
                 bail!("Not handed in yet. Others finished something meanwhile that touches the same lines as you. Their work was merged into your copy, and these files now hold conflict marks:\n{}\nBring both sides together so that nothing is lost, check it again and call done once more.", both.iter().map(|f| format!("- {f}")).collect::<Vec<_>>().join("\n"));
             }
+            folder = root;
+        }
+        // In a folder that all share, the unfinished work of the others would fail it. There only the end is checked.
+        let passed = git && self.run_check(d, c, &folder, git).await?;
+        if git {
+            let root = folder;
             let state = git::head(&root).await?;
             git::name_state(&root, &format!("{}/{id}", d.id), &state).await?;
             stat = git::stat(&root, &newest, &state).await;
@@ -1596,12 +1630,66 @@ impl Engine {
             }
             t.post(&who, &lead, "done", id, &report);
             let x = t.task(id).cloned().unwrap_or_default();
-            format!("#{id} \"{}\" is ready for your check. {name} worked on it for {}.{}\n\nReport:\n{}\n\nLook at it with team look, then accept it or send it back.\n\n{}", x.title, minutes(x.ms), if git { format!(" {}.", of_stat(&x.stat)) } else { String::new() }, clip(&report, 6000), t.board())
+            format!("#{id} \"{}\" is ready for your check. {name} worked on it for {}.{}{}\n\nReport:\n{}\n\nLook at it with team look, then accept it or send it back.\n\n{}", x.title, minutes(x.ms), if git { format!(" {}.", of_stat(&x.stat)) } else { String::new() }, if passed { " The team's check passed on it." } else { "" }, clip(&report, 6000), t.board())
         });
         Self::moved(d);
         c.live.end_turn();
         self.tell_member(d, &lead, &text, true);
         Ok(format!("#{id} is handed in. The orchestrator checks it. Your next task comes by itself."))
+    }
+
+    /// Runs the user's check on finished work, and says whether there was one. What it prints when it fails goes to whoever can repair it.
+    async fn run_check(self: &Arc<Self>, d: &Arc<Desk>, c: &Ctx, folder: &Path, git: bool) -> anyhow::Result<bool> {
+        let lead = {
+            let t = d.team.lock().unwrap();
+            if t.check.is_empty() {
+                return Ok(false);
+            }
+            t.lead().id == c.live.id
+        };
+        let not = if lead { "Not finished" } else { "Not handed in" };
+        let at = |text: &str| {
+            if let Some(n) = d.now.lock().unwrap().get_mut(&c.live.id) {
+                (n.text, n.since) = (text.into(), now_ms());
+            }
+            self.show_team(d);
+        };
+        let _one = match d.checks.try_lock() {
+            Ok(one) => one,
+            Err(_) => {
+                at("Waits for another agent's check");
+                tokio::select! {
+                    one = d.checks.lock() => one,
+                    _ = c.cancel.cancelled() => bail!("{not}, because you were stopped before the team's check could run."),
+                }
+            }
+        };
+        // It may have been changed while this one waited.
+        let command = d.team.lock().unwrap().check.clone();
+        if command.is_empty() {
+            return Ok(false);
+        }
+        at("Runs the team's check");
+        if !git {
+            self.before_change(&c.live).await;
+        }
+        let (me, session, call) = (self.clone(), c.live.id.clone(), c.call.clone());
+        let on = Arc::new(move |s: &str| me.emit(&session, Kind::Output { call: call.clone(), text: crate::shell::strip_ansi(s) }));
+        let ran = c.live.shells.run(&command, "The team's check", folder, self.settings().hidden_screen, CHECK, &c.cancel, &Default::default(), on).await?;
+        if let Some(p) = ran.left.as_ref().and_then(|(id, _)| c.live.shells.get(id)) {
+            p.kill();
+            c.live.shells.forget(&p.id);
+        }
+        if git {
+            // Everything was committed before, so this is only what the check itself left.
+            git::clear_up(folder).await?;
+        }
+        ensure!(!ran.stopped, "{not}, because the team's check was stopped before its end.");
+        if ran.exit == Some(0) {
+            return Ok(true);
+        }
+        let how = if ran.timed_out { format!("took longer than {}", minutes(CHECK.as_millis() as u64)) } else { format!("ended with exit code {}", ran.exit.unwrap_or(-1)) };
+        bail!("{not} yet: the team's check {how}. Ghost ran `{}` in your folder, and this is what it printed:\n\n{}\n\nFind the cause and repair it, then call {} again. {}", clip(&command, 300), crate::shell::for_model(&ran.text, &history::dir(&c.live.id).join("output")), if lead { "finish" } else { "done" }, if lead { "If it belongs to one part, put a task for it on the board." } else { "If it fails because of something outside your task, call team with stuck and say what." })
     }
 
     async fn stuck(self: &Arc<Self>, d: &Arc<Desk>, l: &Arc<Live>, a: &Value) -> anyhow::Result<String> {
@@ -1676,13 +1764,28 @@ impl Engine {
 
     // ---- the end
 
-    async fn finish_team(self: &Arc<Self>, d: &Arc<Desk>, l: &Arc<Live>, a: &Value) -> anyhow::Result<String> {
-        let report = words(a, "report");
+    async fn finish_team(self: &Arc<Self>, d: &Arc<Desk>, c: &Ctx, a: &Value) -> anyhow::Result<String> {
+        let (l, report) = (&c.live, words(a, "report"));
         ensure!(report.len() > 20, "Write a `report` for the user: what they have now, how you checked it and what they should know.");
-        {
+        let all_done = || {
             let t = d.team.lock().unwrap();
             let open: Vec<String> = t.tasks.iter().filter(|x| x.state != Step::Done).map(|x| format!("#{}", x.id)).collect();
             ensure!(open.is_empty(), "These tasks aren't done: {}. Finish them first, or take them off the board if the goal doesn't need them.", open.join(", "));
+            Ok((t.git, !t.check.is_empty()))
+        };
+        let (git, check) = all_done()?;
+        if check {
+            let folder = if git {
+                let _one = d.turn.lock().await;
+                let root = self.place(d, &l.id).await?;
+                git::keep_all(&root, "Finishing touches").await?;
+                root
+            } else {
+                c.project.clone()
+            };
+            self.run_check(d, c, &folder, git).await?;
+            // That may have taken a while.
+            all_done()?;
         }
         self.change(d, |t| t.last.report = clip(&report, 12_000));
         let said = self.bring_home(d).await?;
@@ -1920,8 +2023,8 @@ impl Engine {
 
     fn set_team(self: &Arc<Self>, d: &Arc<Desk>, a: &Value) -> anyhow::Result<()> {
         let goal = a["goal"].as_str().map(str::trim).filter(|g| !g.is_empty());
-        let (lead, news) = self.change(d, |t| {
-            let mut news = vec![];
+        let (lead, news, agents) = self.change(d, |t| {
+            let (mut news, mut agents) = (vec![], vec![]);
             if let Some(n) = a["name"].as_str().map(str::trim).filter(|n| !n.is_empty()) {
                 t.name = clip(n, 60);
             }
@@ -1937,6 +2040,13 @@ impl Engine {
             if let Some(r) = a["rules"].as_str().map(str::trim).filter(|r| *r != t.rules) {
                 t.rules = clip(r, 12_000);
                 news.push(format!("The user changed the team's rules to:\n\n{}", if t.rules.is_empty() { "(none)" } else { &t.rules }));
+                agents.extend(news.last().cloned());
+            }
+            if let Some(c) = a["check"].as_str().map(str::trim).filter(|c| *c != t.check) {
+                t.check = c.into();
+                let how = |lead| if t.check.is_empty() { "The user took the team's check away. Tasks count as finished without it.".into() } else { format!("The user changed the team's check. This counts from now on.{}", t.about_check(lead)) };
+                news.push(how(true));
+                agents.push(how(false));
             }
             if let Some(l) = a["limit"].as_f64() {
                 t.limit = l.max(0.0);
@@ -1944,7 +2054,7 @@ impl Engine {
             if let Some(m) = a["mode"].as_str().and_then(|_| serde_json::from_value(a["mode"].clone()).ok()) {
                 t.mode = m;
             }
-            (t.lead().id.clone(), news)
+            (t.lead().id.clone(), news, agents)
         });
         if a["mode"].is_string() {
             let (ids, mode): (Vec<String>, Mode) = { let t = d.team.lock().unwrap(); (t.members.iter().filter(|m| !m.gone).map(|m| m.id.clone()).collect(), t.mode) };
@@ -1952,10 +2062,10 @@ impl Engine {
         }
         if !news.is_empty() {
             Self::moved(d);
-            // Rules also reach those who already work.
-            if a["rules"].is_string() && news.iter().any(|n| n.contains("team's rules")) {
+            // Rules and the check also reach those who already work.
+            if !agents.is_empty() {
                 let busy: Vec<String> = d.team.lock().unwrap().agents().filter(|m| m.task.is_some()).map(|m| m.id.clone()).collect();
-                busy.iter().for_each(|id| self.tell_member(d, id, news.last().unwrap(), false));
+                busy.iter().for_each(|id| self.tell_member(d, id, &agents.join("\n\n"), false));
             }
             self.tell_member(d, &lead, &news.join("\n\n"), goal.is_some());
         }
@@ -2127,7 +2237,7 @@ const CLOSED: &str = "Ghost was closed while the team worked.";
 
 impl Desk {
     fn new(t: Team) -> Self {
-        Desk { id: t.id.clone(), team: Mutex::new(t), now: Default::default(), turn: Default::default(), told: Default::default(), quiet: Default::default(), since: Default::default() }
+        Desk { id: t.id.clone(), team: Mutex::new(t), now: Default::default(), turn: Default::default(), checks: Default::default(), told: Default::default(), quiet: Default::default(), since: Default::default() }
     }
 }
 

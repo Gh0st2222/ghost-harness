@@ -8,8 +8,8 @@ pub enum Msg {
     Field { name: str, change: ui.FieldChange }
     Edit { name: str, change: ui.EditorChange }
     /// `h` is how high the page really is.
-    Press { page: u64, x: f32, y: f32, h: f32, clicks: u32 }
-    Over { page: u64, x: f32, y: f32, h: f32 }
+    Press { page: u64, x: f32, y: f32, w: f32, h: f32, clicks: u32 }
+    Over { page: u64, x: f32, y: f32, w: f32, h: f32 }
     Release { page: u64, x: f32, y: f32, h: f32 }
     Wheel { page: u64, dy: f32, h: f32 }
     Leave(u64)
@@ -570,7 +570,7 @@ fn State.answer(mut s: State, tag: str, arg: str, v: std.json.Value, move bytes:
         "sessions" => s.sessions = items(v)
         "refresh" => s.refresh()
         "open" => if s.loading == arg { s.show(v) }
-        "shorter" => if s.loading == arg { s.loading = ""; if s.id() == arg && s.pages[CHAT].follow && s.back.is_empty() { s.take_entries(v) } }
+        "shorter" => if s.loading == arg { s.loading = ""; if s.id() == arg && s.pages[CHAT].sticks() && s.back.is_empty() { s.take_entries(v) } }
         "older" => {
             s.reaching = false
             let l = jl(v, "entries")
@@ -582,7 +582,7 @@ fn State.answer(mut s: State, tag: str, arg: str, v: std.json.Value, move bytes:
             let gap = s.pages[CHAT].total - s.pages[CHAT].scroll
             s.index()
             s.lay_chat()
-            if !s.pages[CHAT].follow { s.pages[CHAT].scroll = s.pages[CHAT].total - gap; s.pages[CHAT].settle() }
+            if !s.pages[CHAT].sticks() { s.pages[CHAT].scroll = s.pages[CHAT].total - gap; s.pages[CHAT].settle() }
         }
         "created" => {
             s.apart = false
@@ -672,16 +672,21 @@ fn State.event(mut s: State, e: std.json.Value) {
     match kind {
         "uploads" => s.uploads = jl(e, "list")
         "spare" => s.spare = jv(e, "state")
-        "started" => { s.lives[i].running = true; s.lives[i].since = s.now; s.lives[i].at = s.now; if row is .Some(n) { put_in(mut s.sessions[n], "running", flag(true)) }; if here { s.stale = 2u8 } }
-        "reasoning" => { s.lives[i].reasoning.push(js(e, "text")); s.lives[i].notice = "" }
+        "started" => { s.lives[i].running = true; s.lives[i].since = s.now; s.lives[i].at = s.now; s.lives[i].began = s.now; if row is .Some(n) { put_in(mut s.sessions[n], "running", flag(true)) }; if here { s.stale = 2u8 } }
+        "reasoning" => { if s.lives[i].began == 0 { s.lives[i].began = s.now }; s.lives[i].think = s.now - s.lives[i].began; s.lives[i].reasoning.push(js(e, "text")); s.lives[i].notice = "" }
         "text" => { s.lives[i].text.push(js(e, "text")); s.lives[i].notice = "" }
-        "clear" => { s.lives[i].clear(); s.lives[i].notice = js(e, "notice") }
+        "clear" => { s.lives[i].began = s.now; s.lives[i].clear(); s.lives[i].notice = js(e, "notice") }
         "writing" => { s.lives[i].writing = js(e, "name"); s.lives[i].writing_size = ji(e, "size") }
         "entry" => {
             let x = jv(e, "entry")
             let t = js(x, "type")
             s.lives[i].at = s.now
-            if t == "assistant" { s.lives[i].clear() }
+            s.lives[i].began = s.now
+            if t == "assistant" {
+                s.lives[i].clear()
+                // What was opened while it was thought stays open.
+                if here { for o in ["", "all:"] { if s.opened("${o}thinking") { s.open.remove("${o}thinking"); s.open.insert("$o${js(x, "id")}r", true) } } }
+            }
             if t != "user" || !jb(x, "auto") { s.lives[i].notice = "" }
             if t == "tool" { let c = js(x, "call_id"); s.lives[i].active.retain({ a => a.call != c }); s.lives[i].output.remove(c); s.lives[i].helpers.remove(c) }
             if s.loading == id { s.late.push(x.clone()) }
@@ -690,7 +695,7 @@ fn State.event(mut s: State, e: std.json.Value) {
                 let files = jn(x, "files")
                 s.entries.push(x.clone())
                 s.stale = std.num.max(s.stale, if t == "user" && !jb(x, "auto") { 2u8 } else { 1u8 })
-                if s.entries.len() > 1500 && s.pages[CHAT].follow && t != "assistant" { s.shorten() }
+                if s.entries.len() > 1500 && s.pages[CHAT].sticks() && t != "assistant" { s.shorten() }
                 if t == "turn" {
                     if files > 0 && s.stage.is_empty() { s.follow(id, "changes") } else if s.stage == "changes" || s.stage == "github" { s.freshen() }
                 }

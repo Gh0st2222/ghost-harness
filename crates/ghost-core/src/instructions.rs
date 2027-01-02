@@ -290,7 +290,7 @@ pub fn system_prompt(project: &Path, home: &Path, copy: Option<&crate::git::Copy
         out.push_str(t);
     } else if let Some(c) = copy {
         out.push_str(&format!(
-            "\n\n# You work in a separate copy\n\nThe project folder of this session is a Git worktree of {} on its own branch, `{}`, so your work and the user's don't get in each other's way. Work only in this copy, never in the original folder. It started from the last commit: files Git ignores, such as installed packages, build output and `.env`, aren't here, so install what you need. Don't link folders of the original into it. The user commits and merges in the app, so don't do that unless they ask.",
+            "\n\n# You work in a separate copy\n\nThe project folder of this session is a Git worktree of {} on its own branch, `{}`, so your work and the user's don't get in each other's way. Work only in this copy, and change nothing in the original folder. It started from the last commit: files Git ignores, such as installed packages, build output and `.env`, aren't here, so install what you need. Something large that takes long to make again, such as a virtual machine or a data set, you may use where it is in the original folder, which commands find as `$env:GHOST_PROJECT`. Don't link folders of the original into this one. The user commits and merges in the app, so don't do that unless they ask.",
             c.of, c.branch
         ));
     }

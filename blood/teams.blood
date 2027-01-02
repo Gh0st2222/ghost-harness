@@ -152,7 +152,7 @@ fn State.sit(mut s: State, seat: str) {
         s.focus = "draft"
     }
     match seat {
-        "team" => { let (n, g, r) = (s.crew.name.clone(), s.crew.goal.clone(), s.crew.rules.clone()); s.fill("team_name", n); s.put_area("team_goal_now", g, 150.0); s.put_area("team_rules", r, 130.0); let l = if s.crew.limit > 0.0 { trimmed(s.crew.limit) } else { "" }; s.fill("team_limit", l) }
+        "team" => { let (n, g, r) = (s.crew.name.clone(), s.crew.goal.clone(), s.crew.rules.clone()); s.fill("team_name", n); s.put_area("team_goal_now", g, 150.0); s.put_area("team_rules", r, 130.0); let l = if s.crew.limit > 0.0 { trimmed(s.crew.limit) } else { "" }; s.fill("team_limit", l); let t = s.crew.check.clone(); s.fill("team_check", t) }
         "new" => { s.fill("task_title", ""); s.put_area("task_detail", "", 180.0); s.focus = "task_title" }
         "add" => { s.hires = 1; s.put_area("hire_about", "", 90.0); if s.crew.agents() > 0 { for m in s.crew.mates { if !m.lead { s.hire = Hire { model: m.model.clone(), effort: m.effort.clone() } } } } }
         _ => {}
@@ -162,6 +162,8 @@ fn State.fill_mate(mut s: State, i: u64) { let (n, a) = (s.crew.mates[i].name.cl
 
 // ---- a new team
 
+/// In a low window the rest of the form matters more.
+fn State.goal_h(s: State) -> f32 { if s.tall() < 860.0 { 92.0 } else { 130.0 } }
 fn State.begin_form(mut s: State) {
     s.making = true
     s.crew = Crew {}
@@ -175,7 +177,7 @@ fn State.begin_form(mut s: State) {
         let like = Hire { model: s.set("model"), effort: s.set("effort") }
         while s.staff.len() < 4 { s.staff.push(Hire { model: like.model.clone(), effort: like.effort.clone() }) }
     }
-    if s.paper_at("team_goal") is .None { s.put_area("team_goal", "", 130.0) }
+    if s.paper_at("team_goal") is .None { let h = s.goal_h(); s.put_area("team_goal", "", h) }
     s.ask_place()
     s.again()
     s.focus = "team_goal"
@@ -198,9 +200,10 @@ fn State.start_team(mut s: State) {
     s.keep("team", obj([("staff", list(keep)), ("mode", text(s.team_mode))]))
     let lead = l.remove(0) ?? NIL
     s.busy.insert("team_new", true)
-    s.call("team", obj([("op", text("new")), ("team", obj([("project", text(s.project)), ("goal", text(goal)), ("name", text("")), ("lead", lead), ("agents", list(l)), ("mode", text(s.team_mode)), ("limit", real(amount(s.val("team_limit"))))]))]), "team_new", "")
+    s.call("team", obj([("op", text("new")), ("team", obj([("project", text(s.project)), ("goal", text(goal)), ("name", text("")), ("lead", lead), ("agents", list(l)), ("mode", text(s.team_mode)), ("limit", real(amount(s.val("team_limit")))), ("check", text(s.val("team_check").trim().clone()))]))]), "team_new", "")
     for i in 0..s.staff.len() { s.fill("about$i", "") }
     s.fill("team_limit", "")
+    s.fill("team_check", "")
 }
 fn amount(t: str) -> f64 { std.num.parse_f64(t.replace("$$", "").replace(",", ".").trim()) ?? 0.0 }
 
@@ -232,7 +235,7 @@ pub fn State.act_team(mut s: State, verb: str, a: str) {
         "team_save_mate" => { let (n, t) = (s.val("mate_name"), s.written("mate_about")); s.team("set_member", [("member", text(a)), ("name", text(n)), ("about", text(t))], "say", "Saved.") }
         "team_save_task" => { let (n, t) = (s.val("task_title"), s.written("task_detail")); s.team("set_task", [("task", num(std.num.parse_i64(a) ?? 0)), ("title", text(n)), ("detail", text(t))], "say", "Saved. Whoever works on it is told.") }
         "team_add_task" => { let (n, t) = (s.val("task_title").trim().clone(), s.written("task_detail")); if n.is_empty() { s.say("Give the task a title.", true) } else { s.team("set_task", [("title", text(n)), ("detail", text(t))], "team_made", "") } }
-        "team_save" => { let (n, g, r, l) = (s.val("team_name"), s.written("team_goal_now"), s.written("team_rules"), amount(s.val("team_limit"))); s.team("set", [("name", text(n)), ("goal", text(g)), ("rules", text(r)), ("limit", real(l))], "say", "Saved.") }
+        "team_save" => { let (n, g, r, l) = (s.val("team_name"), s.written("team_goal_now"), s.written("team_rules"), amount(s.val("team_limit"))); s.team("set", [("name", text(n)), ("goal", text(g)), ("rules", text(r)), ("check", text(s.val("team_check").trim().clone())), ("limit", real(l))], "say", "Saved.") }
         "team_mode" => if id.is_empty() { s.team_mode = a.clone() } else { s.team("set", [("mode", text(a))], "", "") }
         "team_drop" => if s.sure == "drop" { s.team("set_task", [("task", num(std.num.parse_i64(a) ?? 0)), ("drop", flag(true))], "team_dropped", "") } else { s.sure = "drop" }
         "team_first" => if s.crew.job_at(std.num.parse_i64(a) ?? 0) is .Some(i) { let (n, on) = (s.crew.jobs[i].id, s.crew.jobs[i].first); s.team("set_task", [("task", num(n)), ("first", flag(!on))], "", "") }
@@ -795,6 +798,7 @@ fn team_page(s: State, mut v: ui.View<Msg>) {
         v.col("n", ui.Box { gap: 5.0 }) { v => label_(mut v, k, "l", "Name"); field(s, mut v, "f", "team_name", "Name", .Fill, "team_save") }
         write_in(s, mut v, "g", "team_goal_now", "Goal", "What the team should reach", 150.0)
         write_in(s, mut v, "r", "team_rules", "Rules for everybody", "Names, formats and limits that every agent has to know. The orchestrator writes here too.", 130.0)
+        v.col("c", ui.Box { gap: 5.0 }) { v => label_(mut v, k, "l", "Check"); field(s, mut v, "f", "team_check", "A command, such as npm test", .Fill, "team_save"); note(mut v, k, "n", if c.git { "Ghost runs it by itself. A task only counts as finished when it passes." } else { "Ghost runs it by itself at the end. The team is only done when it passes." }) }
         v.row("l", ui.Box { align: .Center, gap: 8.0 }) { v => label_(mut v, k, "l", "Stop when it cost"); air(mut v, "a"); field(s, mut v, "f", "team_limit", "No limit", .Fixed(100.0), "team_save") }
         v.row("b", ui.Box { align: .Center, gap: 8.0 }) { v => button(mut v, k, "s", "Save", .Main, true, "team_save"); note(mut v, k, "n", "A new goal wakes the orchestrator, and it changes the plan.") }
         rule(mut v, k, "r1")
@@ -976,7 +980,7 @@ fn form(s: State, mut v: ui.View<Msg>) {
             word(mut v, k, "h", if k.theme == 0 { "WHAT SHOULD THE TEAM REACH?" } else { "What should the team reach?" }, .Title, if k.theme == 0 { 27.0 } else { 22.0 }, .Text)
             words(mut v, k, "t", "The orchestrator cuts your goal into tasks, the agents work on them at the same time, and every result is checked before it counts. Made for work that takes hours.", .Ui, k.small() + 0.5, .Soft)
         }
-        v.stack("goal", ui.Box { h: .Fixed(130.0) }) { v => area(s, mut v, "team_goal", "Describe the finished result, what matters to you and what must not change") }
+        v.stack("goal", ui.Box { h: .Fixed(s.goal_h()) }) { v => area(s, mut v, "team_goal", "Describe the finished result, what matters to you and what must not change") }
         v.row("where", ui.Box { align: .Center, gap: 8.0 }) { v =>
             chooser(mut v, k, "folder", "folder", if s.project.is_empty() { "Choose a folder" } else { short(s.tilde(s.project), if slim { 30 } else { 60 }) }, "folders", .Soft)
         }
@@ -992,6 +996,7 @@ fn form(s: State, mut v: ui.View<Msg>) {
         }
         let st = framed(mut v, k, .Raise, .Line)
         v.col("staff", ui.Box { style: st, pad: ui.Insets { left: 12.0, right: 8.0, top: 4.0, bottom: 4.0 } }) { v => for i in 1..std.num.max(s.staff.len(), 1) { hire_row(s, mut v, i, w - 22.0) } }
+        v.row("check", ui.Box { align: .Center, gap: 10.0 }) { v => label_(mut v, k, "l", "Check"); field(s, mut v, "f", "team_check", if slim { "Optional: a command, such as npm test" } else { "Optional: a command Ghost runs on every finished task, such as npm test" }, .Fill, "") }
         v.row("rest", ui.Box { align: .Center, gap: 10.0 }) { v =>
             label_(mut v, k, "l", "May do")
             choices(mut v, k, "m", [("auto", "Auto"), ("full", "Full access")], s.team_mode, "team_mode")

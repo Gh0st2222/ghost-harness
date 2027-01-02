@@ -107,3 +107,83 @@ test "every place in a turned line can be found again" {
         }
     }
 }
+
+fn said_lines(l: Vec<str>) -> Vec<Line> { [Line { h: 20.0, segs: [Seg { x: 0.0, text: t.clone() }] } for t in l] }
+fn numbered(n: u64) -> Vec<str> { [ "line number $i of the text" for i in 0..n ] }
+fn long_page(n: u64) -> Page { let p = Page { h: 200.0 }; p.set(0, said_lines(numbered(n))); move p }
+
+test "a small move up leaves the end, and the way down finds it again" {
+    let p = long_page(50)
+    p.follow = true
+    p.settle()
+    assert p.scroll == 800.0
+    p.move_by(-3.0, true)
+    assert !p.follow && p.scroll == 797.0
+    p.change(50, said_lines(["more"]))
+    assert p.scroll == 797.0
+    p.move_by(5.0, true)
+    assert p.follow
+    // A short page has nowhere to go, so it still follows once it grows.
+    let q = long_page(3)
+    q.follow = true
+    q.move_by(-30.0, true)
+    assert q.follow
+}
+
+test "what is read stays in place while lines change around it" {
+    let p = long_page(50)
+    p.scroll = 405.0
+    // The last forty lines are written anew, and ten steps above the place fold to one.
+    let l: Vec<str> = ["ten steps"]
+    for t in numbered(50)[20..50] { l.push(t.clone()) }
+    p.change(10, said_lines(l))
+    assert p.scroll == 405.0 - 180.0
+    assert p.lines[p.line_at(p.scroll)].text() == "line number 20 of the text"
+    // It is the same with a mark, and a mark whose words are gone goes too.
+    p.from = .Some(Spot { line: 11, at: 3 })
+    p.to = Spot { line: 12, at: 5 }
+    p.change(0, said_lines(numbered(50)))
+    assert p.from is .Some(a) && a.line == 20 && a.at == 3 && p.to.line == 21
+    p.change(0, said_lines(["something else"]))
+    assert p.from is .None
+}
+
+test "a page waits while something in it is marked" {
+    let p = long_page(50)
+    p.follow = true
+    p.settle()
+    p.from = .Some(Spot { line: 45, at: 0 })
+    p.to = Spot { line: 46, at: 4 }
+    p.change(50, said_lines(numbered(20)))
+    assert p.scroll == 800.0
+    p.unmark()
+    assert !p.follow && p.scroll == 800.0
+}
+
+test "the scroll bar can be taken and pulled" {
+    let p = long_page(50)
+    let (top, size) = p.bar(200.0)
+    assert top == 0.0 && size == 40.0
+    p.grab(10.0, true)
+    assert p.scroll == 0.0
+    p.pull(90.0, true)
+    assert p.scroll == 400.0 && !p.follow
+    p.pull(900.0, true)
+    assert p.scroll == 800.0 && p.follow && !p.sticks()
+    p.grip = .None
+    assert p.sticks()
+    // Beside it, its middle comes to the pointer.
+    p.grab(100.0, true)
+    assert p.scroll == 400.0
+}
+
+test "a line of dashes ends a paragraph, and no word of a table is cut" {
+    let g = even()
+    let p = Pen { w: 300.0 }
+    p.markdown(mut g, "First part\n---\nSecond part", 14.0)
+    let w = words_of(p)
+    assert w.len() == 2 && w[0] == "First part" && w[1] == "Second part"
+    let q = Pen { w: 300.0 }
+    q.markdown(mut g, "| File | What |\n|---|---|\n| `harbour.js` | keeps the numbers of every tide that was ever read from the gauge in the harbour |", 14.0)
+    assert q.out.any({ l => l.segs.any({ x => x.text == "harbour.js" }) })
+}

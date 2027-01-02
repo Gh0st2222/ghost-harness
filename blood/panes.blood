@@ -893,6 +893,6 @@ pub fn State.lay_pane(mut s: State) {
         _ => {}
     } }
     s.pages[PANE].w = p.w
-    s.pages[PANE].set(0, move p.out)
+    s.pages[PANE].change(0, move p.out)
     s.g = move g
 }

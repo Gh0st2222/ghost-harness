@@ -36,14 +36,14 @@ pub fn State.lay_chat(mut s: State) {
             lay_turn(s, mut g, mut p, s.turns[t].0, to, t + 1 == s.turns.len())
         }
         s.tail = keep + p.out.len()
-        s.pages[CHAT].set(keep, std.mem.take(mut p.out))
     }
     // What happens right now comes after it.
     p.row = s.turns.len().saturating_sub(1)
     if s.live().running { lay_live(s, mut g, mut p) }
     p.gap(18.0)
     s.pages[CHAT].w = w
-    s.pages[CHAT].set(s.tail, move p.out)
+    // All of it at once. A page that is shorter in between would take its reader up.
+    s.pages[CHAT].change(if s.stale > 0 { keep } else { s.tail }, move p.out)
     s.stale = 0u8
     s.g = move g
 }
@@ -111,6 +111,7 @@ fn lay_turn(s: State, mut g: Widths, mut p: Pen, from: u64, to: u64, last: bool)
         match js(e, "type") {
             "user" => if jb(e, "auto") {
                 lay_steps(s, mut g, mut p, mut group, true)
+                if p.out.is_empty() && from == 0 { p.gap(8.0) } else if i > from && js(s.entries[i - 1], "type") == "turn" { p.gap(12.0) }
                 let heard = if s.teamed() { from_team(js(e, "text")) } else { [] }
                 for n in heard { p.note(mut g, k, n.0, n.1, if n.0 == "flag" { .Text } else { .Soft }) }
                 if heard.is_empty() { let (sign, t) = said(js(e, "text")); p.note(mut g, k, sign, t, .Faint) }
@@ -166,6 +167,15 @@ fn lay_turn(s: State, mut g: Widths, mut p: Pen, from: u64, to: u64, last: bool)
             "turn" => { lay_steps(s, mut g, mut p, mut group, true); lay_foot(s, mut g, mut p, e, stopped, answer, last && !running) }
             _ => {}
         }
+    }
+    // What is being written stands where the finished answer will, so nothing moves when it's done.
+    if running && !s.live().text.trim().is_empty() {
+        let l = s.live()
+        if l.think > 1500 && !l.reasoning.trim().is_empty() { group.push(Done { id: "thinking", call: NIL, result: .None, seen: "", thought: l.reasoning.clone(), ms: l.think }) }
+        lay_steps(s, mut g, mut p, mut group, true)
+        p.gap(4.0)
+        p.markdown(mut g, l.text, k.prose())
+        p.gap(8.0)
     }
     lay_steps(s, mut g, mut p, mut group, !running)
 }
@@ -507,6 +517,9 @@ fn lay_fact(mut g: Widths, mut p: Pen, k: Look, name: str, t: str) {
     if n < p.out.len() { p.out[n].segs.insert(0, Seg { x: 24.0, text: name.clone(), face: .Ui, size: k.small(), ink: .Faint }) ?? {} }
 }
 
+/// So many lines of a thought are shown while it lasts.
+const THOUGHT: u64 = 4
+
 /// What is there before it is an entry.
 fn lay_live(s: State, mut g: Widths, mut p: Pen) {
     let k = s.k
@@ -515,14 +528,21 @@ fn lay_live(s: State, mut g: Widths, mut p: Pen) {
         let open = s.opened("thinking")
         p.put(Line { h: 26.0, act: "open:thinking", join: .Skip, segs: [Seg { x: 0.0, text: "brain", kind: .Icon, w: 15.0, ink: .LightText }, Seg { x: 24.0, text: "Thinking", face: .Ui, size: k.ui(), ink: .Text }] })
         let t = l.reasoning.trim()
-        let from = if open { 0 } else { t.floor_char_boundary(t.len().saturating_sub(420)) }
-        lay_plain(mut g, mut p, t[from..t.len()].trim(), .Prose, k.fs, .Faint, 24.0, .Clear)
+        // Only its last lines, broken from the start of their paragraph. Else every word would move with the next one.
+        let (from, n): (u64, u64) = (t.len(), 0)
+        while !open && from > 0 && n < THOUGHT { from = t[0..from].rfind("\n") ?? 0; n += 1 }
+        let at = p.out.len()
+        lay_plain(mut g, mut p, if open { t.clone() } else { t[from..t.len()].trim().clone() }, .Prose, k.fs, .Faint, 24.0, .Clear)
+        while !open && p.out.len() > at + THOUGHT { let _ = p.out.remove(at) ?? Line { h: 0.0 } }
     }
-    if !l.text.is_empty() { p.gap(4.0); p.markdown(mut g, l.text, k.prose()) }
     if !l.notice.is_empty() { p.note(mut g, k, "reload", l.notice, .Faint) }
+    // Most of the time the model begins at once, and after an answer there is mostly nothing more to come.
+    let n = s.entries.len()
+    let patience: i64 = if n > 0 && js(s.entries[n - 1], "type") == "assistant" && jl(s.entries[n - 1], "calls").is_empty() { 4000 } else { 900 }
     let t = if l.active.len() > 0 { "" } else if !l.writing.is_empty() { "${label(l.writing, NIL, NIL, true, "").verb}${if l.writing_size > 400 { ", ${fixed(l.writing_size.to_f64() / 1000.0, 1)}k characters so far" } else { "" }}" }
-        else if l.text.is_empty() && l.reasoning.is_empty() && l.asks.is_empty() && l.notice.is_empty() && ji(jv(s.meta, "away"), "rest") == 0 { if s.now - l.since < 4000 { "Starting" } else { "Waiting for the model" } } else { "" }
-    if !t.is_empty() { p.gap(2.0); p.put(Line { h: 24.0, join: .Skip, segs: [Seg { x: 0.0, text: move t, face: .Ui, size: k.ui(), ink: .Faint }] }) }
+        else if l.text.is_empty() && l.reasoning.is_empty() && l.asks.is_empty() && l.notice.is_empty() && ji(jv(s.meta, "away"), "rest") == 0 { if s.now - l.began < patience { "" } else { "Waiting for the model" } } else { "" }
+    // The line keeps its place while there is nothing to say.
+    if !t.is_empty() || l.reasoning.is_empty() || !l.text.is_empty() { p.gap(2.0); p.put(Line { h: 24.0, join: .Skip, segs: [Seg { x: 0.0, text: move t, face: .Ui, size: k.ui(), ink: .Faint }] }) }
 }
 
 /// Changes in files. With `notes`, every line can be clicked to comment on it.

@@ -220,13 +220,24 @@ Agents can write to each other and to the orchestrator. They all see the same bo
 
 The copies start from your last commit, so commit first what the team should know about. If you changed the same lines while it worked, Ghost asks: let the team bring both together, or leave the result on its own branch. In a folder without Git, all of them work in the same folder and take turns with the files.
 
+What Git ignores isn't in a copy, such as installed packages or build output. Large things an agent needs, for example a virtual machine or a data set, it can use in your original folder, where commands find them as `$env:GHOST_PROJECT`. A test script that needs such a thing should look for it there too, so that it works in every copy.
+
+### Your own check
+
+Under **Check** you can give the team a command that tests your project, such as `npm test` or `.\check.ps1`. Ghost runs it by itself, in PowerShell, so nobody can forget it or only say that it passed:
+
+- **On every task.** When an agent hands its task in, the check runs in its copy, together with what the others have finished. If it fails, the task stays with the agent, which gets the output and repairs it. Only what passed reaches the orchestrator.
+- **On the whole.** Before the result goes onto your branch, the check runs once more on the team's version.
+
+Only one check runs at a time, so it can use something there is only one of. It passes when the command ends with exit code 0, may take up to four hours, and has to end by itself: what it leaves running is closed, and new files that Git doesn't ignore are removed. In a folder without Git it runs only at the end. You can change it or take it away at any time in the settings of the team.
+
 ### What you see
 
 - **The map.** The orchestrator is in the middle, with what each agent does at this moment around it. A light runs along a line when work or a message passes.
 - **The path.** Every task, what it waits for, and the way to **Final**. A colour shows who works on it. **List** shows the same as rows.
 - **At the top.** The goal, how many tasks are done, what it cost and how long it has worked.
 
-Click a member to read its chat and write to it, or choose **About** to change its name, model or what it is for. Click a task to change it, to say who should do it, or to read its result. The three signs at the top right open the messages between members, new agents, and the goal, the rules and the limit of the team.
+Click a member to read its chat and write to it, or choose **About** to change its name, model or what it is for. Click a task to change it, to say who should do it, or to read its result. The three signs at the top right open the messages between members, new agents, and the goal, the rules, the check and the limit of the team.
 
 ### While it runs
 

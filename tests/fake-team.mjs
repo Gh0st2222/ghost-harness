@@ -28,6 +28,8 @@ export function serve(port, { pace = 0, slow = 0, plan } = {}) {
       if (!/Plan the work now/.test(fresh)) complain('the orchestrator begins without being asked to plan');
       return { think: 'I look at what belongs together and what can run at the same time.', ...say("I'll put the work on the board.", call('team', { action: 'plan', ...mind.plan.board })) };
     }
+    // The check of the whole failed, so something small is missing that no task had.
+    if (/Not finished yet: the team's check/.test(fresh)) { mind.final = true; return say('The check still misses something.', call('write', { path: 'glue.txt', content: 'glue\n' })); }
     if (mind.join) {
       const f = mind.join; mind.join = undefined; mind.joining = f;
       return say('Both sides changed this file.', call('read', { path: f }));
@@ -58,7 +60,9 @@ export function serve(port, { pace = 0, slow = 0, plan } = {}) {
       mind.steps = /don't do it again/.test(fresh) ? [] : [...(/sent it back/.test(fresh) ? steps[1] ?? steps[0] : steps[0] ?? [])];
       mind.both = [...fresh.matchAll(/hold conflict marks[^\n]*\n((?:- .*\n?)+)/g)].flatMap((x) => [...x[1].matchAll(/- (.*)/g)].map((y) => y[1]));
       mind.notes = fresh;
+      mind.repair = [...fresh.slice(task.index).matchAll(/^repair: (\[\[.*\]\])$/gm)].map((x) => JSON.parse(x[1]))[0];
     }
+    if (/Not handed in yet: the team's check/.test(fresh)) { if (!fresh.includes('must be good')) complain('the agent was not told what failed: ' + fresh); mind.steps = [...(mind.repair ?? [])]; }
     const both = [...fresh.matchAll(/now hold conflict marks:\n((?:- .*\n?)+)/g)].flatMap((x) => [...x[1].matchAll(/- (.*)/g)].map((y) => y[1]));
     if (both.length) mind.both = both;
     if (mind.both?.length) { const f = mind.both.shift(); mind.solve = f; return { think: 'Two versions of the same lines.', say: 'I bring both together.', calls: [call('read', { path: f })] }; }

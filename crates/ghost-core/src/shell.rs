@@ -310,6 +310,8 @@ impl Proc {
 #[derive(Default)]
 pub struct Shells {
     procs: Mutex<HashMap<String, Arc<Proc>>>,
+    /// The folder the user chose. Commands find it as GHOST_PROJECT, because they may run in a copy of it.
+    home: String,
 }
 
 pub struct Ran {
@@ -344,6 +346,10 @@ fn from_store() -> bool {
 }
 
 impl Shells {
+    pub fn new(home: &str) -> Self {
+        Self { home: home.into(), procs: Default::default() }
+    }
+
     /// Starts a command in the background. `hidden` keeps its windows, and those of everything it starts, off the user's screen.
     pub fn spawn(&self, command: &str, about: &str, cwd: &Path, hidden: bool, on: Arc<dyn Fn(&str) + Send + Sync>) -> anyhow::Result<Arc<Proc>> {
         let pid = id("sh");
@@ -371,6 +377,7 @@ impl Shells {
             ("DOTNET_CLI_USE_MSBUILD_SERVER", Some("0")),
             ("UseSharedCompilation", Some("false")),
             ("GHOST_API_KEY", None),
+            ("GHOST_PROJECT", Some(self.home.as_str()).filter(|h| !h.is_empty())),
         ];
         let child = ghost_screen::desk::start(powershell(), &args, cwd, &env, desk)?;
         let tree = job::Tree::new(child.process.as_raw_handle(), child.pid, from_store());

@@ -170,7 +170,7 @@ pub fn act(mut s: State, what: str, mut cmds: ui.Cmds<Msg>) {
         "aside" => s.tell("set_aside", obj([("id", text(id)), ("call", text(a))]))
         "undo_note" => s.call("undo_note", obj([("id", text(id)), ("entry", text(a))]), "undone", a)
         "job" => { s.job = a.clone(); s.show_stage("jobs", "") }
-        "down" => { s.pages[CHAT].follow = true; s.pages[CHAT].settle() }
+        "down" => { s.pages[CHAT].from = .None; s.pages[CHAT].follow = true; s.pages[CHAT].settle() }
         "zoom" => { s.zoom = a.clone(); s.need(a, 700); s.need_big(a) }
         "unzoom" => s.zoom = ""
         "zoom_by" => if s.zoom_around.len() > 0 {

@@ -549,6 +549,12 @@ pub async fn go_to(dir: &Path, state: &str) -> anyhow::Result<()> {
     said(run(dir, &["reset", "-q", "--hard", state], None, LONG).await?).map(|_| ())
 }
 
+/// Takes away what something left in a copy whose work is all committed. Files Git ignores stay.
+pub async fn clear_up(dir: &Path) -> anyhow::Result<()> {
+    go_to(dir, "HEAD").await?;
+    said(run(dir, &["clean", "-q", "-f", "-d"], None, LONG).await?).map(|_| ())
+}
+
 /// Brings a task's work into the shared version as one commit.
 pub async fn take(dir: &Path, work: &str, message: &str) -> anyhow::Result<Taken> {
     let try_it = run(dir, &["merge-tree", "--write-tree", "--name-only", "--no-messages", "HEAD", work], None, QUICK * 3).await?;

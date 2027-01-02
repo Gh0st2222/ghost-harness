@@ -1,7 +1,7 @@
 //! Looks things up in the part of a chat that was condensed. The notes that took its place leave out most details, but every
 //! message is still in the log. This finds them by words, without asking a model.
 
-use crate::history::{valid_args, Entry};
+use crate::history::{border, valid_args, Entry, Session};
 use crate::util::clip;
 use crate::web::{self, Passage, Wanted};
 use chrono::TimeZone;
@@ -13,11 +13,6 @@ const CLOSE: usize = 300;
 const PART: usize = 1100;
 const ROOM: usize = 9000;
 const HITS: usize = 7;
-
-/// Where the part begins that the model still has in front of it.
-pub fn border(all: &[Entry]) -> usize {
-    all.iter().rposition(|e| matches!(e, Entry::Summary { .. })).unwrap_or(0)
-}
 
 fn time(ts: i64) -> String {
     chrono::Local.timestamp_millis_opt(ts).single().map(|t| t.format("%d %b %H:%M").to_string()).unwrap_or_default()
@@ -35,9 +30,9 @@ fn call(name: &str, args: &str) -> String {
     format!("{name} {said}").trim().to_string()
 }
 
-/// What an entry says, with a heading: who said it, or which step it is the result of.
-fn told(all: &[Entry], i: usize) -> Option<(String, String)> {
-    Some(match &all[i] {
+/// What an entry says, with a heading: who said it, or which step it is the result of. `e` is the whole one, and `all` may be light.
+fn told(all: &[Entry], i: usize, e: &Entry) -> Option<(String, String)> {
+    Some(match e {
         Entry::User { text, auto, .. } => (if *auto { "the app" } else { "the user" }.into(), text.clone()),
         Entry::Assistant { reasoning, text, calls, .. } => {
             let mut body = [text.as_str(), reasoning.as_str()].into_iter().filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join("\n\n");
@@ -87,22 +82,25 @@ pub struct Found {
 }
 
 /// The passages that fit best, from the whole condensed part.
-pub fn find(all: &[Entry], query: &str) -> Vec<Found> {
+pub fn find(s: &Session, query: &str) -> Vec<Found> {
+    let all = &s.entries;
     let old = &all[..border(all)];
-    let asked: HashSet<String> = web::words(query).into_iter().filter(|w| w.len() > 1).collect();
-    // First roughly: how many of the words are in there at all, and how rare they are.
-    let low: Vec<(usize, String)> = (0..old.len()).filter_map(|i| told(old, i).map(|(h, t)| (i, format!("{h}\n{t}").to_lowercase()))).collect();
-    let words: Vec<(&String, f64)> = asked.iter().map(|w| {
-        let n = low.iter().filter(|(_, t)| t.contains(w.as_str())).count();
-        (w, (1.0 + low.len() as f64 / (n as f64 + 0.5)).ln())
-    }).collect();
-    let mut rough: Vec<(f64, usize)> = low.iter().map(|(i, t)| (words.iter().filter(|(w, _)| t.contains(w.as_str())).map(|(_, r)| r).sum::<f64>(), *i)).filter(|(s, _)| *s > 0.0).collect();
-    drop(low);
+    let asked: Vec<String> = web::words(query).into_iter().filter(|w| w.len() > 1).collect::<HashSet<_>>().into_iter().take(64).collect();
+    // First roughly: which of the words are in there at all, and how rare they are. One entry after the other, because all of a
+    // long chat at once wouldn't fit well into memory.
+    let mut has: Vec<(usize, u64)> = vec![];
+    s.each(0..old.len(), |i, e| {
+        if let Some((h, t)) = told(all, i, &e) {
+            let low = format!("{h}\n{t}").to_lowercase();
+            has.push((i, asked.iter().enumerate().filter(|(_, w)| low.contains(w.as_str())).fold(0, |m, (n, _)| m | 1 << n)));
+        }
+    });
+    let rare: Vec<f64> = (0..asked.len()).map(|n| (1.0 + has.len() as f64 / (has.iter().filter(|h| h.1 & 1 << n != 0).count() as f64 + 0.5)).ln()).collect();
+    let mut rough: Vec<(f64, usize)> = has.iter().filter(|h| h.1 != 0).map(|(i, m)| (rare.iter().enumerate().filter(|(n, _)| m & 1 << n != 0).map(|(_, r)| r).sum::<f64>(), *i)).collect();
     // Of two that fit as well, the newer one is more likely still true.
     rough.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.cmp(&a.1)));
     rough.truncate(CLOSE);
-    let heads: Vec<(usize, String)> = rough.iter().filter_map(|(_, i)| told(old, *i).map(|(h, _)| (*i, h))).collect();
-    let mut pages: Vec<(String, Vec<Passage>)> = heads.iter().map(|(i, h)| (h.clone(), told(old, *i).map(|(_, t)| parts(&t)).unwrap_or_default())).collect();
+    let (heads, mut pages): (Vec<(usize, String)>, Vec<(String, Vec<Passage>)>) = rough.iter().filter_map(|(_, i)| told(all, *i, &s.full(*i..*i + 1)[0]).map(|(h, t)| ((*i, h.clone()), (h, parts(&t))))).unzip();
     Wanted::new(query).score(&mut pages);
     let mut hits: Vec<(f64, usize, String, String)> = vec![];
     for ((i, head), (_, list)) in heads.into_iter().zip(pages) {
@@ -126,11 +124,12 @@ pub fn find(all: &[Entry], query: &str) -> Vec<Found> {
     out
 }
 
-pub fn answer(all: &[Entry], query: &str) -> Result<String, String> {
+pub fn answer(s: &Session, query: &str) -> Result<String, String> {
+    let all = &s.entries;
     if border(all) == 0 {
         return Err("Nothing in this chat was condensed yet. Everything that was said is still in front of you.".into());
     }
-    let found = find(all, query);
+    let found = find(s, query);
     if found.is_empty() {
         return Ok(format!("Nothing in the condensed part of this chat matches \"{query}\". Try words that stood there, such as a file, a command or a part of a message."));
     }
@@ -143,13 +142,15 @@ pub fn answer(all: &[Entry], query: &str) -> Result<String, String> {
 }
 
 /// One entry in full, with its neighbours in short.
-pub fn open(all: &[Entry], at: usize) -> Result<String, String> {
+pub fn open(s: &Session, at: usize) -> Result<String, String> {
+    let all = &s.entries;
     if at >= all.len() {
         return Err(format!("This chat has no entry {at}. Use a number that recall gave you."));
     }
     let mut out = String::new();
-    for i in at.saturating_sub(3)..(at + 4).min(all.len()) {
-        if let Some((head, body)) = told(all, i) {
+    let from = at.saturating_sub(3);
+    for (i, e) in s.full(from..(at + 4).min(all.len())).iter().enumerate().map(|(n, e)| (from + n, e)) {
+        if let Some((head, body)) = told(all, i, e) {
             out.push_str(&format!("## {i} · {} · {}\n{}\n\n", time(all[i].ts()), clip(&head, 400), crate::util::clip_middle(&body, if i == at { 20_000 } else { 1500 })));
         }
     }
@@ -175,6 +176,10 @@ mod tests {
         Entry::Summary { id: "s".into(), ts: 0, text: "Notes".into(), kept: vec![] }
     }
 
+    fn chat(all: Vec<Entry>) -> Session {
+        Session::new(Default::default(), all)
+    }
+
     #[test]
     fn finds_what_the_notes_left_out() {
         let mut all = vec![user("Make the network driver work")];
@@ -182,9 +187,11 @@ mod tests {
             all.extend(did(&format!("c{i}"), &format!("cargo build -p part{i}"), &format!("Compiling part{i}\nFinished in {i} s")));
         }
         all.extend(did("x", "dmesg | grep virtio", "virtio_net: feature VIRTIO_NET_F_MRG_RXBUF not negotiated, falling back to small buffers of 1514 bytes"));
-        assert!(answer(&all, "virtio").unwrap_err().contains("still in front of you"));
-        all.push(sum());
-        all.push(user("virtio again"));
+        let all = &mut chat(all);
+        assert!(answer(all, "virtio").unwrap_err().contains("still in front of you"));
+        all.entries.push(sum());
+        all.entries.push(user("virtio again"));
+        let all = chat(std::mem::take(&mut all.entries));
         let a = answer(&all, "which virtio feature was not negotiated").unwrap();
         assert!(a.contains("MRG_RXBUF") && a.contains("dmesg | grep virtio") && !a.contains("virtio again"), "{a}");
         let at = find(&all, "virtio feature negotiated")[0].at;
@@ -200,6 +207,7 @@ mod tests {
             all.extend(did(&format!("c{i}"), "cat login.css", "login page { color: blue }"));
         }
         all.push(sum());
+        let all = chat(all);
         let f = find(&all, "login page blue");
         assert_eq!(f[0].at, 0);
         assert_eq!(f.iter().filter(|f| f.text == "login page { color: blue }").count(), 1);

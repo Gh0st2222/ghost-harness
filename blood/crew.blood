@@ -23,7 +23,7 @@ pub struct Told { pub n: i64, pub ts: i64, pub from: str, pub to: str, pub kind:
 
 pub struct Crew {
     pub id: str = "", pub name: str = "", pub goal: str = "", pub project: str = "", pub git: bool = false, pub state: str = "", pub note: str = "", pub mode: str = "", pub limit: f64 = 0.0
-    pub ms: i64 = 0, pub since: i64 = 0, pub cost: f64 = 0.0, pub rules: str = "", pub report: str = ""
+    pub ms: i64 = 0, pub since: i64 = 0, pub cost: f64 = 0.0, pub rules: str = "", pub check: str = "", pub report: str = ""
     pub mates: Vec<Mate> = [], pub jobs: Vec<Job> = [], pub last: Job = Job {}, pub told: Vec<Told> = []
     pub ask: str = "", pub ask_text: str = "", pub options: Vec<(str, str)> = []
     pub landed: bool = false, pub commits: i64 = 0, pub into: str = "", pub files: i64 = 0, pub added: i64 = 0, pub removed: i64 = 0
@@ -51,7 +51,7 @@ fn job_of(v: std.json.Value) -> Job {
 pub fn crew_of(v: std.json.Value) -> Crew {
     let (ask, landed) = (jv(v, "ask"), jv(v, "landed"))
     let c = Crew { id: js(v, "id"), name: js(v, "name"), goal: js(v, "goal"), project: js(v, "project"), git: jb(v, "git"), state: js(v, "state"), note: js(v, "note"), mode: js(v, "mode"), limit: jf(v, "limit")
-        ms: ji(v, "ms"), since: ji(v, "since"), cost: jf(v, "cost"), rules: js(v, "rules"), report: js(v, "report"), last: job_of(jv(v, "last")), ask: js(ask, "title"), ask_text: js(ask, "text")
+        ms: ji(v, "ms"), since: ji(v, "since"), cost: jf(v, "cost"), rules: js(v, "rules"), check: js(v, "check"), report: js(v, "report"), last: job_of(jv(v, "last")), ask: js(ask, "title"), ask_text: js(ask, "text")
         landed: landed.is_object(), commits: ji(landed, "commits"), into: js(landed, "into"), files: ji(jv(landed, "stat"), "files"), added: ji(jv(landed, "stat"), "added"), removed: ji(jv(landed, "stat"), "removed") }
     for o in jl(ask, "options") { let p = paths(o); if p.len() > 1 { c.options.push((p[0].clone(), p[1].clone())) } }
     for m in jl(v, "members") {

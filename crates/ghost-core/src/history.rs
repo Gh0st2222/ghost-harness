@@ -1,7 +1,7 @@
 //! What happened in a session, stored as one JSON line per event and never rewritten while the session grows.
 //! Requests are built from it, so an unchanged history means an unchanged prefix and a cache hit.
 
-use crate::config::{replace, write_atomic, Mode};
+use crate::config::{replace, Mode};
 use crate::util::{home, now_ms};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -128,6 +128,49 @@ impl Entry {
         }
         e
     }
+
+    /// Lets go of what only the log needs once the chat was condensed: thoughts, the content of files, output and patches.
+    /// What the overviews read stays: who said what, which step it was, what it was for and how long it took.
+    fn lighten(&mut self) {
+        match self {
+            Entry::Assistant { reasoning, native, calls, .. } => {
+                (*reasoning, *native) = (String::new(), None);
+                for c in calls.iter_mut().filter(|c| c.args.len() > 300 && !matches!(c.name.as_str(), "plan" | "ask")) {
+                    let all: Value = serde_json::from_str(&c.args).unwrap_or_default();
+                    let short = all.as_object().into_iter().flatten().filter_map(|(k, v)| {
+                        // Whether a command waited shows in its text, wherever that stands.
+                        let most = if k == "command" && v.as_str().is_some_and(|s| s.to_lowercase().contains("sleep")) { usize::MAX } else { 200 };
+                        Some((k.clone(), match v { Value::String(s) => Value::String(crate::util::clip(s, most)), Value::Array(_) | Value::Object(_) => return None, v => v.clone() }))
+                    });
+                    c.args = Value::Object(short.collect()).to_string();
+                }
+            }
+            Entry::Tool { output, view, .. } => {
+                *output = String::new();
+                let Some(all) = view.as_object_mut() else { return };
+                all.retain(|k, _| matches!(k.as_str(), "background" | "answer" | "patch" | "path" | "title" | "url"));
+                if let Some(Value::String(p)) = all.get_mut("patch") {
+                    *p = String::new();
+                }
+                if all.is_empty() {
+                    *view = Value::Null;
+                }
+            }
+            Entry::Summary { text, .. } => *text = String::new(),
+            _ => {}
+        }
+    }
+}
+
+/// Where the part begins that the model still has in front of it.
+pub fn border(all: &[Entry]) -> usize {
+    all.iter().rposition(|e| matches!(e, Entry::Summary { .. })).unwrap_or(0)
+}
+
+/// Frees what nobody needs any more of a conversation that was just condensed.
+pub fn lighten(all: &mut [Entry]) {
+    let at = border(all);
+    all[..at].iter_mut().for_each(Entry::lighten);
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -220,9 +263,21 @@ impl Meta {
     }
 }
 
+/// Where an entry stands in the log. The length is 0 for one that isn't there.
+#[derive(Clone, Copy, Default)]
+struct Place {
+    at: u64,
+    len: usize,
+}
+
 pub struct Session {
     pub meta: Meta,
+    /// The whole chat. What was condensed is only there in a light form, because the chat of a long project has hundreds of
+    /// megabytes. `full` reads the rest from the log.
     pub entries: Vec<Entry>,
+    places: Vec<Place>,
+    /// So many of the first entries are light.
+    light: usize,
     /// When the safe copy of `meta` was last written.
     safe: std::cell::Cell<Option<Instant>>,
     /// The log ends in the middle of a line, which the next one mustn't be glued to.
@@ -245,14 +300,78 @@ impl Session {
         // Nothing starts to work by itself after the app was closed.
         meta.away = None;
         meta.tick(false);
-        let log = std::fs::read(dir.join("log.jsonl")).unwrap_or_default();
-        let mut entries: Vec<Entry> = whole(&log).collect();
-        close_open_calls(&mut entries);
-        Ok(Self { torn: log.last().is_some_and(|b| *b != b'\n'), ..Self::new(meta, entries) })
+        let mut s = Self::new(meta, vec![]);
+        each_line(&dir.join("log.jsonl"), |at, line| {
+            s.torn = line.last().is_some_and(|b| *b != b'\n');
+            let Some(e) = parse(line) else { return };
+            // Already here, so that the whole log is never in memory at once.
+            let new_part = matches!(e, Entry::Summary { .. });
+            s.entries.push(e);
+            s.places.push(Place { at, len: line.len() });
+            if new_part {
+                s.settle();
+            }
+        });
+        let closed = close_open_calls(&mut s.entries);
+        if closed.start <= s.light && s.light > 0 {
+            s.light += closed.len();
+        }
+        s.places.splice(closed.start..closed.start, closed.map(|_| Place::default()));
+        Ok(s)
     }
 
     pub fn new(meta: Meta, entries: Vec<Entry>) -> Self {
-        Self { meta, entries, safe: Default::default(), torn: false }
+        Self { meta, places: vec![Place::default(); entries.len()], entries, light: 0, safe: Default::default(), torn: false }
+    }
+
+    /// Goes through a part of the chat with everything that was ever in it.
+    pub fn each(&self, part: std::ops::Range<usize>, mut f: impl FnMut(usize, Entry)) {
+        use std::io::Read;
+        let mut log = None;
+        let mut line = vec![];
+        for i in part {
+            let p = self.places[i];
+            let mut read = || {
+                if log.is_none() {
+                    log = Some((std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(dir(&self.meta.id).join("log.jsonl")).ok()?), 0));
+                }
+                let (file, at) = log.as_mut()?;
+                // Entries follow each other, so mostly the next one is already there.
+                file.seek_relative(p.at as i64 - *at as i64).ok()?;
+                line.resize(p.len, 0);
+                let all = file.read_exact(&mut line);
+                *at = p.at + p.len as u64;
+                if all.is_err() {
+                    log = None;
+                    return None;
+                }
+                parse(&line)
+            };
+            let e = if i < self.light && p.len > 0 { read().filter(|e| e.id() == self.entries[i].id()) } else { None };
+            f(i, e.unwrap_or_else(|| self.entries[i].clone()));
+        }
+    }
+
+    pub fn full(&self, part: std::ops::Range<usize>) -> Vec<Entry> {
+        let mut out = Vec::with_capacity(part.len());
+        self.each(part, |_, e| out.push(e));
+        out
+    }
+
+    /// Makes light what was condensed, and whole again what the model has in front of it after going back.
+    fn settle(&mut self) {
+        let at = border(&self.entries);
+        if at < self.light {
+            let end = self.light.min(self.entries.len());
+            let back = self.full(at..end);
+            self.entries.splice(at..end, back);
+        }
+        for i in self.light..at {
+            if self.places[i].len > 0 {
+                self.entries[i].lighten();
+            }
+        }
+        self.light = at;
     }
 
     pub fn save_meta(&self) -> anyhow::Result<()> {
@@ -270,17 +389,24 @@ impl Session {
         std::fs::create_dir_all(dir(&self.meta.id))?;
         let mut line = serde_json::to_vec(&entry)?;
         line.push(b'\n');
+        let len = line.len();
         if std::mem::take(&mut self.torn) {
             line.insert(0, b'\n');
         }
         let mut log = std::fs::OpenOptions::new().create(true).append(true).open(dir(&self.meta.id).join("log.jsonl"))?;
+        let at = log.metadata()?.len() + (line.len() - len) as u64;
         log.write_all(&line)?;
         // What the user wrote, and where the work stood at the end, shouldn't be lost with the power.
         if matches!(entry, Entry::User { .. } | Entry::Summary { .. } | Entry::Turn { .. }) {
             log.sync_data()?;
             self.safe.set(None);
         }
+        let condensed = matches!(entry, Entry::Summary { .. });
         self.entries.push(entry);
+        self.places.push(Place { at, len });
+        if condensed {
+            self.settle();
+        }
         self.meta.updated = now_ms();
         self.save_meta()
     }
@@ -289,19 +415,45 @@ impl Session {
     pub fn truncate_at(&mut self, id: &str) -> anyhow::Result<Vec<Entry>> {
         let at = self.entries.iter().position(|e| e.id() == id).ok_or_else(|| anyhow::anyhow!("that message is no longer in the session"))?;
         let cut = self.entries.split_off(at);
-        self.save_all()?;
+        let gone = self.places.split_off(at);
+        if gone[0].len > 0 && self.places.iter().all(|p| p.len > 0) {
+            // All that stays is at the start of the log as it should be.
+            let log = std::fs::OpenOptions::new().write(true).open(dir(&self.meta.id).join("log.jsonl"))?;
+            log.set_len(gone[0].at)?;
+            log.sync_data()?;
+            self.torn = false;
+            self.settle();
+            self.safe.set(None);
+            self.save_meta()?;
+        } else {
+            self.save_all()?;
+        }
         Ok(cut)
     }
 
     /// Writes everything new, instead of adding a line.
-    pub fn save_all(&self) -> anyhow::Result<()> {
-        let mut data = Vec::new();
-        for e in &self.entries {
-            serde_json::to_writer(&mut data, e)?;
-            data.push(b'\n');
-        }
-        std::fs::create_dir_all(dir(&self.meta.id))?;
-        write_atomic(&dir(&self.meta.id).join("log.jsonl"), &data)?;
+    pub fn save_all(&mut self) -> anyhow::Result<()> {
+        let folder = dir(&self.meta.id);
+        std::fs::create_dir_all(&folder)?;
+        let (path, new) = (folder.join("log.jsonl"), folder.join(format!("log.{}.tmp", std::process::id())));
+        let write = || -> anyhow::Result<Vec<Place>> {
+            let mut out = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&new)?);
+            let (mut places, mut at, mut wrong) = (vec![], 0, None);
+            self.each(0..self.entries.len(), |_, e| {
+                let mut line = serde_json::to_vec(&e).unwrap_or_default();
+                line.push(b'\n');
+                wrong = wrong.take().or(out.write_all(&line).err());
+                places.push(Place { at, len: line.len() });
+                at += line.len() as u64;
+            });
+            wrong.map_or(Ok(()), Err)?;
+            out.into_inner()?.sync_data()?;
+            std::fs::rename(&new, &path)?;
+            Ok(places)
+        };
+        self.places = write().inspect_err(|_| drop(std::fs::remove_file(&new)))?;
+        self.torn = false;
+        self.settle();
         self.safe.set(None);
         self.save_meta()
     }
@@ -340,12 +492,26 @@ impl Session {
     }
 }
 
-/// The lines of a log that are whole. A crash can leave half a line, and a power cut also zeros or rubbish.
+/// An entry as it stands in the log. A crash can leave half a line, and a power cut also zeros or rubbish.
+fn parse(line: &[u8]) -> Option<Entry> {
+    let from = line.iter().position(|b| *b != 0)?;
+    serde_json::from_slice(&line[from..]).ok()
+}
+
 fn whole(log: &[u8]) -> impl Iterator<Item = Entry> + '_ {
-    log.split(|b| *b == b'\n').filter_map(|l| {
-        let from = l.iter().position(|b| *b != 0)?;
-        serde_json::from_slice(&l[from..]).ok()
-    })
+    log.split(|b| *b == b'\n').filter_map(parse)
+}
+
+/// Goes through a log line by line, each with its place and its end.
+fn each_line(path: &Path, mut f: impl FnMut(u64, &[u8])) {
+    use std::io::BufRead;
+    let Ok(log) = std::fs::File::open(path) else { return };
+    let (mut log, mut line, mut at) = (std::io::BufReader::with_capacity(1 << 20, log), vec![], 0);
+    while log.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+        f(at, &line);
+        at += line.len() as u64;
+        line.clear();
+    }
 }
 
 /// What is known about a session. If its file was damaged, the safe copy counts, and without one what the log still tells.
@@ -422,12 +588,11 @@ pub fn spent() -> [f64; 3] {
     let from = [midnight, midnight - chrono::Duration::days(6), midnight - chrono::Duration::days(now.day0() as i64)].map(|t| t.timestamp_millis());
     let mut sum = [0.0; 3];
     for m in list().into_iter().take_while(|m| m.updated >= from[1].min(from[2])) {
-        let log = std::fs::read(dir(&m.id).join("log.jsonl")).unwrap_or_default();
-        for l in String::from_utf8_lossy(&log).lines().filter(|l| l.starts_with("{\"type\":\"turn\"")) {
-            if let Ok(Entry::Turn { ts, cost, .. }) = serde_json::from_str(l) {
+        each_line(&dir(&m.id).join("log.jsonl"), |_, l| {
+            if let Some(Entry::Turn { ts, cost, .. }) = l.starts_with(b"{\"type\":\"turn\"").then(|| parse(l)).flatten() {
                 (0..3).filter(|i| ts >= from[*i]).for_each(|i| sum[i] += cost);
             }
-        }
+        });
     }
     sum
 }
@@ -449,14 +614,15 @@ pub fn list() -> Vec<Meta> {
     all
 }
 
-/// The API rejects a tool call without a result, so a run that died midway gets one here.
-pub fn close_open_calls(entries: &mut Vec<Entry>) {
-    let Some(at) = entries.iter().rposition(|e| matches!(e, Entry::Assistant { calls, .. } if !calls.is_empty())) else { return };
-    let Entry::Assistant { calls, ts, .. } = entries[at].clone() else { return };
+/// The API rejects a tool call without a result, so a run that died midway gets one here. Returns which entries were added.
+pub fn close_open_calls(entries: &mut Vec<Entry>) -> std::ops::Range<usize> {
+    let Some(at) = entries.iter().rposition(|e| matches!(e, Entry::Assistant { calls, .. } if !calls.is_empty())) else { return 0..0 };
+    let Entry::Assistant { calls, ts, .. } = entries[at].clone() else { return 0..0 };
     let mut end = at + 1;
     while matches!(entries.get(end), Some(Entry::Tool { .. })) {
         end += 1;
     }
+    let first = end;
     for call in calls {
         let answered = entries[at + 1..end].iter().any(|e| matches!(e, Entry::Tool { call_id, .. } if *call_id == call.id));
         if !answered {
@@ -467,6 +633,7 @@ pub fn close_open_calls(entries: &mut Vec<Entry>) {
             end += 1;
         }
     }
+    first..end
 }
 
 /// How a request treats pictures.
@@ -514,8 +681,7 @@ fn picture(path: &str) -> Part {
 
 /// The conversation since the last summary. The first part of each message is its text.
 pub fn flow(entries: &[Entry], pictures: Pictures) -> Vec<Step<'_>> {
-    let start = entries.iter().rposition(|e| matches!(e, Entry::Summary { .. })).unwrap_or(0);
-    let live = &entries[start..];
+    let live = &entries[border(entries)..];
     let total: usize = live.iter().map(|e| if let Entry::Tool { images, .. } | Entry::User { images, .. } = e { images.len() } else { 0 }).sum();
     let mut skip = if total > KEEP_PICTURES { (total - KEEP_PICTURES).div_ceil(DROP_PICTURES) * DROP_PICTURES } else { 0 };
     let mut attach = |text: String, images: &[String]| -> Vec<Part> {

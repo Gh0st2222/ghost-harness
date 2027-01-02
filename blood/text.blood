@@ -289,6 +289,8 @@ fn cells(l: str) -> Vec<str> {
 }
 fn dashes(l: str) -> bool { let t = l.trim(); t.contains("-") && t.contains("|") && t.skip_bytes(0, { b: u8 => b == 0x7C || b == 0x2D || b == 0x3A || b == 0x20 }) == t.len() }
 
+fn is_rule(t: str) -> bool { t == "---" || t == "***" || t == "___" }
+
 /// An answer, as Markdown.
 pub fn Pen.markdown(mut p: Pen, mut g: Widths, text: str, size: f32) {
     let all = [l.clone() for l in text.lines()]
@@ -328,7 +330,7 @@ pub fn Pen.markdown(mut p: Pen, mut g: Widths, text: str, size: f32) {
                 continue
             }
         }
-        if t == "---" || t == "***" || t == "___" { let w = p.w; p.put(Line { h: 9.0, rule: .Line, right: w, join: .Skip }); p.gap(9.0); i += 1; continue }
+        if is_rule(t) { let w = p.w; p.put(Line { h: 9.0, rule: .Line, right: w, join: .Skip }); p.gap(9.0); i += 1; continue }
         if t.contains("|") && i + 1 < all.len() && dashes(all[i + 1]) {
             let rows: Vec<Vec<str>> = [cells(t)]
             i += 2
@@ -371,7 +373,7 @@ pub fn Pen.markdown(mut p: Pen, mut g: Widths, text: str, size: f32) {
         i += 1
         while i < all.len() {
             let u = all[i].trim()
-            if u.is_empty() || u.starts_with("```") || u.starts_with("#") || u.starts_with(">") || bullet(u) > 0 || u.starts_with("|") { break }
+            if u.is_empty() || u.starts_with("```") || u.starts_with("#") || u.starts_with(">") || bullet(u) > 0 || u.starts_with("|") || is_rule(u) { break }
             // Two spaces at the end of a line keep the break.
             if all[i - 1].ends_with("  ") { p.write(mut g, spans(body, size, .Text, .Prose), 0.0, p.w, lead, .Clear, 0.0, 0.0); body = u.clone() } else { body.push(" "); body.push(u) }
             i += 1
@@ -385,12 +387,23 @@ pub fn Pen.markdown(mut p: Pen, mut g: Widths, text: str, size: f32) {
     }
 }
 
+fn cell(t: str, size: f32, head: bool) -> Vec<Span> { spans(t, size, if head { .Soft } else { .Text }, if head { .Bold } else { .Prose }) }
 /// Columns as wide as their texts, squeezed when they don't fit.
 fn Pen.table(mut p: Pen, mut g: Widths, rows: Vec<Vec<str>>, size: f32) {
     let n: u64 = 1
     for r in rows { n = std.num.max(n, r.len()) }
-    let wide: Vec<f32> = Vec.filled(n, 24.0)
-    for r in rows { for c in 0..r.len() { g.learn(r[c]); wide[c] = std.num.max(wide[c], g.text(r[c], .Prose, size) + 20.0) } }
+    // What a column would like to have, and what its longest word needs. Both are measured as they are drawn, without the signs of Markdown.
+    let (wide, least): (Vec<f32>, Vec<f32>) = (Vec.filled(n, 24.0), Vec.filled(n, 24.0))
+    for r in 0..rows.len() { for c in 0..rows[r].len() {
+        let (all, word_): (f32, f32) = (0.0, 0.0)
+        for x in cell(rows[r][c], size, r == 0) {
+            g.learn(x.text)
+            all += g.text(x.text, x.face, x.size)
+            for w in x.text.split(" ") { word_ = std.num.max(word_, g.text(w, x.face, x.size)) }
+        }
+        wide[c] = std.num.max(wide[c], all + 20.0)
+        least[c] = std.num.max(least[c], word_ + 20.0)
+    } }
     let sum: f32 = 0.0
     for w in wide { sum += w }
     if sum > p.w {
@@ -399,6 +412,10 @@ fn Pen.table(mut p: Pen, mut g: Widths, rows: Vec<Vec<str>>, size: f32) {
         let (left, over): (f32, f32) = (p.w, 0.0)
         for w in wide { if w <= fair { left = left - w } else { over += w } }
         for c in 0..n { if wide[c] > fair { wide[c] = wide[c] / over * left } }
+        // No word is cut as long as the others have room to give.
+        let (needs, spare): (f32, f32) = (0.0, 0.0)
+        for c in 0..n { if wide[c] < least[c] { needs += least[c] - wide[c] } else { spare += wide[c] - least[c] } }
+        if needs > 0.0 && spare >= needs { for c in 0..n { wide[c] = if wide[c] < least[c] { least[c] } else { wide[c] - (wide[c] - least[c]) / spare * needs } } }
     }
     let total: f32 = 0.0
     for w in wide { total += w }
@@ -406,7 +423,7 @@ fn Pen.table(mut p: Pen, mut g: Widths, rows: Vec<Vec<str>>, size: f32) {
         let parts: Vec<Vec<Vec<Seg>>> = []
         let (x, most): (f32, u64) = (0.0, 1)
         for c in 0..rows[r].len() {
-            let l = flow(spans(rows[r][c], size, if r == 0 { .Soft } else { .Text }, if r == 0 { .Bold } else { .Prose }), mut g, x + if c == 0 { 0.0 } else { 6.0 }, wide[c] - 12.0)
+            let l = flow(cell(rows[r][c], size, r == 0), mut g, x + if c == 0 { 0.0 } else { 6.0 }, wide[c] - 12.0)
             most = std.num.max(most, l.len())
             parts.push(move l)
             x += wide[c]
@@ -438,6 +455,10 @@ pub struct Page {
     pub fix: f32 = 0.0
     /// Where the button went down.
     pub px: f32 = 0.0, pub py: f32 = 0.0
+    /// Where the scroll bar is held, counted from its top, and whether the pointer is at it.
+    pub grip: Option<f32> = .None, pub at_bar: bool = false
+    /// Whether the page followed when the button went down.
+    pub was: bool = false
 }
 
 pub fn Line.text(l: Line) -> str { let s = ""; for g in l.segs { if g.kind == .Words { s.push(g.text) } }; move s }
@@ -451,9 +472,80 @@ pub fn Page.set(mut p: Page, keep: u64, move l: Vec<Line>) {
     p.total = top
     p.settle()
 }
+/// Like `set`, but what the person reads or has marked stays with its words, wherever the new lines put them.
+pub fn Page.change(mut p: Page, keep: u64, move l: Vec<Line>) {
+    let hold: Option<(u64, f32)> = .None
+    if !p.sticks() && p.scroll > 0.0 && !p.lines.is_empty() {
+        let i = p.line_at(p.scroll)
+        // A line in view can be gone, such as a step that was folded. Then the next one holds the place.
+        while i >= keep && i < p.lines.len() && p.tops[i] < p.scroll + p.h {
+            if p.again_at(keep, l, i) is .Some(j) { hold = .Some((j, p.tops[i] - p.scroll)); break }
+            i += 1
+        }
+    }
+    if p.from is .Some(a) {
+        let b = p.to
+        let end = (keep + l.len()).saturating_sub(1)
+        let (one, two) = (p.again_at(keep, l, a.line), p.again_at(keep, l, b.line))
+        if one is .Some(n) { p.from = .Some(Spot { line: n, at: a.at }); p.to = Spot { line: two ?? std.num.min(b.line, end), at: b.at } }
+        else { p.from = .None; p.dragging = false }
+    }
+    p.set(keep, move l)
+    if hold is .Some(x) && x.0 < p.tops.len() { p.scroll = p.tops[x.0] - x.1; p.settle() }
+}
+/// Where line `i` will be once `l` stands in place of all from line `keep` on.
+fn Page.again_at(p: Page, keep: u64, l: Vec<Line>, i: u64) -> Option<u64> {
+    if i < keep { return .Some(i) }
+    if i >= p.lines.len() { return .None }
+    let t = p.lines[i].text()
+    if t.trim().is_empty() { return .None }
+    let (best, most, off): (Option<u64>, u64, u64) = (.None, 0, 0)
+    for j in 0..l.len() {
+        let u = l[j].text()
+        // A line that is still written gets longer, and in another width it ends elsewhere.
+        if !(u == t || std.num.min(u.len(), t.len()) >= 12 && (u.starts_with(t) || t.starts_with(u))) { continue }
+        // Lines that are the same are told apart by their neighbours, then by how far off they are.
+        let near: u64 = if u == t { 1 } else { 0 }
+        if i > 0 && (i == keep && j == 0 || i > keep && j > 0 && p.lines[i - 1].text() == l[j - 1].text()) { near += 1 }
+        if i + 1 < p.lines.len() && j + 1 < l.len() && p.lines[i + 1].text() == l[j + 1].text() { near += 1 }
+        let away = if keep + j > i { keep + j - i } else { i - keep - j }
+        if best is .None || near > most || near == most && away < off { best = .Some(keep + j); most = near; off = away }
+    }
+    best
+}
+/// Whether the page goes along with its last line. It waits while somebody marks text or holds the bar.
+pub fn Page.sticks(p: Page) -> bool { p.follow && p.from is .None && p.grip is .None }
+/// Takes the mark away. A page that grew meanwhile stays where it is read.
+pub fn Page.unmark(mut p: Page) {
+    if p.from is .None { return }
+    p.from = .None
+    p.dragging = false
+    if p.scroll < p.most() - 40.0 { p.follow = false }
+}
+/// After a click that marked nothing. A page that followed goes on with it.
+pub fn Page.let_go(mut p: Page) { if p.was { p.from = .None; p.settle() } else { p.unmark() } }
+/// The scroll bar: where it begins, and how long it is.
+pub fn Page.bar(p: Page, h: f32) -> (f32, f32) {
+    let size = std.num.min(std.num.max(h * h / std.num.max(p.total, 1.0), 28.0), h)
+    (if p.most() > 0.0 { p.scroll / p.most() * (h - size) } else { 0.0 }, size)
+}
+/// Takes hold of the bar. Beside it, the bar comes to the pointer.
+pub fn Page.grab(mut p: Page, y: f32, sticks: bool) {
+    let (top, size) = p.bar(p.h)
+    p.grip = .Some(if y >= top && y <= top + size { y - top } else { size / 2.0 })
+    p.pull(y, sticks)
+}
+pub fn Page.pull(mut p: Page, y: f32, sticks: bool) {
+    if p.grip is .Some(g) {
+        let room = std.num.max(p.h - p.bar(p.h).1, 1.0)
+        p.scroll = std.num.clamp((y - g) / room, 0.0, 1.0) * p.most()
+        p.follow = sticks && p.scroll >= p.most() - 1.0
+    }
+}
 pub fn Page.most(p: Page) -> f32 { std.num.max(p.total - p.h, 0.0) }
-pub fn Page.settle(mut p: Page) { if p.follow || p.scroll > p.most() { p.scroll = p.most() }; if p.scroll < 0.0 { p.scroll = 0.0 } }
-pub fn Page.move_by(mut p: Page, dy: f32, sticks: bool) { p.follow = false; p.scroll += dy; p.settle(); p.follow = sticks && p.scroll >= p.most() - 40.0 }
+pub fn Page.settle(mut p: Page) { if p.sticks() || p.scroll > p.most() { p.scroll = p.most() }; if p.scroll < 0.0 { p.scroll = 0.0 } }
+/// Only the way down leads back to the newest line. Else a small move up at the end would be undone at once.
+pub fn Page.move_by(mut p: Page, dy: f32, sticks: bool) { if dy == 0.0 { return }; p.follow = false; p.scroll += dy; p.settle(); p.follow = sticks && (dy > 0.0 || p.most() <= 0.0) && p.scroll >= p.most() - 40.0 }
 
 /// The line at a height of the text.
 pub fn Page.line_at(p: Page, y: f32) -> u64 {

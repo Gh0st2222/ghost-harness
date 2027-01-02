@@ -89,11 +89,12 @@ try {
   Check 'a message typed into it reaches Ghost, and work is done' ((Until { (Log) -match 'Look at the notes' }) -and (Until { (Log) -match '"type":"turn"' } 40))
   Start-Sleep 2; $null = Shot '2-answer'
   foreach ($w in Windows) { [void][B]::PostMessage($w.h, 0x10, 0, 0) }
-  Check 'closing it ends its engine too' (Until { -not (Ours) } 12); Shut
+  # The engine gives itself 15 seconds.
+  Check 'closing it ends its engine too' (Until { -not (Ours) } 18); Shut
   Settings @{ window = 'web' }; $null = Open
   Check 'whoever chose the earlier window gets it' ((Until { @(Windows).kind -eq 'web' }) -and -not (Ours 'ghost-ui')); Shut
   Settings @{ theme = 'glass'; looks = 1 }; $null = Open
-  Check 'Glass opens in the Blood window too' ((Until { @(Windows).kind -eq 'blood' }) -and -not (Ours 'ghost-app')); Shut
+  Check 'Glass opens in the Blood window too' ((Until { @(Windows).kind -eq 'blood' }) -and (Until { -not (Ours 'ghost-app') } 5)); Shut
   Settings @{}; Copy-Item "$env:SystemRoot\System32\whoami.exe" "$dir\ghost-ui.exe" -Force; $null = Open
   Check 'if the new one ends at once, the earlier one opens' (Until { @(Windows).kind -eq 'web' } 30); Shut
   Remove-Item "$dir\ghost-ui.exe"; $null = Open

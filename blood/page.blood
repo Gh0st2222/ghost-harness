@@ -14,11 +14,11 @@ pub fn Page.act_at(p: Page, g: Widths, x: f32, y: f32) -> str {
 }
 
 fn pointer(move e: ui.InputEvent, page: u64, keys: bool) -> ui.Reply<Msg> {
-    let (x, y, h, mods) = (e.x, e.y, e.rect.h, e.mods)
+    let (x, y, w, h, mods) = (e.x, e.y, e.rect.w, e.rect.h, e.mods)
     match move e.kind {
         .Wheel { dy, .. } => .Send(.Wheel { page, dy, h })
-        .Down { button, clicks } => if button is .Left { .Send(.Press { page, x, y, h, clicks }) } else { .Pass }
-        .Move => .Send(.Over { page, x, y, h })
+        .Down { button, clicks } => if button is .Left { .Send(.Press { page, x, y, w, h, clicks }) } else { .Pass }
+        .Move => .Send(.Over { page, x, y, w, h })
         .Up { .. } => .Send(.Release { page, x, y, h })
         .Leave => .Send(.Leave(page))
         // A terminal takes every key, except those that go around in the window.
@@ -36,27 +36,31 @@ pub fn paper(s: State, mut v: ui.View<Msg>, n: u64, key: str, w: f32, h: f32) {
     let end = first
     // The space may be higher than reckoned, so there are always a few lines more.
     while end < p.lines.len() && p.tops[end] < p.scroll + h + 300.0 { end += 1 }
-    if p.follow && p.total > h { first = p.line_at(std.num.max(p.total - h - 300.0, 0.0)); end = p.lines.len() }
+    let low = p.sticks() && p.total > h
+    if low { first = p.line_at(std.num.max(p.total - h - 300.0, 0.0)); end = p.lines.len() }
     let top = if p.lines.is_empty() { 0.0 } else { p.tops[first] - p.scroll }
     let tall = if end > first { p.tops[end - 1] + p.lines[end - 1].h - p.tops[first] } else { 0.0 }
     v.stack(key, ui.Box { style: clip, w: .Fixed(w), h: .Fill }) { v =>
         // A page that follows what is written stands on its last line.
-        v.col("sheet", ui.Box { h: .Fill, justify: if p.follow && p.total > h { .End } else { .Start } }) { v =>
-            v.list("lines", ui.Box { w: .Fixed(w), h: .Fixed(if p.follow && p.total > h { tall } else { s.h }) }, ui.ListAt { first, end, anchor: first, top: if p.follow && p.total > h { 0.0 } else { top }, sticky: .None, count: p.lines.len() }) { v =>
+        v.col("sheet", ui.Box { h: .Fill, justify: if low { .End } else { .Start } }) { v =>
+            v.list("lines", ui.Box { w: .Fixed(w), h: .Fixed(if low { tall } else { s.h }) }, ui.ListAt { first, end, anchor: first, top: if low { 0.0 } else { top }, sticky: .None, count: p.lines.len() }) { v =>
                 for i in first..end { line(s, p, i, mut v) }
             }
         }
         if p.total > h + 1.0 {
-            // Where one is in the text.
-            let size = std.num.max(h * h / p.total, 28.0)
-            let at = p.scroll / p.most() * (h - size)
-            let st = v.style(ui.Style { bg: .Some(color(s.k, .Strong)), opacity: if p.over < 1_000_000 { 0.8 } else { 0.35 }, radius: 2.0 })
-            v.col("bar", ui.Box { h: .Fill, align: .End, pad: ui.Insets { top: at } }) { v => v.rect("r", ui.Box { style: st, w: .Fixed(4.0), h: .Fixed(size) }) }
+            // Where one is in the text. It gets wider when it can be taken.
+            let (at, size) = p.bar(h)
+            let held = p.at_bar || p.grip is .Some(_)
+            let thick: f32 = if held { 8.0 } else { 4.0 }
+            let st = v.style(ui.Style { bg: .Some(color(s.k, if held { .Soft } else { .Strong })), opacity: if held || p.over < 1_000_000 { 0.8 } else { 0.35 }, radius: thick / 2.0 })
+            v.col("bar", ui.Box { h: .Fill, align: .End, pad: ui.Insets { top: at } }) { v => v.rect("r", ui.Box { style: st, w: .Fixed(thick), h: .Fixed(size) }) }
         }
     }
     v.on_input(|move e| pointer(move e, n, n == PANE && s.stage == "terminal"))
-    v.cursor(if p.hot { .Pointer } else { .Text })
+    v.cursor(if p.at_bar || p.grip is .Some(_) { .Default } else if p.hot { .Pointer } else { .Text })
 }
+/// Whether the pointer is where the scroll bar can be taken. That is more than one sees of it.
+pub fn Page.bar_at(p: Page, x: f32, w: f32) -> bool { p.total > p.h + 1.0 && x >= w - 14.0 }
 
 fn band(mut v: ui.View<Msg>, k: Look, key: str, i: Ink, x: f32, w: f32, h: ui.Sizing, low: bool) {
     let st = ground(mut v, k, i)

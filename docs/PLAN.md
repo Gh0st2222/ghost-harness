@@ -170,3 +170,5 @@ A run against the real model needs your API key, which only you should enter.
 - Blood builds console programs without an icon, and by default only for the processor at hand. `ghost-setup.exe --dress` and `BLOOD_CPU=generic` take care of both.
 - Answers from the engine don't come back in the order of the questions. What needs the settings of a moment ago, such as the state of MCP servers, is asked once they are saved.
 - A new window on a young language needs a way back: the earlier one opens by itself if the new one shows nothing within 15 seconds, with Shift, or from the settings.
+- An agent that says its tests passed may be wrong, or may not have run them. The check of a team (`team.rs`) is therefore run by the app, on the agent's work together with what the others finished, and its exit code decides. One at a time, because a project often has only one test machine.
+- A chat of a week took 300 MB of memory, nearly all of it text that had been condensed long ago. What lies before the last condensing is kept light now (`history.rs`), and a whole entry is read from the log when somebody looks at it. The log itself stays complete.

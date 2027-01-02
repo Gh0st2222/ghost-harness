@@ -771,6 +771,7 @@ impl Engine {
     fn keep(&self, mut session: Session) -> Arc<Live> {
         // Sessions from before there were several services.
         session.meta.model = self.settings().full(&session.meta.model);
+        let shells = Shells::new(session.meta.home());
         let live = Arc::new(Live {
             id: session.meta.id.clone(),
             session: Mutex::new(session),
@@ -779,7 +780,7 @@ impl Engine {
             queue: Default::default(),
             steer: Default::default(),
             asks: Default::default(),
-            shells: Default::default(),
+            shells,
             screen: OnceLock::new(),
             apps: Default::default(),
             opened: Default::default(),
@@ -829,13 +830,13 @@ impl Engine {
         meta.tools.clear();
         let asks: Vec<Ask> = l.asks.lock().unwrap().values().map(|a| a.0.clone()).collect();
         let queue: Vec<Value> = l.queue.lock().unwrap().iter().map(waiting).collect();
-        let (entries, early) = page::newest(&s.entries);
+        let (entries, early) = page::newest(&s);
         Ok(json!({"meta": meta, "entries": entries, "early": early, "running": l.running.load(Ordering::SeqCst), "asks": asks, "queue": queue, "processes": l.processes(), "winding": winding, "windows": *l.windows.lock().unwrap()}))
     }
 
     /// The part of the chat before an entry, back to `to` if that is given.
     pub fn earlier(&self, id: &str, before: &str, to: Option<&str>) -> anyhow::Result<Value> {
-        let (entries, early) = self.open(id)?.peek(|s| page::before(&s.entries, before, to));
+        let (entries, early) = self.open(id)?.peek(|s| page::before(s, before, to));
         Ok(json!({"entries": entries, "early": early}))
     }
 
@@ -1183,10 +1184,9 @@ impl Engine {
     /// A new session with everything up to and including the given turn. The old one stays as it is.
     pub fn fork(&self, id_: &str, turn: &str) -> anyhow::Result<String> {
         let l = self.open(id_)?;
-        let (mut meta, mut entries) = l.peek(|s| (s.meta.clone(), s.entries.clone()));
+        let mut meta = l.peek(|s| s.meta.clone());
         anyhow::ensure!(meta.copy.is_none(), "This session works in its own copy of the project, which two sessions can't share.");
-        let at = entries.iter().position(|e| e.id() == turn).ok_or_else(|| anyhow::anyhow!("This part of the conversation is no longer there."))?;
-        entries.truncate(at + 1);
+        let mut entries = l.peek(|s| s.entries.iter().position(|e| e.id() == turn).map(|at| s.full(0..at + 1))).ok_or_else(|| anyhow::anyhow!("This part of the conversation is no longer there."))?;
         meta.id = id("ses");
         meta.title = clip(&format!("{} (2)", meta.title), 90);
         (meta.created, meta.updated) = (now_ms(), now_ms());
@@ -1219,7 +1219,7 @@ impl Engine {
                 _ => {}
             }
         }
-        let s = Session::new(meta, entries);
+        let mut s = Session::new(meta, entries);
         s.save_all()?;
         Ok(self.keep(s).id.clone())
     }
@@ -1942,7 +1942,7 @@ impl Engine {
 
     pub fn undo_note(&self, session: &str, entry: &str) -> anyhow::Result<()> {
         let l = self.open(session)?;
-        let (home, view) = l.peek(|s| (s.meta.home().to_string(), s.entries.iter().find_map(|e| if let Entry::Tool { id, view, .. } = e { (id == entry).then(|| view.clone()) } else { None })));
+        let (home, view) = l.peek(|s| (s.meta.home().to_string(), s.entries.iter().position(|e| e.id() == entry).and_then(|i| if let Some(Entry::Tool { view, .. }) = s.full(i..i + 1).pop() { Some(view) } else { None })));
         notes::undo(Path::new(&home), &view.unwrap_or_default()).map_err(anyhow::Error::msg)
     }
 
@@ -2044,6 +2044,9 @@ impl Engine {
 
     fn push(&self, l: &Live, t: &mut Track, e: Entry) {
         t.entries.push(e.clone());
+        if matches!(e, Entry::Summary { .. }) {
+            history::lighten(&mut t.entries);
+        }
         if t.helper.is_none() {
             if let Err(err) = l.session.lock().unwrap().push(e.clone()) {
                 eprintln!("saving the session failed: {err}");

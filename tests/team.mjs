@@ -1,5 +1,5 @@
 // Lets whole teams work, with a stand-in for the models. Usage: node tests/team.mjs <scratch folder> [name of one test]
-// Needs target/debug/ghost-bridge.exe (cargo build -p ghost-bridge). Each test has its own Ghost, so they run side by side.
+// Needs target/debug/ghost-bridge.exe (cargo build -p ghost-bridge), or another one named in GHOST_EXE. Each test has its own Ghost, so they run side by side.
 import { spawn, execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import fs from 'node:fs';
@@ -17,7 +17,7 @@ class Ghost {
   constructor(home, port) { Object.assign(this, { home, port }); }
   async start() {
     this.events = []; this.waits = new Map(); this.n = 0; this.view = undefined;
-    this.p = spawn(path.join(root, 'target/debug/ghost-bridge.exe'), { env: { ...process.env, GHOST_HOME: this.home, GHOST_BASE_URL: `http://127.0.0.1:${this.port}`, GHOST_API_KEY: 'test-key', GHOST_QUIET: '1', GHOST_YOUR_BROWSER: 'none' }, stdio: ['pipe', 'pipe', 'inherit'] });
+    this.p = spawn(process.env.GHOST_EXE ?? path.join(root, 'target/debug/ghost-bridge.exe'), { env: { ...process.env, GHOST_HOME: this.home, GHOST_BASE_URL: `http://127.0.0.1:${this.port}`, GHOST_API_KEY: 'test-key', GHOST_QUIET: '1', GHOST_YOUR_BROWSER: 'none' }, stdio: ['pipe', 'pipe', 'inherit'] });
     createInterface({ input: this.p.stdout }).on('line', (l) => {
       let v; try { v = JSON.parse(l); } catch { return; }
       if (v.event === 'ghost') { this.events.push(v.data); if (v.data.kind === 'team') this.view = v.data.view; }
@@ -45,7 +45,7 @@ const who = (v, name) => v.members.find((m) => m.name === name);
 const goal = (said, plan) => `${said}\n\nPLAN\n${JSON.stringify(plan)}\nEND`;
 const job = (id, does, more = {}) => ({ id, title: `Part ${id}`, detail: `Make part ${id}.\ndo: ${JSON.stringify(does)}`, ...more });
 
-let port = 8230;
+let port = +(process.env.PORT ?? 8230);
 async function fresh(name, { repo = true } = {}) {
   const base = path.join(scratch, 'team', name), project = path.join(base, 'tide clock');
   fs.rmSync(base, { recursive: true, force: true }); fs.mkdirSync(project, { recursive: true });
@@ -110,6 +110,53 @@ const tests = {
     assert.ok(four.patch.includes('+four') && four.patch.includes('+better') && four.task.report.includes('task 4'));
     await g.team('delete');
     assert.deepEqual([await g.team('list'), fs.readdirSync(path.join(x.home, 'sessions')), fs.readdirSync(path.join(x.home, 'teams'))], [[], [], []]);
+    return x;
+  },
+
+  // Ghost itself runs the user's check: on every task, one after the other, and on the whole at the end. And what Git ignores can be used where it is.
+  async check() {
+    const x = await fresh('check'), { ghost: g, project } = x, base = path.dirname(project);
+    fs.writeFileSync(path.join(project, 'check.ps1'), `$runs = Join-Path $env:GHOST_PROJECT '../runs.txt'
+Add-Content $runs "begin $PWD"
+Start-Sleep -Milliseconds 700
+'left behind' > left.txt
+if (Test-Path two.txt) { if ((Get-Content two.txt) -ne 'good') { Add-Content $runs 'end'; 'two.txt must be good'; exit 3 } }
+$whole = Join-Path $env:GHOST_PROJECT '../whole.txt'
+if ((Test-Path one.txt) -and (Test-Path two.txt) -and (Test-Path three.txt)) { Add-Content $whole 'x'; if (@(Get-Content $whole).Count -eq 2) { Add-Content $runs 'end'; 'the glue is missing'; exit 1 } }
+Add-Content $runs 'end'
+'all good'
+`);
+    fs.writeFileSync(path.join(project, '.gitignore'), '/machine/\n');
+    fs.mkdirSync(path.join(project, 'machine')); fs.writeFileSync(path.join(project, 'machine/disk.img'), 'the large disk');
+    git(project, 'add', '.'); git(project, 'commit', '-qm', 'A check');
+    const two = job(2, [['write', 'two.txt', 'bad']]);
+    two.detail += '\nrepair: [["write", "two.txt", "good"]]';
+    g.id = await g.team('new', { team: { project, check: ' ./check.ps1 ', goal: goal('A clock that works.', { board: { tasks: [
+      job(1, [['run', 'Get-Content "$env:GHOST_PROJECT/machine/disk.img"', 'Look at the disk'], ['write', 'one.txt', 'one']]), two,
+      job(3, [['write', 'three.txt', 'three']], { needs: [1, 2] }),
+    ] } }), agents: [{ name: 'Mia' }, { name: 'Leo' }] } });
+    const seen = new Set();
+    let v = await g.until('the end', (v) => { v.members.forEach((m) => m.doing && seen.add(m.doing)); return v.state === 'done'; });
+    assert.equal(v.check, './check.ps1');
+    assert.deepEqual(['one.txt', 'two.txt', 'three.txt', 'glue.txt'].map((f) => read(project, f)), ['one', 'good', 'three', 'glue']);
+    assert.ok(!fs.existsSync(path.join(project, 'left.txt')), 'what the check leaves stays out of the project');
+    assert.ok(!git(project, 'log', '--name-only', '--format=').includes('left.txt'));
+    const runs = fs.readFileSync(path.join(base, 'runs.txt'), 'utf8').trim().split(/\r?\n/);
+    assert.equal(runs.length, 12, 'two for the one that failed, one for each of the others, two at the end: ' + runs);
+    runs.forEach((r, i) => assert.ok(r.startsWith(i % 2 ? 'end' : 'begin'), 'never two at once: ' + runs));
+    assert.ok(runs.every((r) => r !== `begin ${project}`), 'not in the original folder');
+    assert.ok(seen.has("Runs the team's check"), [...seen].join());
+    const heard = (who, t) => x.fake.log.some((l) => (l.who === 'Orchestrator') === (who === 'lead') && l.fresh.includes(t));
+    assert.ok(heard('agent', 'ended with exit code 3') && heard('agent', 'two.txt must be good') && heard('agent', 'the large disk') && heard('agent', "## The team's check"));
+    assert.ok(heard('lead', "The team's check passed on it.") && heard('lead', 'the glue is missing') && heard('lead', "## The team's check"));
+    // Changed while it runs, or taken away.
+    await g.team('set', { check: 'exit 0' });
+    assert.equal((await g.team('get')).check, 'exit 0');
+    await g.team('set', { check: '' });
+    await g.team('set', { name: 'Clock' });
+    assert.equal((await g.team('get')).check, '');
+    await sleep(1500);
+    clean(x);
     return x;
   },
 

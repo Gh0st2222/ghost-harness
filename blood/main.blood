@@ -80,16 +80,20 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Into(id) => cmds.focus(id)
         .Pen { name, id, what, x, y, w, h, clicks } => { s.pen(name, what, x, y, w, h, clicks); if what == 1u8 { cmds.focus(id) } }
         .Wheel { page, dy, h } => { s.fit(page, h); s.pages[page].move_by(dy, page == CHAT); if page == CHAT && s.pages[CHAT].scroll < 800.0 { s.older() } }
-        .Press { page, x, y, h, clicks } => {
+        .Press { page, x, y, w, h, clicks } => {
             s.fit(page, h)
-            for i in 0..s.pages.len() { if i != page { s.pages[i].from = .None } }
+            if s.pages[page].bar_at(x, w) { s.pages[page].grab(y, page == CHAT); if page == CHAT && s.pages[CHAT].scroll < 800.0 { s.older() }; return }
+            for i in 0..s.pages.len() { if i != page { s.pages[i].unmark() } }
+            s.pages[page].was = s.pages[page].sticks()
             let at = s.pages[page].spot(s.g, x, y)
             s.pages[page].px = x; s.pages[page].py = y
             if clicks > 1 { s.pages[page].mark(at, clicks) } else { s.pages[page].from = .Some(at); s.pages[page].to = at; s.pages[page].dragging = true }
         }
-        .Over { page, x, y, h } => {
+        .Over { page, x, y, w, h } => {
             s.fit(page, h)
+            if s.pages[page].grip is .Some(_) { s.pages[page].pull(y, page == CHAT); if page == CHAT && s.pages[CHAT].scroll < 800.0 { s.older() }; return }
             if s.pages[page].dragging { let at = s.pages[page].spot(s.g, x, y); s.pages[page].to = at; if y < 8.0 { s.pages[page].move_by(-24.0, false) } else if y > s.pages[page].h - 8.0 { s.pages[page].move_by(24.0, false) }; return }
+            s.pages[page].at_bar = s.pages[page].bar_at(x, w)
             let what = s.pages[page].act_at(s.g, x, y)
             s.pages[page].hot = !what.is_empty()
             s.pages[page].over = if s.pages[page].lines.is_empty() { 1_000_000 } else { s.pages[page].line_at(y + s.pages[page].scroll) }
@@ -97,16 +101,16 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let i = s.pages[page].over
             if i < s.pages[page].lines.len() { for m in 0..s.pages[page].lines[i].segs.len() { let g = s.pages[page].lines[i].segs[m].act == what && s.pages[page].lines[i].segs[m].x - 4.0 <= x; if g && !what.is_empty() { s.pages[page].over_seg = m } } }
         }
-        .Release { page, x, y, .. } => if s.pages[page].dragging {
+        .Release { page, x, y, .. } => if s.pages[page].grip is .Some(_) { s.pages[page].grip = .None; s.pages[page].settle() } else if s.pages[page].dragging {
             s.pages[page].dragging = false
             let (dx, dy) = (x - s.pages[page].px, y - s.pages[page].py)
             if dx * dx + dy * dy < 16.0 {
-                s.pages[page].from = .None
+                s.pages[page].let_go()
                 let what = s.pages[page].act_at(s.g, x, y)
                 if !what.is_empty() { act(mut s, what, mut cmds) }
-            } else if s.pages[page].from is .Some(a) && a == s.pages[page].to { s.pages[page].from = .None }
+            } else if s.pages[page].from is .Some(a) && a == s.pages[page].to { s.pages[page].let_go() }
         }
-        .Leave(page) => { s.pages[page].over = 1_000_000; s.pages[page].hot = false }
+        .Leave(page) => { s.pages[page].over = 1_000_000; s.pages[page].hot = false; s.pages[page].at_bar = false }
         .Size { what, x, ends } => if what == "panel" { s.panel = std.num.clamp(1.0 - (x - s.from_x()) / std.num.max(s.both_w(), 1.0), 0.2, 0.8); s.again(); if ends { s.keep("team_panel", real(s.panel.to_f64())) } } else if what == "stage" { s.stage_w = std.num.clamp(1.0 - (x - s.from_x()) / std.num.max(s.both_w(), 1.0), 0.28, 0.7); s.again(); if ends { s.keep("stage", real(s.stage_w.to_f64())) } }
         .Hand(e) => { let v = std.json.Value.parse(e) ?? NIL; s.tell("browser_input", obj([("id", text(s.id())), ("event", v)])) }
         .Key { key, mods } => s.term_key(key, mods)

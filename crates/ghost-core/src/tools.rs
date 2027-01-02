@@ -948,8 +948,8 @@ async fn recall(c: &Ctx, a: &Value) -> Out {
     }
     // A long chat takes a moment to look through.
     let r = tokio::task::spawn_blocking(move || live.peek(|s| match at {
-        Some(at) => crate::recall::open(&s.entries, at.max(0) as usize),
-        None => crate::recall::answer(&s.entries, &find),
+        Some(at) => crate::recall::open(s, at.max(0) as usize),
+        None => crate::recall::answer(s, &find),
     }));
     r.await.map_err(anyhow::Error::from)?.map(Output::ok).map_err(Output::fail)
 }

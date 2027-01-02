@@ -343,7 +343,7 @@ fn State.dock_h(s: State) -> f32 {
     let lines = lines_in(s.written("draft")).to_f32()
     let h = 104.0 + std.num.min(lines - 1.0, 8.0) * 20.0
     if l.asks.len() > 0 { h += 190.0 }
-    if jn(s.meta, "plan") > 0 { h += 40.0 }
+    if s.plan_shows() { h += 40.0 }
     if s.shots.len() > 0 { h += 62.0 }
     if jv(s.meta, "away").is_object() { h += 40.0 }
     if l.winding { h += 40.0 }
